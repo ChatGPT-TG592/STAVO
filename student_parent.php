@@ -114,7 +114,7 @@ if ($spUser !== null) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Schulportal – Schüler- &amp; Elternbereich</title>
+  <title>Stave – Schüler- &amp; Elternbereich</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .sp-field { margin-bottom: 12px; }
@@ -137,7 +137,7 @@ if ($spUser !== null) {
     <a class="brand-link" href="index.php">
       <span class="brand-mark" aria-hidden="true">S</span>
       <span>
-        Schulportal · Schüler &amp; Eltern
+        Stave · Schüler &amp; Eltern
         <span class="brand-sub">Freigegebene Klassen- und Schulinfos</span>
       </span>
     </a>

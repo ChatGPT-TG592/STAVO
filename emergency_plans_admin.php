@@ -217,14 +217,14 @@ $formPlan = $editingPlan ?: [];
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Schulweite Notfallpläne (v<?= emergencyPlanEscape($savedAppVersion) ?>)</title>
+  <title>Stave · Schulweite Notfallpläne (v<?= emergencyPlanEscape($savedAppVersion) ?>)</title>
   <link rel="stylesheet" href="assets/style.css">
   <link rel="stylesheet" href="assets/emergency.css">
 </head>
 <body>
 <header class="site-header">
   <div class="container header-inner">
-    <a class="brand-link" href="admin.php">Schulportal · Notfallpläne · v<?= emergencyPlanEscape($savedAppVersion) ?></a>
+    <a class="brand-link" href="admin.php">Stave · Notfallpläne · v<?= emergencyPlanEscape($savedAppVersion) ?></a>
     <nav aria-label="Notfallplan-Navigation">
       <ul class="nav-list">
         <li><a href="emergency_admin.php">Lageverwaltung</a></li>
@@ -238,7 +238,7 @@ $formPlan = $editingPlan ?: [];
 <main class="container emergency-plans-page">
   <section class="hero">
     <div class="hero-card">
-      <span class="hero-eyebrow">Schulportal · Freigabeverwaltung</span>
+      <span class="hero-eyebrow">Stave · Freigabeverwaltung</span>
       <h1>Schulweite Notfallpläne</h1>
       <p>Lege Lagearten und die dazugehörigen, standortspezifischen Abläufe an. Inhalte erscheinen erst nach ausdrücklicher Freigabe im Mitarbeiter-Lagebild.</p>
     </div>

@@ -262,7 +262,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (InvalidArgumentException $e) {
             $errors[] = $e->getMessage();
         } catch (Throwable $e) {
-            error_log('Mosaic timetable admin failed: ' . $e->getMessage());
+            error_log('Stave timetable admin failed: ' . $e->getMessage());
             $errors[] = 'Speichern fehlgeschlagen. Bitte Datenbankzugriff prüfen und erneut versuchen.';
         }
     }
@@ -294,7 +294,7 @@ $today = date('Y-m-d');
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Stunden- &amp; Vertretungsplan verwalten (v<?= planAdminEscape($savedAppVersion) ?>)</title>
+  <title>Stave · Stunden- &amp; Vertretungsplan verwalten (v<?= planAdminEscape($savedAppVersion) ?>)</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .plan-admin-page { display:grid; gap:18px; padding-top:24px; padding-bottom:64px; }

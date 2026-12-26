@@ -238,7 +238,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Schulportal – Lehrkräfte</title>
+  <title>Stave – Lehrkräfte</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .t-field { margin-bottom: 12px; }
@@ -300,7 +300,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
     <a class="brand-link" href="index.php">
       <span class="brand-mark" aria-hidden="true">S</span>
       <span>
-        Schulportal · Lehrkräfte
+        Stave · Lehrkräfte
         <span class="brand-sub">Pausenplan &amp; Klassenbuch</span>
       </span>
     </a>

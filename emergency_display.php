@@ -78,14 +78,14 @@ $severityLabels = ['information' => 'Information', 'warning' => 'Erhöhte Aufmer
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="refresh" content="60">
-  <title>Mitarbeiter-Lagebild · Schulportal</title>
+  <title>Mitarbeiter-Lagebild · Stave</title>
   <link rel="stylesheet" href="assets/style.css">
   <link rel="stylesheet" href="assets/emergency.css">
 </head>
 <body>
 <header class="site-header">
   <div class="container header-inner">
-    <a class="brand-link" href="teachers.php">Schulportal · Mitarbeiter-Lagebild · v<?= emergencyDisplayEscape($savedAppVersion) ?></a>
+    <a class="brand-link" href="teachers.php">Stave · Mitarbeiter-Lagebild · v<?= emergencyDisplayEscape($savedAppVersion) ?></a>
     <nav aria-label="Mitarbeiter-Lagebild-Navigation">
       <ul class="nav-list">
         <li><a href="teachers.php">Lehrkräfte-Portal</a></li>

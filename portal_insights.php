@@ -85,7 +85,7 @@ if (!empty($a11y['reduced_motion'])) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Schulportal (v<?= ph($savedAppVersion) ?>) – Barrierefreiheit, Kennzahlen &amp; Audit-Log</title>
+  <title>Stave (v<?= ph($savedAppVersion) ?>) – Barrierefreiheit, Kennzahlen &amp; Audit-Log</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     body.a11y-large-text { font-size: 1.12rem; }
@@ -112,7 +112,7 @@ if (!empty($a11y['reduced_motion'])) {
     <a class="brand-link" href="index.php">
       <span class="brand-mark" aria-hidden="true">S</span>
       <span>
-        Schulportal-Kennzahlen &amp; A11y <span class="version-pill">v<?= ph($savedAppVersion) ?></span>
+        Stave-Kennzahlen &amp; A11y <span class="version-pill">v<?= ph($savedAppVersion) ?></span>
         <span class="brand-sub">Barrierefreiheit, Auswertungen &amp; Protokoll</span>
       </span>
     </a>

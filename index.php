@@ -68,17 +68,17 @@ foreach ($metaRows as $r) {
 }
 
 $settings = array_merge([
-    'site_title' => 'Schulportal',
+    'site_title' => 'Stave',
     'school_line' => 'Schulname im Team-Studio eintragen',
-    'hero_eyebrow' => 'Schulportal · Information · Organisation',
-    'hero_title' => 'Das digitale Schulportal',
+    'hero_eyebrow' => 'Stave · Information · Organisation',
+    'hero_title' => 'Stave – dein Portal für die Schule',
     'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
     'accent_primary' => '#6e1d36',
     'accent_secondary' => '#36163b',
     'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
     'logo_mode' => 'none',
     'own_logo_path' => '',
-    'own_logo_label' => 'Schulportal',
+    'own_logo_label' => 'Stave',
     'school_logo_path' => '',
     'school_logo_label' => 'Schule',
 ], $metaMap['settings'] ?? []);

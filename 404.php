@@ -7,7 +7,7 @@ http_response_code(404);
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Seite nicht gefunden – Schulportal</title>
+  <title>Seite nicht gefunden – Stave</title>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -16,7 +16,7 @@ http_response_code(404);
     <span class="tag">404</span>
     <h1 style="margin:12px 0 8px; color:var(--mosaic-plum);">Diese Seite gibt es hier nicht</h1>
     <p style="color:var(--mosaic-muted); margin:0 0 22px;">
-      Der aufgerufene Link ist veraltet oder falsch geschrieben. Über die Startseite gelangst du zurück zum Schulportal.
+      Der aufgerufene Link ist veraltet oder falsch geschrieben. Über die Startseite gelangst du zurück zu Stave.
     </p>
     <a class="btn btn-primary" style="background:var(--mosaic-wine); color:#fff;" href="index.php">Zur Startseite</a>
   </div>

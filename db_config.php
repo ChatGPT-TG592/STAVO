@@ -4,7 +4,7 @@ declare(strict_types=1);
 const MOSAIC_DATA_DIR = __DIR__ . '/data';
 const MOSAIC_CONFIG_FILE = MOSAIC_DATA_DIR . '/config.php';
 const MOSAIC_LEGACY_CONTENT_FILE = MOSAIC_DATA_DIR . '/content.json';
-const MOSAIC_LATEST_SCHEMA_VERSION = 9;
+const MOSAIC_LATEST_SCHEMA_VERSION = 10;
 const MOSAIC_APP_VERSION = '2.3.7';
 
 function mosaicSendSecurityHeaders(): void
@@ -489,7 +489,7 @@ function runMosaicMigrations(PDO $db): void
             $sStmt->execute([
                 ':id' => 'sld_welcome',
                 ':ord' => 1,
-                ':title' => 'Willkommen im Schulportal',
+                ':title' => 'Willkommen bei Stave',
                 ':badge' => 'Schule',
                 ':body' => 'Aktuelle Informationen und Angebote für den Schulalltag.',
                 ':img' => '',
@@ -1016,7 +1016,7 @@ function runMosaicMigrations(PDO $db): void
                 'old_badge' => 'Safe Space',
                 'old_body' => 'Ruhe, offene Ohren und gemeinsame Aktionen an der Carl-Krämer-Realschule Hilchenbach.',
                 'old_image' => 'assets/mosaic-banner.png',
-                'title' => 'Willkommen im Schulportal',
+                'title' => 'Willkommen bei Stave',
                 'badge' => 'Schule',
                 'body' => 'Aktuelle Informationen und Angebote für den Schulalltag.',
             ],
@@ -1057,7 +1057,7 @@ function runMosaicMigrations(PDO $db): void
                AND `subtitle` = :old_subtitle AND `body` = :old_body"
         );
         $updateWelcomeBlock->execute([
-            ':title' => 'Willkommen im Schulportal',
+            ':title' => 'Willkommen bei Stave',
             ':subtitle' => 'Informationen rund um den Schulalltag',
             ':body' => "Hier bündelt die Schule aktuelle Informationen, Termine und digitale Angebote.\nSeitentitel, Inhalte und schulische Angaben lassen sich standortbezogen konfigurieren.",
             ':old_title' => 'Willkommen im Mosaic',
@@ -1080,7 +1080,7 @@ function runMosaicMigrations(PDO $db): void
                    AND `subtitle` = :old_subtitle AND `items_json` = :old_items"
             );
             $updateOffersBlock->execute([
-                ':title' => 'Bereiche im Schulportal',
+                ':title' => 'Bereiche in Stave',
                 ':subtitle' => 'Informationen und Werkzeuge für den Schulalltag',
                 ':items' => $schoolOfferItems,
                 ':old_title' => 'Was dich im Mosaic erwartet',
@@ -1098,15 +1098,15 @@ function runMosaicMigrations(PDO $db): void
                 $legacyText = [
                     'site_title' => [
                         'Mosaic – Safe Space',
-                        'Schulportal',
+                        'Stave',
                     ],
                     'hero_eyebrow' => [
                         'Safe Space · Schule · Gemeinschaft',
-                        'Schulportal · Information · Organisation',
+                        'Stave · Information · Organisation',
                     ],
                     'hero_title' => [
                         'Ein geschützter Raum für dich im Schulalltag',
-                        'Das digitale Schulportal',
+                        'Stave – dein Portal für die Schule',
                     ],
                     'hero_lead' => [
                         'Im Mosaic findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.',
@@ -1114,7 +1114,7 @@ function runMosaicMigrations(PDO $db): void
                     ],
                     'own_logo_label' => [
                         'Mosaic',
-                        'Schulportal',
+                        'Stave',
                     ],
                     'legal_note' => [
                         'Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).',
@@ -1139,6 +1139,71 @@ function runMosaicMigrations(PDO $db): void
 
         mosaicSetSchemaVersion($db, 9);
         $current = 9;
+    }
+
+    if ($current < 10) {
+        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+        $settingsStmt->execute();
+        $rawSettings = $settingsStmt->fetchColumn();
+        if (is_string($rawSettings)) {
+            $settings = json_decode($rawSettings, true);
+            if (is_array($settings)) {
+                $brandDefaults = [
+                    'site_title' => ['Schulportal', 'Mosaic – Safe Space'],
+                    'hero_eyebrow' => ['Schulportal · Information · Organisation', 'Safe Space · Schule · Gemeinschaft'],
+                    'hero_title' => ['Das digitale Schulportal', 'Ein geschützter Raum für dich im Schulalltag'],
+                    'hero_lead' => ['Im Mosaic findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.'],
+                    'own_logo_label' => ['Schulportal', 'Mosaic'],
+                    'legal_note' => ['Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).'],
+                ];
+                $settingsChanged = false;
+                foreach ($brandDefaults as $key => $legacyValues) {
+                    if (in_array($settings[$key] ?? null, $legacyValues, true)) {
+                        $settings[$key] = match ($key) {
+                            'hero_eyebrow' => 'Stave · Information · Organisation',
+                            'hero_title' => 'Stave – dein Portal für die Schule',
+                            'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
+                            'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
+                            default => 'Stave',
+                        };
+                        $settingsChanged = true;
+                    }
+                }
+                if ($settingsChanged) {
+                    $saveSettings = $db->prepare("UPDATE `mosaic_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'");
+                    $saveSettings->execute([
+                        ':value' => json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+                    ]);
+                }
+            }
+        }
+
+        $db->exec(
+            "UPDATE `mosaic_slides`
+             SET `title` = 'Willkommen bei Stave'
+             WHERE `id` = 'sld_welcome'
+               AND `title` = 'Willkommen im Schulportal'
+               AND `badge` = 'Schule'
+               AND `body` = 'Aktuelle Informationen und Angebote für den Schulalltag.'
+               AND `image_url` = ''"
+        );
+        $db->exec(
+            "UPDATE `mosaic_blocks`
+             SET `title` = 'Willkommen bei Stave'
+             WHERE `id` = 'blk_welcome'
+               AND `title` = 'Willkommen im Schulportal'
+               AND `subtitle` = 'Informationen rund um den Schulalltag'"
+        );
+        $db->exec(
+            "UPDATE `mosaic_blocks`
+             SET `title` = 'Bereiche in Stave'
+             WHERE `id` = 'blk_offers'
+               AND `title` = 'Bereiche im Schulportal'
+               AND `subtitle` = 'Informationen und Werkzeuge für den Schulalltag'"
+        );
+
+        mosaicSetSchemaVersion($db, 10);
+        $current = 10;
     }
 
     mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
@@ -1377,16 +1442,16 @@ function ensureMosaicSchema(): void
                 'ticker_speed' => 24,
             ], JSON_UNESCAPED_UNICODE),
             'settings' => json_encode([
-                'site_title' => 'Schulportal',
+                'site_title' => 'Stave',
                 'school_line' => 'Schulname im Team-Studio eintragen',
-                'hero_eyebrow' => 'Schulportal · Information · Organisation',
-                'hero_title' => 'Das digitale Schulportal',
+                'hero_eyebrow' => 'Stave · Information · Organisation',
+                'hero_title' => 'Stave – dein Portal für die Schule',
                 'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
                 'accent_primary' => '#6e1d36',
                 'accent_secondary' => '#36163b',
                 'logo_mode' => 'none',
                 'own_logo_path' => '',
-                'own_logo_label' => 'Schulportal',
+                'own_logo_label' => 'Stave',
                 'school_logo_path' => '',
                 'school_logo_label' => 'Schule',
                 'app_version' => MOSAIC_APP_VERSION,
@@ -1446,7 +1511,7 @@ function ensureMosaicSchema(): void
             ':id' => 'blk_welcome',
             ':ord' => 1,
             ':type' => 'text',
-            ':title' => 'Willkommen im Schulportal',
+            ':title' => 'Willkommen bei Stave',
             ':sub' => 'Informationen rund um den Schulalltag',
             ':body' => "Hier bündelt die Schule aktuelle Informationen, Termine und digitale Angebote.\nSeitentitel, Inhalte und schulische Angaben lassen sich standortbezogen konfigurieren.",
             ':items' => '[]',
@@ -1456,7 +1521,7 @@ function ensureMosaicSchema(): void
             ':id' => 'blk_offers',
             ':ord' => 2,
             ':type' => 'cards',
-            ':title' => 'Bereiche im Schulportal',
+            ':title' => 'Bereiche in Stave',
             ':sub' => 'Informationen und Werkzeuge für den Schulalltag',
             ':body' => '',
             ':items' => json_encode([
@@ -1564,7 +1629,7 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
     }
 
     if ($cfg === null) {
-        renderMosaicSetupPage([], '127.0.0.1', 'mosaic', 'mosaic', 'admin');
+        renderMosaicSetupPage([], '127.0.0.1', 'stave', 'stave', 'admin');
         return false;
     }
 
@@ -1613,7 +1678,7 @@ function renderMosaicSetupPage(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Schulportal v<?= $esc(MOSAIC_APP_VERSION) ?> – Automatische Ersteinrichtung</title>
+  <title>Stave v<?= $esc(MOSAIC_APP_VERSION) ?> – Automatische Ersteinrichtung</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .setup-wrap { max-width: 560px; margin: 48px auto; }
@@ -1633,7 +1698,7 @@ function renderMosaicSetupPage(
 <main class="container setup-wrap">
   <div class="surface">
     <span class="tag">Erststart · v<?= $esc(MOSAIC_APP_VERSION) ?></span>
-    <h1 style="margin:10px 0 6px; color:var(--mosaic-plum); font-size:1.5rem;">Schulportal automatisch einrichten</h1>
+    <h1 style="margin:10px 0 6px; color:var(--mosaic-plum); font-size:1.5rem;">Stave automatisch einrichten</h1>
     <p style="margin:0 0 18px; color:var(--mosaic-muted); font-size:0.94rem;">
       Beim ersten Start legt PHP die Konfiguration, Tabellen und Standardinhalte automatisch an.
     </p>

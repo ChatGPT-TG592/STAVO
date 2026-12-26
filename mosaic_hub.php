@@ -38,7 +38,7 @@ $errors = [];
 
 if (isset($_GET['logout'])) {
     if (!empty($_SESSION['mosaic_hub_user'])) {
-        mosaicWriteAuditLog($db, (string) $_SESSION['mosaic_hub_user'], 'auth.hub_logout', 'session', '', 'Logout im Mosaic-Hub');
+        mosaicWriteAuditLog($db, (string) $_SESSION['mosaic_hub_user'], 'auth.hub_logout', 'session', '', 'Logout im Stave-Hub');
     }
     unset($_SESSION['mosaic_hub_user'], $_SESSION['mosaic_hub_role']);
     header('Location: mosaic_hub.php');
@@ -60,7 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'hub_l
             session_regenerate_id(true);
             $_SESSION['mosaic_hub_user'] = $u;
             $_SESSION['mosaic_hub_role'] = $role !== '' ? $role : 'student';
-            mosaicWriteAuditLog($db, $u, 'auth.hub_login', 'session', $u, 'Login im Mosaic-Hub');
+            mosaicWriteAuditLog($db, $u, 'auth.hub_login', 'session', $u, 'Login im Stave-Hub');
             header('Location: mosaic_hub.php');
             exit;
         }
@@ -317,7 +317,7 @@ $bookings = $db->query(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Schulportal – Team, Hilfe, Aufgaben &amp; Räume</title>
+  <title>Stave – Team, Hilfe, Aufgaben &amp; Räume</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .hub-nav {

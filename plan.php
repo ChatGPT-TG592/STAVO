@@ -89,7 +89,7 @@ function planEscape(string $value): string
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Stunden- &amp; Vertretungsplan (v<?= planEscape($savedAppVersion) ?>)</title>
+  <title>Stave · Stunden- &amp; Vertretungsplan (v<?= planEscape($savedAppVersion) ?>)</title>
   <meta name="description" content="Öffentlicher Stunden- und Vertretungsplan der Schule.">
   <link rel="stylesheet" href="assets/style.css">
   <style>
@@ -122,7 +122,7 @@ function planEscape(string $value): string
 <body>
 <header class="site-header">
   <div class="container header-inner">
-    <a class="brand-link" href="index.php">Schulportal · Stunden- &amp; Vertretungsplan · v<?= planEscape($savedAppVersion) ?></a>
+    <a class="brand-link" href="index.php">Stave · Stunden- &amp; Vertretungsplan · v<?= planEscape($savedAppVersion) ?></a>
     <nav aria-label="Plan-Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>

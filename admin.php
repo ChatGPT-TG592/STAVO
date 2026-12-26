@@ -791,7 +791,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $logoMode = in_array($_POST['logo_mode'] ?? 'none', ['both', 'own', 'school', 'none'], true)
                         ? (string) $_POST['logo_mode']
                         : 'none';
-                    $curSettings['site_title'] = trim((string) ($_POST['site_title'] ?? 'Stave'));
+                    $curSettings['site_title'] = trim((string) ($_POST['site_title'] ?? 'STAVO'));
                     $curSettings['school_line'] = trim((string) ($_POST['school_line'] ?? ''));
                     $curSettings['hero_eyebrow'] = trim((string) ($_POST['hero_eyebrow'] ?? ''));
                     $curSettings['hero_title'] = trim((string) ($_POST['hero_title'] ?? ''));
@@ -800,7 +800,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $curSettings['accent_secondary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p2) ? $p2 : '#36163b';
                     $curSettings['logo_mode'] = $logoMode;
                     $curSettings['own_logo_path'] = trim((string) ($_POST['own_logo_path'] ?? ''));
-                    $curSettings['own_logo_label'] = trim((string) ($_POST['own_logo_label'] ?? 'Stave')) ?: 'Stave';
+                    $curSettings['own_logo_label'] = trim((string) ($_POST['own_logo_label'] ?? 'STAVO')) ?: 'STAVO';
                     $curSettings['school_logo_path'] = trim((string) ($_POST['school_logo_path'] ?? ''));
                     $curSettings['school_logo_label'] = trim((string) ($_POST['school_logo_label'] ?? 'Schule')) ?: 'Schule';
                     $curSettings['legal_note'] = trim((string) ($_POST['legal_note'] ?? ''));
@@ -872,16 +872,16 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $settings = getMeta('settings', [
-    'site_title' => 'Stave',
+    'site_title' => 'STAVO',
     'school_line' => 'Schulname im Team-Studio eintragen',
-    'hero_eyebrow' => 'Stave · Information · Organisation',
-    'hero_title' => 'Stave – dein Portal für die Schule',
+    'hero_eyebrow' => 'STAVO · Information · Organisation',
+    'hero_title' => 'STAVO – dein Portal für die Schule',
     'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
     'accent_primary' => '#6e1d36',
     'accent_secondary' => '#36163b',
-    'logo_mode' => 'none',
-    'own_logo_path' => '',
-    'own_logo_label' => 'Stave',
+    'logo_mode' => 'own',
+    'own_logo_path' => 'assets/STAVO Logo.png',
+    'own_logo_label' => 'STAVO',
     'school_logo_path' => '',
     'school_logo_label' => 'Schule',
     'app_version' => MOSAIC_APP_VERSION,
@@ -1003,7 +1003,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Stave-Verwaltung (v<?= h($savedAppVersion) ?>)</title>
+  <title>STAVO-Verwaltung (v<?= h($savedAppVersion) ?>)</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     :root {
@@ -1113,7 +1113,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 <header class="studio-bar">
   <div class="container header-inner" style="min-height:auto;">
     <div style="min-width:0;">
-      <strong>Stave-Verwaltung · v<?= h($savedAppVersion) ?></strong>
+      <strong>STAVO-Verwaltung · v<?= h($savedAppVersion) ?></strong>
       <span class="brand-sub" style="color:rgba(255,255,255,0.85);">Team- &amp; Admin-Bereich · <?= h((string) $settings['school_line']) ?></span>
     </div>
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -1146,7 +1146,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
   <?php if ($currentUser === null): ?>
     <div class="surface" style="max-width:420px; margin:44px auto;">
       <h1 style="margin:0 0 6px; font-size:1.4rem; color:var(--mosaic-plum);">Team-Login · v<?= h($savedAppVersion) ?></h1>
-      <p style="margin:0 0 18px; color:var(--mosaic-muted); font-size:0.92rem;">Anmeldung mit deinem Stave-Teamkonto.</p>
+      <p style="margin:0 0 18px; color:var(--mosaic-muted); font-size:0.92rem;">Anmeldung mit deinem STAVO-Teamkonto.</p>
       <form method="post">
         <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
         <input type="hidden" name="action" value="login">
@@ -1292,8 +1292,8 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               </div>
             </div>
             <div class="field">
-              <label for="slide_image">Bildpfad (optional, z. B. assets/mosaic-banner.png)</label>
-              <input id="slide_image" name="slide_image" type="text" placeholder="assets/mosaic-banner.png">
+              <label for="slide_image">Bildpfad (optional, z. B. assets/STAVO Banner.png)</label>
+              <input id="slide_image" name="slide_image" type="text" placeholder="assets/STAVO Banner.png">
             </div>
             <div class="field">
               <label for="slide_body">Text</label>
@@ -1788,7 +1788,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           </div>
           <div style="border-top:1px solid var(--mosaic-line); margin-top:16px; padding-top:14px;">
             <strong>Datenbank-Änderungsprüfung</strong>
-            <p style="color:var(--mosaic-muted); font-size:0.9rem;">Die Inhalte dieser Stave-Datenbank werden regelmäßig verglichen. Änderungen, auch an bestehenden Zeilen über phpMyAdmin, werden erkannt. Startseite und Monitor aktualisieren sich automatisch; das Team-Studio meldet die Änderung.</p>
+            <p style="color:var(--mosaic-muted); font-size:0.9rem;">Die Inhalte dieser STAVO-Datenbank werden regelmäßig verglichen. Änderungen, auch an bestehenden Zeilen über phpMyAdmin, werden erkannt. Startseite und Monitor aktualisieren sich automatisch; das Team-Studio meldet die Änderung.</p>
             <span id="databaseChangeStatus" role="status" aria-live="polite" style="font-size:0.9rem;">Noch keine Änderung seit dem Öffnen dieser Seite erkannt.</span>
           </div>
           <script>
@@ -1859,7 +1859,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         <div class="surface">
           <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Backup &amp; Export</h2>
           <p style="color:var(--mosaic-muted); font-size:0.92rem;">
-            Lade einen JSON-Snapshot der Stave-Daten einschließlich Stundenzeiten, Wochenplan, Vertretungen, Notfallplänen und internem Lageboard herunter.
+            Lade einen JSON-Snapshot der STAVO-Daten einschließlich Stundenzeiten, Wochenplan, Vertretungen, Notfallplänen und internem Lageboard herunter.
           </p>
           <a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="admin.php?export=json">JSON-Snapshot herunterladen</a>
           <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="plan_admin.php">Stunden- &amp; Vertretungsplan verwalten</a>
@@ -2246,7 +2246,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             </div>
             <div class="field">
               <label for="own_logo_label">Label eigenes Logo</label>
-              <input id="own_logo_label" name="own_logo_label" type="text" value="<?= h((string) ($settings['own_logo_label'] ?? 'Stave')) ?>">
+              <input id="own_logo_label" name="own_logo_label" type="text" value="<?= h((string) ($settings['own_logo_label'] ?? 'STAVO')) ?>">
             </div>
           </div>
 

@@ -45,13 +45,13 @@ foreach ($metaRows as $r) {
 }
 
 $settings = array_merge([
-    'site_title' => 'Stave',
+    'site_title' => 'STAVO',
     'school_line' => 'Schulname im Team-Studio eintragen',
     'accent_primary' => '#6e1d36',
     'accent_secondary' => '#36163b',
-    'logo_mode' => 'none',
-    'own_logo_path' => '',
-    'own_logo_label' => 'Stave',
+    'logo_mode' => 'own',
+    'own_logo_path' => 'assets/STAVO Logo.png',
+    'own_logo_label' => 'STAVO',
     'school_logo_path' => '',
     'school_logo_label' => 'Schule',
 ], $metaMap['settings'] ?? []);

@@ -68,17 +68,17 @@ foreach ($metaRows as $r) {
 }
 
 $settings = array_merge([
-    'site_title' => 'Stave',
+    'site_title' => 'STAVO',
     'school_line' => 'Schulname im Team-Studio eintragen',
-    'hero_eyebrow' => 'Stave · Information · Organisation',
-    'hero_title' => 'Stave – dein Portal für die Schule',
+    'hero_eyebrow' => 'STAVO · Information · Organisation',
+    'hero_title' => 'STAVO – dein Portal für die Schule',
     'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
     'accent_primary' => '#6e1d36',
     'accent_secondary' => '#36163b',
     'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
-    'logo_mode' => 'none',
-    'own_logo_path' => '',
-    'own_logo_label' => 'Stave',
+    'logo_mode' => 'own',
+    'own_logo_path' => 'assets/STAVO Logo.png',
+    'own_logo_label' => 'STAVO',
     'school_logo_path' => '',
     'school_logo_label' => 'Schule',
 ], $metaMap['settings'] ?? []);
@@ -151,7 +151,7 @@ foreach ($events as $ev) {
 $p1 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_primary']) ? (string) $settings['accent_primary'] : '#6e1d36';
 $p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) ? (string) $settings['accent_secondary'] : '#36163b';
 $faviconPath = $ownLogoFile ?? $schoolLogoFile;
-$socialImage = $ownLogoFile ?? $schoolLogoFile;
+$socialImage = resolveSafeAssetPath('assets/STAVO Banner.png') ?? $ownLogoFile ?? $schoolLogoFile;
 
 $a11y = $_SESSION['mosaic_a11y'] ?? [];
 $bodyClasses = [];
@@ -204,6 +204,20 @@ if (!empty($a11y['reduced_motion'])) {
       animation: none !important;
       transition: none !important;
       scroll-behavior: auto !important;
+    }
+    .hero-card {
+      background:
+        linear-gradient(90deg, var(--mosaic-plum) 0%, rgba(54, 22, 59, 0.96) 48%, rgba(18, 6, 30, 0.24) 100%),
+        url("assets/STAVO Banner.png") right center / auto 100% no-repeat,
+        linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
+    }
+    @media (max-width: 640px) {
+      .hero-card {
+        background:
+          linear-gradient(90deg, rgba(54, 22, 59, 0.97), rgba(54, 22, 59, 0.84)),
+          url("assets/STAVO Banner.png") center / cover no-repeat,
+          linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
+      }
     }
   </style>
 </head>

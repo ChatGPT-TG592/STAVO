@@ -4,7 +4,7 @@ declare(strict_types=1);
 const MOSAIC_DATA_DIR = __DIR__ . '/data';
 const MOSAIC_CONFIG_FILE = MOSAIC_DATA_DIR . '/config.php';
 const MOSAIC_LEGACY_CONTENT_FILE = MOSAIC_DATA_DIR . '/content.json';
-const MOSAIC_LATEST_SCHEMA_VERSION = 10;
+const MOSAIC_LATEST_SCHEMA_VERSION = 11;
 const MOSAIC_APP_VERSION = '2.3.7';
 
 function mosaicSendSecurityHeaders(): void
@@ -489,10 +489,10 @@ function runMosaicMigrations(PDO $db): void
             $sStmt->execute([
                 ':id' => 'sld_welcome',
                 ':ord' => 1,
-                ':title' => 'Willkommen bei Stave',
+                ':title' => 'Willkommen bei STAVO',
                 ':badge' => 'Schule',
                 ':body' => 'Aktuelle Informationen und Angebote für den Schulalltag.',
-                ':img' => '',
+                ':img' => 'assets/STAVO Banner.png',
                 ':dur' => 12,
                 ':aud' => 'both',
             ]);
@@ -1016,7 +1016,8 @@ function runMosaicMigrations(PDO $db): void
                 'old_badge' => 'Safe Space',
                 'old_body' => 'Ruhe, offene Ohren und gemeinsame Aktionen an der Carl-Krämer-Realschule Hilchenbach.',
                 'old_image' => 'assets/mosaic-banner.png',
-                'title' => 'Willkommen bei Stave',
+                'image' => 'assets/STAVO Banner.png',
+                'title' => 'Willkommen bei STAVO',
                 'badge' => 'Schule',
                 'body' => 'Aktuelle Informationen und Angebote für den Schulalltag.',
             ],
@@ -1026,6 +1027,7 @@ function runMosaicMigrations(PDO $db): void
                 'old_badge' => 'Pausen',
                 'old_body' => 'Aktuelle Pausenbesetzung und Hinweise für Lehrkräfte und Team im geschützten Bereich.',
                 'old_image' => 'assets/mosaic-badge.png',
+                'image' => '',
                 'title' => 'Hinweise für Mitarbeitende',
                 'badge' => 'Team',
                 'body' => 'Freigegebene schulinterne Hinweise für Lehrkräfte und Mitarbeitende.',
@@ -1033,7 +1035,7 @@ function runMosaicMigrations(PDO $db): void
         ];
         $updateSlide = $db->prepare(
             "UPDATE `mosaic_slides`
-             SET `title` = :title, `badge` = :badge, `body` = :body, `image_url` = ''
+             SET `title` = :title, `badge` = :badge, `body` = :body, `image_url` = :image
              WHERE `id` = :id AND `title` = :old_title AND `badge` = :old_badge
                AND `body` = :old_body AND `image_url` = :old_image"
         );
@@ -1043,6 +1045,7 @@ function runMosaicMigrations(PDO $db): void
                 ':title' => $slide['title'],
                 ':badge' => $slide['badge'],
                 ':body' => $slide['body'],
+                ':image' => $slide['image'],
                 ':old_title' => $slide['old_title'],
                 ':old_badge' => $slide['old_badge'],
                 ':old_body' => $slide['old_body'],
@@ -1057,7 +1060,7 @@ function runMosaicMigrations(PDO $db): void
                AND `subtitle` = :old_subtitle AND `body` = :old_body"
         );
         $updateWelcomeBlock->execute([
-            ':title' => 'Willkommen bei Stave',
+            ':title' => 'Willkommen bei STAVO',
             ':subtitle' => 'Informationen rund um den Schulalltag',
             ':body' => "Hier bündelt die Schule aktuelle Informationen, Termine und digitale Angebote.\nSeitentitel, Inhalte und schulische Angaben lassen sich standortbezogen konfigurieren.",
             ':old_title' => 'Willkommen im Mosaic',
@@ -1080,7 +1083,7 @@ function runMosaicMigrations(PDO $db): void
                    AND `subtitle` = :old_subtitle AND `items_json` = :old_items"
             );
             $updateOffersBlock->execute([
-                ':title' => 'Bereiche in Stave',
+                ':title' => 'Bereiche in STAVO',
                 ':subtitle' => 'Informationen und Werkzeuge für den Schulalltag',
                 ':items' => $schoolOfferItems,
                 ':old_title' => 'Was dich im Mosaic erwartet',
@@ -1098,15 +1101,15 @@ function runMosaicMigrations(PDO $db): void
                 $legacyText = [
                     'site_title' => [
                         'Mosaic – Safe Space',
-                        'Stave',
+                        'STAVO',
                     ],
                     'hero_eyebrow' => [
                         'Safe Space · Schule · Gemeinschaft',
-                        'Stave · Information · Organisation',
+                        'STAVO · Information · Organisation',
                     ],
                     'hero_title' => [
                         'Ein geschützter Raum für dich im Schulalltag',
-                        'Stave – dein Portal für die Schule',
+                        'STAVO – dein Portal für die Schule',
                     ],
                     'hero_lead' => [
                         'Im Mosaic findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.',
@@ -1114,7 +1117,7 @@ function runMosaicMigrations(PDO $db): void
                     ],
                     'own_logo_label' => [
                         'Mosaic',
-                        'Stave',
+                        'STAVO',
                     ],
                     'legal_note' => [
                         'Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).',
@@ -1160,11 +1163,11 @@ function runMosaicMigrations(PDO $db): void
                 foreach ($brandDefaults as $key => $legacyValues) {
                     if (in_array($settings[$key] ?? null, $legacyValues, true)) {
                         $settings[$key] = match ($key) {
-                            'hero_eyebrow' => 'Stave · Information · Organisation',
-                            'hero_title' => 'Stave – dein Portal für die Schule',
+                            'hero_eyebrow' => 'STAVO · Information · Organisation',
+                            'hero_title' => 'STAVO – dein Portal für die Schule',
                             'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
                             'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
-                            default => 'Stave',
+                            default => 'STAVO',
                         };
                         $settingsChanged = true;
                     }
@@ -1180,7 +1183,7 @@ function runMosaicMigrations(PDO $db): void
 
         $db->exec(
             "UPDATE `mosaic_slides`
-             SET `title` = 'Willkommen bei Stave'
+             SET `title` = 'Willkommen bei STAVO', `image_url` = 'assets/STAVO Banner.png'
              WHERE `id` = 'sld_welcome'
                AND `title` = 'Willkommen im Schulportal'
                AND `badge` = 'Schule'
@@ -1189,14 +1192,14 @@ function runMosaicMigrations(PDO $db): void
         );
         $db->exec(
             "UPDATE `mosaic_blocks`
-             SET `title` = 'Willkommen bei Stave'
+             SET `title` = 'Willkommen bei STAVO'
              WHERE `id` = 'blk_welcome'
                AND `title` = 'Willkommen im Schulportal'
                AND `subtitle` = 'Informationen rund um den Schulalltag'"
         );
         $db->exec(
             "UPDATE `mosaic_blocks`
-             SET `title` = 'Bereiche in Stave'
+             SET `title` = 'Bereiche in STAVO'
              WHERE `id` = 'blk_offers'
                AND `title` = 'Bereiche im Schulportal'
                AND `subtitle` = 'Informationen und Werkzeuge für den Schulalltag'"
@@ -1204,6 +1207,110 @@ function runMosaicMigrations(PDO $db): void
 
         mosaicSetSchemaVersion($db, 10);
         $current = 10;
+    }
+
+    if ($current < 11) {
+        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+        $settingsStmt->execute();
+        $rawSettings = $settingsStmt->fetchColumn();
+        if (is_string($rawSettings)) {
+            $settings = json_decode($rawSettings, true);
+            if (is_array($settings)) {
+                $brandDefaults = [
+                    'site_title' => ['Stave', 'STAVO'],
+                    'hero_eyebrow' => ['Stave · Information · Organisation', 'STAVO · Information · Organisation'],
+                    'hero_title' => ['Stave – dein Portal für die Schule', 'STAVO – dein Portal für die Schule'],
+                    'own_logo_label' => ['Stave', 'STAVO'],
+                ];
+                $settingsChanged = false;
+                foreach ($brandDefaults as $key => [$oldValue, $newValue]) {
+                    if (($settings[$key] ?? null) === $oldValue) {
+                        $settings[$key] = $newValue;
+                        $settingsChanged = true;
+                    }
+                }
+
+                $deletedLogoPaths = [
+                    'assets/mosaic-badge.png',
+                    'assets/mosaic-icon.png',
+                    'assets/mosaic-og.png',
+                    'assets/ckr-logo.jpg',
+                ];
+                $ownLogoPath = trim((string) ($settings['own_logo_path'] ?? ''));
+                $schoolLogoPath = trim((string) ($settings['school_logo_path'] ?? ''));
+                $logoMode = (string) ($settings['logo_mode'] ?? 'none');
+
+                if (in_array($ownLogoPath, $deletedLogoPaths, true)) {
+                    $ownLogoPath = 'assets/STAVO Logo.png';
+                    $settings['own_logo_path'] = $ownLogoPath;
+                    $settings['own_logo_label'] = 'STAVO';
+                    $settingsChanged = true;
+                }
+                if (in_array($schoolLogoPath, $deletedLogoPaths, true)) {
+                    $schoolLogoPath = '';
+                    $settings['school_logo_path'] = '';
+                    $settingsChanged = true;
+                    if (in_array($logoMode, ['school', 'both'], true)) {
+                        $settings['logo_mode'] = $ownLogoPath !== '' ? 'own' : 'none';
+                    }
+                }
+                if (
+                    $ownLogoPath === ''
+                    && $schoolLogoPath === ''
+                    && $logoMode === 'none'
+                    && in_array((string) ($settings['site_title'] ?? ''), ['Stave', 'STAVO'], true)
+                ) {
+                    $settings['logo_mode'] = 'own';
+                    $settings['own_logo_path'] = 'assets/STAVO Logo.png';
+                    $settings['own_logo_label'] = 'STAVO';
+                    $settingsChanged = true;
+                } elseif (
+                    $ownLogoPath === ''
+                    && $schoolLogoPath === ''
+                    && in_array($logoMode, ['school', 'both'], true)
+                    && in_array((string) ($settings['site_title'] ?? ''), ['Stave', 'STAVO'], true)
+                ) {
+                    $settings['logo_mode'] = 'own';
+                    $settings['own_logo_path'] = 'assets/STAVO Logo.png';
+                    $settings['own_logo_label'] = 'STAVO';
+                    $settingsChanged = true;
+                }
+
+                if ($settingsChanged) {
+                    $saveSettings = $db->prepare("UPDATE `mosaic_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'");
+                    $saveSettings->execute([
+                        ':value' => json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+                    ]);
+                }
+            }
+        }
+
+        $db->exec(
+            "UPDATE `mosaic_slides`
+             SET `title` = 'Willkommen bei STAVO', `image_url` = 'assets/STAVO Banner.png'
+             WHERE `id` = 'sld_welcome'
+               AND `title` = 'Willkommen bei Stave'
+               AND `badge` = 'Schule'
+               AND `body` = 'Aktuelle Informationen und Angebote für den Schulalltag.'
+               AND `image_url` = ''"
+        );
+        $db->exec(
+            "UPDATE `mosaic_blocks`
+             SET `title` = 'Willkommen bei STAVO'
+             WHERE `id` = 'blk_welcome'
+               AND `title` = 'Willkommen bei Stave'
+               AND `subtitle` = 'Informationen rund um den Schulalltag'"
+        );
+        $db->exec(
+            "UPDATE `mosaic_blocks`
+             SET `title` = 'Bereiche in STAVO'
+             WHERE `id` = 'blk_offers'
+               AND `title` = 'Bereiche in Stave'
+               AND `subtitle` = 'Informationen und Werkzeuge für den Schulalltag'"
+        );
+
+        mosaicSetSchemaVersion($db, 11);
+        $current = 11;
     }
 
     mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
@@ -1442,16 +1549,16 @@ function ensureMosaicSchema(): void
                 'ticker_speed' => 24,
             ], JSON_UNESCAPED_UNICODE),
             'settings' => json_encode([
-                'site_title' => 'Stave',
+                'site_title' => 'STAVO',
                 'school_line' => 'Schulname im Team-Studio eintragen',
-                'hero_eyebrow' => 'Stave · Information · Organisation',
-                'hero_title' => 'Stave – dein Portal für die Schule',
+                'hero_eyebrow' => 'STAVO · Information · Organisation',
+                'hero_title' => 'STAVO – dein Portal für die Schule',
                 'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
                 'accent_primary' => '#6e1d36',
                 'accent_secondary' => '#36163b',
-                'logo_mode' => 'none',
-                'own_logo_path' => '',
-                'own_logo_label' => 'Stave',
+                'logo_mode' => 'own',
+                'own_logo_path' => 'assets/STAVO Logo.png',
+                'own_logo_label' => 'STAVO',
                 'school_logo_path' => '',
                 'school_logo_label' => 'Schule',
                 'app_version' => MOSAIC_APP_VERSION,
@@ -1511,7 +1618,7 @@ function ensureMosaicSchema(): void
             ':id' => 'blk_welcome',
             ':ord' => 1,
             ':type' => 'text',
-            ':title' => 'Willkommen bei Stave',
+            ':title' => 'Willkommen bei STAVO',
             ':sub' => 'Informationen rund um den Schulalltag',
             ':body' => "Hier bündelt die Schule aktuelle Informationen, Termine und digitale Angebote.\nSeitentitel, Inhalte und schulische Angaben lassen sich standortbezogen konfigurieren.",
             ':items' => '[]',
@@ -1521,7 +1628,7 @@ function ensureMosaicSchema(): void
             ':id' => 'blk_offers',
             ':ord' => 2,
             ':type' => 'cards',
-            ':title' => 'Bereiche in Stave',
+            ':title' => 'Bereiche in STAVO',
             ':sub' => 'Informationen und Werkzeuge für den Schulalltag',
             ':body' => '',
             ':items' => json_encode([
@@ -1540,9 +1647,9 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
 
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['setup_action'] ?? '') === 'init_mosaic') {
         $host = trim((string) ($_POST['db_host'] ?? '127.0.0.1'));
-        $rawName = trim((string) ($_POST['db_name'] ?? 'mosaic'));
-        $name = preg_replace('/[^a-zA-Z0-9_]/', '', $rawName) ?: 'mosaic';
-        $user = trim((string) ($_POST['db_user'] ?? 'mosaic'));
+        $rawName = trim((string) ($_POST['db_name'] ?? 'stavo'));
+        $name = preg_replace('/[^a-zA-Z0-9_]/', '', $rawName) ?: 'stavo';
+        $user = trim((string) ($_POST['db_user'] ?? 'stavo'));
         $pass = (string) ($_POST['db_pass'] ?? '');
         $adminUser = strtolower(trim((string) ($_POST['admin_user'] ?? '')));
         $adminPass = (string) ($_POST['admin_pass'] ?? '');
@@ -1629,7 +1736,7 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
     }
 
     if ($cfg === null) {
-        renderMosaicSetupPage([], '127.0.0.1', 'stave', 'stave', 'admin');
+        renderMosaicSetupPage([], '127.0.0.1', 'stavo', 'stavo', 'admin');
         return false;
     }
 
@@ -1678,7 +1785,7 @@ function renderMosaicSetupPage(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Stave v<?= $esc(MOSAIC_APP_VERSION) ?> – Automatische Ersteinrichtung</title>
+  <title>STAVO v<?= $esc(MOSAIC_APP_VERSION) ?> – Automatische Ersteinrichtung</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .setup-wrap { max-width: 560px; margin: 48px auto; }
@@ -1698,7 +1805,7 @@ function renderMosaicSetupPage(
 <main class="container setup-wrap">
   <div class="surface">
     <span class="tag">Erststart · v<?= $esc(MOSAIC_APP_VERSION) ?></span>
-    <h1 style="margin:10px 0 6px; color:var(--mosaic-plum); font-size:1.5rem;">Stave automatisch einrichten</h1>
+    <h1 style="margin:10px 0 6px; color:var(--mosaic-plum); font-size:1.5rem;">STAVO automatisch einrichten</h1>
     <p style="margin:0 0 18px; color:var(--mosaic-muted); font-size:0.94rem;">
       Beim ersten Start legt PHP die Konfiguration, Tabellen und Standardinhalte automatisch an.
     </p>

@@ -221,7 +221,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (InvalidArgumentException $e) {
             $errors[] = $e->getMessage();
         } catch (Throwable $e) {
-            error_log('Stave emergency board failed: ' . $e->getMessage());
+            error_log('STAVO emergency board failed: ' . $e->getMessage());
             $errors[] = 'Speichern fehlgeschlagen. Bitte Datenbankzugriff prüfen und erneut versuchen.';
         }
     }
@@ -260,14 +260,14 @@ if ($incidents !== []) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Stave · Notfall-Lageboard (v<?= emergencyBoardEscape($savedAppVersion) ?>)</title>
+  <title>STAVO · Notfall-Lageboard (v<?= emergencyBoardEscape($savedAppVersion) ?>)</title>
   <link rel="stylesheet" href="assets/style.css">
   <link rel="stylesheet" href="assets/emergency.css">
 </head>
 <body>
 <header class="site-header">
   <div class="container header-inner">
-    <a class="brand-link" href="admin.php">Stave · Notfall-Lageboard · v<?= emergencyBoardEscape($savedAppVersion) ?></a>
+    <a class="brand-link" href="admin.php">STAVO · Notfall-Lageboard · v<?= emergencyBoardEscape($savedAppVersion) ?></a>
     <nav aria-label="Notfall-Lageboard-Navigation">
       <ul class="nav-list">
         <li><a href="admin.php">Team-Studio</a></li>

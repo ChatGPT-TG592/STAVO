@@ -148,8 +148,9 @@ video {
   width: 38px;
   height: 38px;
   border-radius: 12px;
-  background: linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
-  color: #fff;
+  background: #fff url("STAVO Logo.png") center / contain no-repeat;
+  border: 1px solid var(--mosaic-line);
+  color: transparent;
   font-weight: 800;
   flex-shrink: 0;
 }

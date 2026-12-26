@@ -150,8 +150,15 @@ if ($userRow !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
 $tasks = $userRow !== null ? $db->query("SELECT * FROM `mosaic_tasks` ORDER BY `status` ASC, `due_date` ASC LIMIT 30")->fetchAll() : [];
 $inbox = [];
 if ($userRow !== null) {
-    $mStmt = $db->prepare("SELECT * FROM `mosaic_messages` WHERE LOWER(`recipient_user`) = :u OR LOWER(`sender_user`) = :u ORDER BY `created_at` DESC LIMIT 20");
-    $mStmt->execute([':u' => $currentUser]);
+    $mStmt = $db->prepare(
+        "SELECT * FROM `mosaic_messages`
+         WHERE LOWER(`recipient_user`) = :r OR LOWER(`sender_user`) = :s
+         ORDER BY `created_at` DESC LIMIT 20"
+    );
+    $mStmt->execute([
+        ':r' => $currentUser,
+        ':s' => $currentUser,
+    ]);
     $inbox = $mStmt->fetchAll();
 }
 $rooms = $userRow !== null ? $db->query("SELECT * FROM `mosaic_rooms` WHERE `active` = 1 ORDER BY `name` ASC")->fetchAll() : [];

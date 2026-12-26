@@ -4,8 +4,8 @@ declare(strict_types=1);
 const MOSAIC_DATA_DIR = __DIR__ . '/data';
 const MOSAIC_CONFIG_FILE = MOSAIC_DATA_DIR . '/config.php';
 const MOSAIC_LEGACY_CONTENT_FILE = MOSAIC_DATA_DIR . '/content.json';
-const MOSAIC_LATEST_SCHEMA_VERSION = 5;
-const MOSAIC_APP_VERSION = '1.2.0';
+const MOSAIC_LATEST_SCHEMA_VERSION = 6;
+const MOSAIC_APP_VERSION = '2.3.7';
 
 function mosaicSendSecurityHeaders(): void
 {
@@ -254,35 +254,58 @@ function mosaicSyncAppVersion(PDO $db, string $version = MOSAIC_APP_VERSION): st
 
 function mosaicGetDataFingerprint(PDO $db): string
 {
-    $parts = [
-        MOSAIC_APP_VERSION,
-        (string) mosaicGetSchemaVersion($db),
+    $primaryKeys = [
+        'mosaic_appointments' => ['id'],
+        'mosaic_audit_logs' => ['id'],
+        'mosaic_blocks' => ['id'],
+        'mosaic_break_duty' => ['id'],
+        'mosaic_classbook_entries' => ['id'],
+        'mosaic_classes' => ['id'],
+        'mosaic_event_registrations' => ['id'],
+        'mosaic_events' => ['id'],
+        'mosaic_messages' => ['id'],
+        'mosaic_meta' => ['meta_key'],
+        'mosaic_notifications' => ['id'],
+        'mosaic_parent_students' => ['id'],
+        'mosaic_permissions' => ['perm_key'],
+        'mosaic_period_times' => ['period_number'],
+        'mosaic_resources' => ['id'],
+        'mosaic_role_permissions' => ['role', 'perm_key'],
+        'mosaic_room_bookings' => ['id'],
+        'mosaic_rooms' => ['id'],
+        'mosaic_slides' => ['id'],
+        'mosaic_students' => ['id'],
+        'mosaic_support_requests' => ['id'],
+        'mosaic_substitutions' => ['id'],
+        'mosaic_task_comments' => ['id'],
+        'mosaic_tasks' => ['id'],
+        'mosaic_timetable_entries' => ['id'],
+        'mosaic_user_permissions' => ['user_id', 'perm_key'],
+        'mosaic_users' => ['id'],
     ];
+    $hash = hash_init('sha256');
+    hash_update($hash, MOSAIC_APP_VERSION . '|' . mosaicGetSchemaVersion($db));
 
-    $queries = [
-        "SELECT COALESCE(GROUP_CONCAT(CONCAT(`meta_key`, ':', MD5(`meta_value`)) ORDER BY `meta_key` SEPARATOR '|'), '') FROM `mosaic_meta`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_events`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), ''), ':', COALESCE(SUM(`visible`), 0)) FROM `mosaic_slides`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), ''), ':', COALESCE(SUM(`visible`), 0)) FROM `mosaic_blocks`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_break_duty`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_classbook_entries`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_students`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_classes`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_tasks`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_messages`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_room_bookings`",
-        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_support_requests`",
-    ];
-
-    foreach ($queries as $sql) {
-        try {
-            $parts[] = (string) $db->query($sql)->fetchColumn();
-        } catch (Throwable $e) {
-            $parts[] = 'err';
+    foreach ($primaryKeys as $table => $keys) {
+        hash_update($hash, '|' . $table . '|');
+        $orderBy = implode(', ', array_map(
+            static function (string $key): string {
+                return '`' . str_replace('`', '``', $key) . '`';
+            },
+            $keys
+        ));
+        $where = $table === 'mosaic_meta' ? " WHERE `meta_key` != 'app_version'" : '';
+        $stmt = $db->query('SELECT * FROM `' . $table . '`' . $where . ' ORDER BY ' . $orderBy);
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $encoded = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+            if ($encoded === false) {
+                throw new RuntimeException('Datenbankzeile für den Änderungsabgleich konnte nicht codiert werden.');
+            }
+            hash_update($hash, pack('N', strlen($encoded)) . $encoded);
         }
     }
 
-    return sha1(implode('||', $parts));
+    return hash_final($hash);
 }
 
 function mosaicRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $intervalMs = 15000, bool $autoReload = true): string
@@ -312,9 +335,9 @@ function mosaicRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $inter
         credentials: 'same-origin',
         headers: { 'Accept': 'application/json' }
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error('Datenbankprüfung fehlgeschlagen.');
       const data = await res.json();
-      if (!data || !data.ok) return;
+      if (!data || !data.ok) throw new Error('Datenbankprüfung fehlgeschlagen.');
 
       const fp = String(data.fingerprint || '');
       const srvVer = String(data.app_version || CLIENT_VERSION);
@@ -332,7 +355,7 @@ function mosaicRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $inter
         }
       }
     } catch (err) {
-      // Stiller Fallback bei Netzwerkunterbrechung
+      window.dispatchEvent(new CustomEvent('mosaic:sync-error'));
     } finally {
       syncing = false;
     }
@@ -839,6 +862,59 @@ function runMosaicMigrations(PDO $db): void
 
         mosaicSetSchemaVersion($db, 5);
         $current = 5;
+    }
+
+    if ($current < 6) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_period_times` (
+              `period_number` TINYINT UNSIGNED NOT NULL,
+              `start_time` VARCHAR(5) NOT NULL DEFAULT '',
+              `end_time` VARCHAR(5) NOT NULL DEFAULT '',
+              PRIMARY KEY (`period_number`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_timetable_entries` (
+              `id` VARCHAR(40) NOT NULL,
+              `class_name` VARCHAR(60) NOT NULL,
+              `weekday` TINYINT UNSIGNED NOT NULL,
+              `period_number` TINYINT UNSIGNED NOT NULL,
+              `subject` VARCHAR(100) NOT NULL DEFAULT '',
+              `teacher` VARCHAR(120) NOT NULL DEFAULT '',
+              `room` VARCHAR(80) NOT NULL DEFAULT '',
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_timetable_class_slot` (`class_name`, `weekday`, `period_number`),
+              KEY `idx_timetable_slot` (`weekday`, `period_number`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_substitutions` (
+              `id` VARCHAR(40) NOT NULL,
+              `substitute_date` DATE NOT NULL,
+              `class_name` VARCHAR(60) NOT NULL,
+              `period_number` TINYINT UNSIGNED NOT NULL,
+              `status` VARCHAR(20) NOT NULL DEFAULT 'changed',
+              `subject` VARCHAR(100) NOT NULL DEFAULT '',
+              `teacher` VARCHAR(120) NOT NULL DEFAULT '',
+              `room` VARCHAR(80) NOT NULL DEFAULT '',
+              `notes` VARCHAR(255) NOT NULL DEFAULT '',
+              `updated_by` VARCHAR(64) NOT NULL DEFAULT '',
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_substitution_class_slot` (`substitute_date`, `class_name`, `period_number`),
+              KEY `idx_substitution_date` (`substitute_date`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $periodStmt = $db->prepare(
+            "INSERT IGNORE INTO `mosaic_period_times` (`period_number`, `start_time`, `end_time`)
+             VALUES (:period, '', '')"
+        );
+        for ($period = 1; $period <= 10; $period++) {
+            $periodStmt->execute([':period' => $period]);
+        }
+
+        mosaicSetSchemaVersion($db, 6);
+        $current = 6;
     }
 
     mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);

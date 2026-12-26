@@ -1,0 +1,204 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/db_config.php';
+mosaicSendSecurityHeaders();
+
+if (!ensureMosaicConfiguredOrRenderSetup()) {
+    exit;
+}
+
+$db = mosaicDb();
+$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+$date = is_string($_GET['date'] ?? null) ? $_GET['date'] : date('Y-m-d');
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+    $date = date('Y-m-d');
+}
+[$year, $month, $day] = array_map('intval', explode('-', $date));
+if (!checkdate($month, $day, $year)) {
+    $date = date('Y-m-d');
+}
+
+$classes = $db->query(
+    "SELECT `class_name` FROM `mosaic_classes`
+     UNION SELECT DISTINCT `class_name` FROM `mosaic_timetable_entries`
+     UNION SELECT DISTINCT `class_name` FROM `mosaic_substitutions`
+     ORDER BY `class_name`"
+)->fetchAll(PDO::FETCH_COLUMN);
+$className = is_string($_GET['class'] ?? null) ? trim($_GET['class']) : '';
+if (!in_array($className, $classes, true)) {
+    $className = (string) ($classes[0] ?? '');
+}
+
+$periodTimes = [];
+foreach ($db->query("SELECT `period_number`, `start_time`, `end_time` FROM `mosaic_period_times`")->fetchAll() as $row) {
+    $periodTimes[(int) $row['period_number']] = $row;
+}
+
+$schedule = [];
+$substitutions = [];
+if ($className !== '') {
+    $stmt = $db->prepare(
+        "SELECT `weekday`, `period_number`, `subject`, `teacher`, `room`
+         FROM `mosaic_timetable_entries`
+         WHERE `class_name` = :class_name
+         ORDER BY `weekday`, `period_number`"
+    );
+    $stmt->execute([':class_name' => $className]);
+    foreach ($stmt->fetchAll() as $row) {
+        $schedule[(int) $row['weekday']][(int) $row['period_number']] = $row;
+    }
+
+    $stmt = $db->prepare(
+        "SELECT `period_number`, `status`, `subject`, `teacher`, `room`, `notes`
+         FROM `mosaic_substitutions`
+         WHERE `substitute_date` = :date AND `class_name` = :class_name
+         ORDER BY `period_number`"
+    );
+    $stmt->execute([':date' => $date, ':class_name' => $className]);
+    foreach ($stmt->fetchAll() as $row) {
+        $substitutions[(int) $row['period_number']] = $row;
+    }
+}
+
+$weekdays = [1 => 'Montag', 2 => 'Dienstag', 3 => 'Mittwoch', 4 => 'Donnerstag', 5 => 'Freitag'];
+$selectedWeekday = (int) date('N', strtotime($date));
+$dateObject = new DateTimeImmutable($date);
+$monday = $dateObject->modify('-' . ($selectedWeekday - 1) . ' days');
+function planEscape(string $value): string
+{
+    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+?>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stunden- &amp; Vertretungsplan (v<?= planEscape($savedAppVersion) ?>)</title>
+  <meta name="description" content="Öffentlicher Stunden- und Vertretungsplan der Schule.">
+  <link rel="stylesheet" href="assets/style.css">
+  <style>
+    .public-plan { overflow-x:auto; }
+    .public-plan table { width:100%; min-width:720px; border-collapse:collapse; }
+    .public-plan th,.public-plan td { border:1px solid var(--mosaic-line); padding:10px; text-align:left; vertical-align:top; }
+    .public-plan th { background:#f6effa; color:var(--mosaic-plum); }
+    .public-plan .selected-day { background:#fff7e6; }
+    .public-plan-time { display:block; color:var(--mosaic-muted); font-size:.82rem; white-space:nowrap; }
+    .public-plan-change { display:inline-block; margin-bottom:4px; padding:2px 7px; border-radius:999px; background:#fff0f3; color:#7d152b; font-size:.76rem; font-weight:800; }
+    .public-plan-empty { color:var(--mosaic-muted); }
+  </style>
+</head>
+<body>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand-link" href="index.php">Mosaic · Stunden- &amp; Vertretungsplan · v<?= planEscape($savedAppVersion) ?></a>
+    <nav aria-label="Plan-Navigation">
+      <ul class="nav-list">
+        <li><a href="index.php">Startseite</a></li>
+        <li><a href="admin.php">Team-Studio</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<main class="container" style="padding-top:24px; padding-bottom:64px;">
+  <section class="hero">
+    <h1>Stunden- &amp; Vertretungsplan</h1>
+    <p>Wähle eine Klasse und ein Datum. Vertretungen und Änderungen gelten nur für das ausgewählte Datum.</p>
+  </section>
+
+  <section class="surface" style="margin-bottom:18px;">
+    <form method="get" class="grid-2">
+      <div class="field">
+        <label for="class">Klasse</label>
+        <select id="class" name="class" required>
+          <?php foreach ($classes as $class): ?>
+            <option value="<?= planEscape((string) $class) ?>" <?= $className === $class ? 'selected' : '' ?>><?= planEscape((string) $class) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="field">
+        <label for="date">Vertretungen für Datum</label>
+        <input id="date" name="date" type="date" value="<?= planEscape($date) ?>" required>
+      </div>
+      <div><button class="btn" type="submit">Plan anzeigen</button></div>
+    </form>
+  </section>
+
+  <?php if ($className === ''): ?>
+    <div class="notice">Derzeit sind noch keine Klassen oder Stundenplaneinträge vorhanden.</div>
+  <?php else: ?>
+    <section class="surface">
+      <h2><?= planEscape($className) ?> · Wochenübersicht</h2>
+      <div class="public-plan">
+        <table>
+          <thead>
+            <tr>
+              <th>Stunde</th>
+              <?php foreach ($weekdays as $weekday => $name):
+                  $columnDate = $monday->modify('+' . ($weekday - 1) . ' days');
+              ?>
+                <th class="<?= $weekday === $selectedWeekday ? 'selected-day' : '' ?>">
+                  <?= planEscape($name) ?>
+                  <span class="public-plan-time"><?= planEscape($columnDate->format('d.m.')) ?></span>
+                </th>
+              <?php endforeach; ?>
+            </tr>
+          </thead>
+          <tbody>
+          <?php for ($period = 1; $period <= 10; $period++):
+              $times = $periodTimes[$period] ?? ['start_time' => '', 'end_time' => ''];
+              $timeLabel = trim((string) $times['start_time']) !== '' && trim((string) $times['end_time']) !== ''
+                  ? trim((string) $times['start_time']) . '–' . trim((string) $times['end_time'])
+                  : '';
+          ?>
+            <tr>
+              <th><?= $period ?>. Stunde<?= $timeLabel !== '' ? '<span class="public-plan-time">' . planEscape($timeLabel) . '</span>' : '' ?></th>
+              <?php foreach ($weekdays as $weekday => $name):
+                  $entry = $schedule[$weekday][$period] ?? null;
+                  $change = $weekday === $selectedWeekday ? ($substitutions[$period] ?? null) : null;
+                  $changeSubject = $change !== null ? (string) $change['subject'] : '';
+                  if ($changeSubject === '' && $entry !== null) {
+                      $changeSubject = (string) $entry['subject'];
+                  }
+                  if ($changeSubject === '') {
+                      $changeSubject = 'Stundenänderung';
+                  }
+                  $teacher = $change !== null && $change['teacher'] !== ''
+                      ? (string) $change['teacher']
+                      : (string) ($entry['teacher'] ?? '');
+                  $room = $change !== null && $change['room'] !== ''
+                      ? (string) $change['room']
+                      : (string) ($entry['room'] ?? '');
+              ?>
+                <td class="<?= $weekday === $selectedWeekday ? 'selected-day' : '' ?>">
+                  <?php if ($change !== null && $change['status'] === 'cancelled'): ?>
+                    <span class="public-plan-change">ENTFÄLLT</span>
+                    <?php if ((string) $change['notes'] !== ''): ?><div><?= planEscape((string) $change['notes']) ?></div><?php endif; ?>
+                  <?php elseif ($change !== null): ?>
+                    <span class="public-plan-change">ÄNDERUNG</span>
+                    <strong><?= planEscape($changeSubject) ?></strong>
+                    <?php if ($teacher !== ''): ?><div><?= planEscape($teacher) ?></div><?php endif; ?>
+                    <?php if ($room !== ''): ?><div>Raum <?= planEscape($room) ?></div><?php endif; ?>
+                    <?php if ((string) $change['notes'] !== ''): ?><div><?= planEscape((string) $change['notes']) ?></div><?php endif; ?>
+                  <?php elseif ($entry !== null): ?>
+                    <strong><?= planEscape((string) $entry['subject']) ?></strong>
+                    <?php if ((string) $entry['teacher'] !== ''): ?><div><?= planEscape((string) $entry['teacher']) ?></div><?php endif; ?>
+                    <?php if ((string) $entry['room'] !== ''): ?><div>Raum <?= planEscape((string) $entry['room']) ?></div><?php endif; ?>
+                  <?php else: ?>
+                    <span class="public-plan-empty">–</span>
+                  <?php endif; ?>
+                </td>
+              <?php endforeach; ?>
+            </tr>
+          <?php endfor; ?>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  <?php endif; ?>
+  <p style="margin-top:14px; color:var(--mosaic-muted); font-size:.85rem;">Öffentliche Anzeige. Bitte keine personenbezogenen oder vertraulichen Angaben in Vertretungshinweisen eintragen.</p>
+</main>
+<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, true) ?>
+</body>
+</html>

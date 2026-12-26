@@ -1,0 +1,380 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/db_config.php';
+mosaicStartSession();
+
+if (!ensureMosaicConfiguredOrRenderSetup()) {
+    exit;
+}
+
+$db = mosaicDb();
+$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+$currentUser = isset($_SESSION['mosaic_db_user']) && is_string($_SESSION['mosaic_db_user'])
+    ? strtolower(trim($_SESSION['mosaic_db_user']))
+    : '';
+if ($currentUser === '') {
+    header('Location: admin.php');
+    exit;
+}
+if (!mosaicHasPermission($db, $currentUser, 'system.manage')) {
+    http_response_code(403);
+    exit('Keine Berechtigung zum Verwalten des Stundenplans.');
+}
+
+function planAdminEscape(string $value): string
+{
+    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function planAdminCsrfToken(): string
+{
+    if (empty($_SESSION['plan_admin_csrf'])) {
+        $_SESSION['plan_admin_csrf'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['plan_admin_csrf'];
+}
+
+function planAdminText(string $key, int $maxLength, bool $required = false): string
+{
+    $rawValue = $_POST[$key] ?? '';
+    if (!is_string($rawValue)) {
+        throw new InvalidArgumentException('Ungültige Eingabe.');
+    }
+    $value = trim($rawValue);
+    if (($required && $value === '') || mb_strlen($value, 'UTF-8') > $maxLength) {
+        throw new InvalidArgumentException('Bitte alle Pflichtfelder ausfüllen und die erlaubte Textlänge beachten.');
+    }
+    return $value;
+}
+
+function planAdminInteger(string $key, int $min, int $max): int
+{
+    $value = filter_var($_POST[$key] ?? null, FILTER_VALIDATE_INT);
+    if ($value === false || $value < $min || $value > $max) {
+        throw new InvalidArgumentException('Ungültige Stunde oder Wochentag.');
+    }
+    return $value;
+}
+
+$errors = [];
+$notices = [];
+$status = is_string($_GET['status'] ?? null) ? $_GET['status'] : '';
+if ($status === 'saved') {
+    $notices[] = 'Änderungen gespeichert.';
+} elseif ($status === 'deleted') {
+    $notices[] = 'Eintrag gelöscht.';
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrf = $_POST['csrf_token'] ?? '';
+    if (!is_string($csrf) || !hash_equals(planAdminCsrfToken(), $csrf)) {
+        $errors[] = 'Sicherheitstoken ungültig. Bitte Seite neu laden.';
+    } else {
+        try {
+            $action = (string) ($_POST['action'] ?? '');
+            if ($action === 'save_period_time') {
+                $period = planAdminInteger('period_number', 1, 10);
+                $startRaw = $_POST['start_time'] ?? '';
+                $endRaw = $_POST['end_time'] ?? '';
+                if (!is_string($startRaw) || !is_string($endRaw)) {
+                    throw new InvalidArgumentException('Ungültige Stundenzeit.');
+                }
+                $start = trim($startRaw);
+                $end = trim($endRaw);
+                $validTime = static function (string $time): bool {
+                    if (!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $time)) {
+                        return false;
+                    }
+                    return true;
+                };
+                if (($start === '') !== ($end === '') || ($start !== '' && (!$validTime($start) || !$validTime($end) || $start >= $end))) {
+                    throw new InvalidArgumentException('Bitte gültige Anfangs- und Endzeiten angeben; die Endzeit muss später liegen.');
+                }
+                $stmt = $db->prepare("UPDATE `mosaic_period_times` SET `start_time` = :start, `end_time` = :end WHERE `period_number` = :period");
+                $stmt->execute([':start' => $start, ':end' => $end, ':period' => $period]);
+                mosaicWriteAuditLog($db, $currentUser, 'timetable.period_time.save', 'period', (string) $period, $start . '–' . $end);
+            } elseif ($action === 'save_timetable_entry') {
+                $className = planAdminText('class_name', 60, true);
+                $weekday = planAdminInteger('weekday', 1, 5);
+                $period = planAdminInteger('period_number', 1, 10);
+                $subject = planAdminText('subject', 100, true);
+                $teacher = planAdminText('teacher', 120);
+                $room = planAdminText('room', 80);
+                $id = bin2hex(random_bytes(16));
+                $stmt = $db->prepare(
+                    "INSERT INTO `mosaic_timetable_entries` (`id`, `class_name`, `weekday`, `period_number`, `subject`, `teacher`, `room`)
+                     VALUES (:id, :class_name, :weekday, :period, :subject, :teacher, :room)
+                     ON DUPLICATE KEY UPDATE `subject` = VALUES(`subject`), `teacher` = VALUES(`teacher`), `room` = VALUES(`room`)"
+                );
+                $stmt->execute([
+                    ':id' => $id,
+                    ':class_name' => $className,
+                    ':weekday' => $weekday,
+                    ':period' => $period,
+                    ':subject' => $subject,
+                    ':teacher' => $teacher,
+                    ':room' => $room,
+                ]);
+                mosaicWriteAuditLog($db, $currentUser, 'timetable.entry.save', 'timetable', $className, 'Wochentag ' . $weekday . ', Stunde ' . $period);
+            } elseif ($action === 'delete_timetable_entry') {
+                $id = $_POST['entry_id'] ?? '';
+                if (!is_string($id)) {
+                    throw new InvalidArgumentException('Ungültiger Stundenplaneintrag.');
+                }
+                if (!preg_match('/^[a-f0-9]{32}$/', $id)) {
+                    throw new InvalidArgumentException('Ungültiger Stundenplaneintrag.');
+                }
+                $stmt = $db->prepare("DELETE FROM `mosaic_timetable_entries` WHERE `id` = :id");
+                $stmt->execute([':id' => $id]);
+                mosaicWriteAuditLog($db, $currentUser, 'timetable.entry.delete', 'timetable', $id, 'Stundenplaneintrag gelöscht');
+            } elseif ($action === 'save_substitution') {
+                $date = $_POST['substitute_date'] ?? '';
+                if (!is_string($date)) {
+                    throw new InvalidArgumentException('Ungültiges Vertretungsdatum.');
+                }
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+                    throw new InvalidArgumentException('Ungültiges Vertretungsdatum.');
+                }
+                [$year, $month, $day] = array_map('intval', explode('-', $date));
+                if (!checkdate($month, $day, $year) || (int) date('N', strtotime($date)) > 5) {
+                    throw new InvalidArgumentException('Bitte ein gültiges Datum von Montag bis Freitag angeben.');
+                }
+                $className = planAdminText('class_name', 60, true);
+                $period = planAdminInteger('period_number', 1, 10);
+                $statusValue = $_POST['status'] ?? 'changed';
+                if (!is_string($statusValue)) {
+                    throw new InvalidArgumentException('Ungültiger Vertretungsstatus.');
+                }
+                if (!in_array($statusValue, ['changed', 'cancelled'], true)) {
+                    throw new InvalidArgumentException('Ungültiger Vertretungsstatus.');
+                }
+                $subject = planAdminText('subject', 100);
+                $teacher = planAdminText('teacher', 120);
+                $room = planAdminText('room', 80);
+                $notes = planAdminText('notes', 255);
+                if ($statusValue === 'changed' && $subject === '' && $teacher === '' && $room === '' && $notes === '') {
+                    throw new InvalidArgumentException('Für eine Änderung bitte mindestens Fach, Lehrkraft, Raum oder Hinweis eintragen.');
+                }
+                $id = bin2hex(random_bytes(16));
+                $stmt = $db->prepare(
+                    "INSERT INTO `mosaic_substitutions` (`id`, `substitute_date`, `class_name`, `period_number`, `status`, `subject`, `teacher`, `room`, `notes`, `updated_by`)
+                     VALUES (:id, :sub_date, :class_name, :period, :status, :subject, :teacher, :room, :notes, :updated_by)
+                     ON DUPLICATE KEY UPDATE `status` = VALUES(`status`), `subject` = VALUES(`subject`), `teacher` = VALUES(`teacher`), `room` = VALUES(`room`), `notes` = VALUES(`notes`), `updated_by` = VALUES(`updated_by`)"
+                );
+                $stmt->execute([
+                    ':id' => $id,
+                    ':sub_date' => $date,
+                    ':class_name' => $className,
+                    ':period' => $period,
+                    ':status' => $statusValue,
+                    ':subject' => $subject,
+                    ':teacher' => $teacher,
+                    ':room' => $room,
+                    ':notes' => $notes,
+                    ':updated_by' => $currentUser,
+                ]);
+                mosaicWriteAuditLog($db, $currentUser, 'timetable.substitution.save', 'substitution', $className, $date . ', Stunde ' . $period);
+            } elseif ($action === 'delete_substitution') {
+                $id = $_POST['substitution_id'] ?? '';
+                if (!is_string($id)) {
+                    throw new InvalidArgumentException('Ungültiger Vertretungseintrag.');
+                }
+                if (!preg_match('/^[a-f0-9]{32}$/', $id)) {
+                    throw new InvalidArgumentException('Ungültiger Vertretungseintrag.');
+                }
+                $stmt = $db->prepare("DELETE FROM `mosaic_substitutions` WHERE `id` = :id");
+                $stmt->execute([':id' => $id]);
+                mosaicWriteAuditLog($db, $currentUser, 'timetable.substitution.delete', 'substitution', $id, 'Vertretung gelöscht');
+            } else {
+                throw new InvalidArgumentException('Unbekannte Aktion.');
+            }
+
+            $deleted = in_array($action, ['delete_timetable_entry', 'delete_substitution'], true);
+            header('Location: plan_admin.php?status=' . ($deleted ? 'deleted' : 'saved'));
+            exit;
+        } catch (InvalidArgumentException $e) {
+            $errors[] = $e->getMessage();
+        } catch (Throwable $e) {
+            error_log('Mosaic timetable admin failed: ' . $e->getMessage());
+            $errors[] = 'Speichern fehlgeschlagen. Bitte Datenbankzugriff prüfen und erneut versuchen.';
+        }
+    }
+}
+
+$periodTimes = $db->query("SELECT `period_number`, `start_time`, `end_time` FROM `mosaic_period_times` ORDER BY `period_number`")->fetchAll();
+$schedule = $db->query(
+    "SELECT `id`, `class_name`, `weekday`, `period_number`, `subject`, `teacher`, `room`
+     FROM `mosaic_timetable_entries`
+     ORDER BY `class_name`, `weekday`, `period_number`"
+)->fetchAll();
+$substitutions = $db->query(
+    "SELECT `id`, `substitute_date`, `class_name`, `period_number`, `status`, `subject`, `teacher`, `room`, `notes`
+     FROM `mosaic_substitutions`
+     WHERE `substitute_date` >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+     ORDER BY `substitute_date`, `class_name`, `period_number`
+     LIMIT 200"
+)->fetchAll();
+$classes = $db->query(
+    "SELECT `class_name` FROM `mosaic_classes`
+     UNION SELECT DISTINCT `class_name` FROM `mosaic_timetable_entries`
+     ORDER BY `class_name`"
+)->fetchAll(PDO::FETCH_COLUMN);
+$weekdays = [1 => 'Montag', 2 => 'Dienstag', 3 => 'Mittwoch', 4 => 'Donnerstag', 5 => 'Freitag'];
+$today = date('Y-m-d');
+?>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stunden- &amp; Vertretungsplan verwalten (v<?= planAdminEscape($savedAppVersion) ?>)</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <style>
+    .plan-admin-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+    .plan-admin-table-wrap { overflow-x:auto; }
+    .plan-admin-table { width:100%; border-collapse:collapse; min-width:720px; }
+    .plan-admin-table th,.plan-admin-table td { border-bottom:1px solid var(--mosaic-line); padding:9px; text-align:left; vertical-align:top; }
+    .plan-admin-table th { color:var(--mosaic-plum); }
+  </style>
+</head>
+<body>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand-link" href="admin.php">Team-Studio · Stundenplan · v<?= planAdminEscape($savedAppVersion) ?></a>
+    <nav aria-label="Stundenplan-Navigation">
+      <ul class="nav-list">
+        <li><a href="plan.php">Öffentliche Anzeige</a></li>
+        <li><a href="admin.php?tab=system">Backup &amp; Migration</a></li>
+        <li><a href="admin.php?logout=1">Abmelden</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<main class="container" style="padding-top:24px; padding-bottom:64px;">
+  <h1>Stunden- &amp; Vertretungsplan</h1>
+  <p>Öffentliche Leseansicht ohne Schülerdaten: <a href="plan.php">plan.php</a>. Stundenplanänderungen gelten pro Klasse, Wochentag und Stunde; Vertretungen überschreiben den Wochenplan nur am angegebenen Datum. Speichern eines bereits belegten Klassen-/Tages-/Stundenfelds aktualisiert den Eintrag.</p>
+  <?php foreach ($notices as $notice): ?><div class="notice notice--ok"><?= planAdminEscape($notice) ?></div><?php endforeach; ?>
+  <?php foreach ($errors as $error): ?><div class="notice notice--err"><?= planAdminEscape($error) ?></div><?php endforeach; ?>
+
+  <section class="surface" style="margin:18px 0;">
+    <h2>Stundenzeiten</h2>
+    <div class="plan-admin-grid">
+      <?php foreach ($periodTimes as $period): ?>
+        <form method="post" class="surface" style="margin:0; box-shadow:none;">
+          <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
+          <input type="hidden" name="action" value="save_period_time">
+          <input type="hidden" name="period_number" value="<?= (int) $period['period_number'] ?>">
+          <strong><?= (int) $period['period_number'] ?>. Stunde</strong>
+          <div class="grid-2">
+            <div class="field"><label>Beginn</label><input type="time" name="start_time" value="<?= planAdminEscape((string) $period['start_time']) ?>"></div>
+            <div class="field"><label>Ende</label><input type="time" name="end_time" value="<?= planAdminEscape((string) $period['end_time']) ?>"></div>
+          </div>
+          <button class="btn btn-sm" type="submit">Zeiten speichern</button>
+        </form>
+      <?php endforeach; ?>
+    </div>
+  </section>
+
+  <section class="surface" style="margin:18px 0;">
+    <h2>Wöchentlichen Stundenplan eintragen</h2>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
+      <input type="hidden" name="action" value="save_timetable_entry">
+      <div class="plan-admin-grid">
+        <div class="field"><label for="schedule_class">Klasse</label><input id="schedule_class" name="class_name" list="schoolClasses" maxlength="60" required></div>
+        <div class="field"><label for="schedule_day">Wochentag</label><select id="schedule_day" name="weekday"><?php foreach ($weekdays as $number => $name): ?><option value="<?= $number ?>"><?= planAdminEscape($name) ?></option><?php endforeach; ?></select></div>
+        <div class="field"><label for="schedule_period">Stunde</label><select id="schedule_period" name="period_number"><?php for ($period = 1; $period <= 10; $period++): ?><option value="<?= $period ?>"><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+        <div class="field"><label for="schedule_subject">Fach / Eintrag</label><input id="schedule_subject" name="subject" maxlength="100" required></div>
+        <div class="field"><label for="schedule_teacher">Lehrkraft</label><input id="schedule_teacher" name="teacher" maxlength="120"></div>
+        <div class="field"><label for="schedule_room">Raum</label><input id="schedule_room" name="room" maxlength="80"></div>
+      </div>
+      <button class="btn" type="submit">Stundenplaneintrag speichern</button>
+    </form>
+  </section>
+
+  <section class="surface" style="margin:18px 0;">
+    <h2>Vertretung / Änderung für ein Datum</h2>
+    <p>Alle Angaben in diesem Bereich werden öffentlich angezeigt. Keine personenbezogenen oder vertraulichen Angaben eintragen.</p>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
+      <input type="hidden" name="action" value="save_substitution">
+      <div class="plan-admin-grid">
+        <div class="field"><label for="sub_date">Datum</label><input id="sub_date" name="substitute_date" type="date" value="<?= planAdminEscape($today) ?>" required></div>
+        <div class="field"><label for="sub_class">Klasse</label><input id="sub_class" name="class_name" list="schoolClasses" maxlength="60" required></div>
+        <div class="field"><label for="sub_period">Stunde</label><select id="sub_period" name="period_number"><?php for ($period = 1; $period <= 10; $period++): ?><option value="<?= $period ?>"><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+        <div class="field"><label for="sub_status">Änderung</label><select id="sub_status" name="status"><option value="changed">Geändert / vertreten</option><option value="cancelled">Entfällt</option></select></div>
+        <div class="field"><label for="sub_subject">Fach / neuer Eintrag</label><input id="sub_subject" name="subject" maxlength="100"></div>
+        <div class="field"><label for="sub_teacher">Lehrkraft / Vertretung</label><input id="sub_teacher" name="teacher" maxlength="120"></div>
+        <div class="field"><label for="sub_room">Raum</label><input id="sub_room" name="room" maxlength="80"></div>
+        <div class="field"><label for="sub_notes">Hinweis</label><input id="sub_notes" name="notes" maxlength="255"></div>
+      </div>
+      <button class="btn" type="submit">Änderung veröffentlichen</button>
+    </form>
+  </section>
+
+  <datalist id="schoolClasses"><?php foreach ($classes as $class): ?><option value="<?= planAdminEscape((string) $class) ?>"><?php endforeach; ?></datalist>
+
+  <section class="surface" style="margin:18px 0;">
+    <h2>Eingetragener Wochenplan</h2>
+    <?php if ($schedule === []): ?>
+      <p>Noch keine Stundenplaneinträge erfasst.</p>
+    <?php else: ?>
+      <div class="plan-admin-table-wrap"><table class="plan-admin-table">
+        <thead><tr><th>Klasse</th><th>Tag</th><th>Stunde</th><th>Fach</th><th>Lehrkraft</th><th>Raum</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($schedule as $entry): ?>
+          <tr>
+            <td><?= planAdminEscape((string) $entry['class_name']) ?></td>
+            <td><?= planAdminEscape($weekdays[(int) $entry['weekday']] ?? '') ?></td>
+            <td><?= (int) $entry['period_number'] ?>.</td>
+            <td><?= planAdminEscape((string) $entry['subject']) ?></td>
+            <td><?= planAdminEscape((string) $entry['teacher']) ?></td>
+            <td><?= planAdminEscape((string) $entry['room']) ?></td>
+            <td><form method="post" onsubmit="return confirm('Stundenplaneintrag löschen?');">
+              <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
+              <input type="hidden" name="action" value="delete_timetable_entry">
+              <input type="hidden" name="entry_id" value="<?= planAdminEscape((string) $entry['id']) ?>">
+              <button class="btn btn-sm btn-danger" type="submit">Löschen</button>
+            </form></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+    <?php endif; ?>
+  </section>
+
+  <section class="surface" style="margin:18px 0;">
+    <h2>Vertretungen und Änderungen</h2>
+    <?php if ($substitutions === []): ?>
+      <p>Keine Vertretungen im Zeitraum der letzten sieben Tage und der Zukunft eingetragen.</p>
+    <?php else: ?>
+      <div class="plan-admin-table-wrap"><table class="plan-admin-table">
+        <thead><tr><th>Datum</th><th>Klasse</th><th>Stunde</th><th>Status</th><th>Fach</th><th>Lehrkraft</th><th>Raum</th><th>Hinweis</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($substitutions as $substitution): ?>
+          <tr>
+            <td><?= planAdminEscape((string) $substitution['substitute_date']) ?></td>
+            <td><?= planAdminEscape((string) $substitution['class_name']) ?></td>
+            <td><?= (int) $substitution['period_number'] ?>.</td>
+            <td><?= $substitution['status'] === 'cancelled' ? 'Entfällt' : 'Geändert' ?></td>
+            <td><?= planAdminEscape((string) $substitution['subject']) ?></td>
+            <td><?= planAdminEscape((string) $substitution['teacher']) ?></td>
+            <td><?= planAdminEscape((string) $substitution['room']) ?></td>
+            <td><?= planAdminEscape((string) $substitution['notes']) ?></td>
+            <td><form method="post" onsubmit="return confirm('Vertretung löschen?');">
+              <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
+              <input type="hidden" name="action" value="delete_substitution">
+              <input type="hidden" name="substitution_id" value="<?= planAdminEscape((string) $substitution['id']) ?>">
+              <button class="btn btn-sm btn-danger" type="submit">Löschen</button>
+            </form></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+    <?php endif; ?>
+  </section>
+</main>
+<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, false) ?>
+</body>
+</html>

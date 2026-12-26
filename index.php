@@ -275,6 +275,7 @@ if (!empty($a11y['reduced_motion'])) {
         <li><a href="mosaic_hub.php">Hilfe &amp; Hub</a></li>
         <li><a href="student_parent.php">Schüler &amp; Eltern</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
+        <li><a href="plan.php">Stunden- &amp; Vertretungsplan</a></li>
         <li><a href="display.php">Monitor-Board</a></li>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
       </ul>
@@ -446,6 +447,6 @@ if (!empty($a11y['reduced_motion'])) {
     </div>
   </div>
 </footer>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 15000, true) ?>
+<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, true) ?>
 </body>
 </html>

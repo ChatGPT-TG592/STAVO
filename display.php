@@ -757,6 +757,6 @@ foreach ($slides as $sl) {
   scheduleNext();
 })();
 </script>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 12000, true) ?>
+<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, true) ?>
 </body>
 </html>

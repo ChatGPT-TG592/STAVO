@@ -225,6 +225,6 @@ if (!empty($a11y['reduced_motion'])) {
     </section>
   <?php endif; ?>
 </main>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 15000, true) ?>
+<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, true) ?>
 </body>
 </html>

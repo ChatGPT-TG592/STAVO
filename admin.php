@@ -163,6 +163,9 @@ if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
             'resources' => "SELECT * FROM `mosaic_resources`",
             'rooms' => "SELECT * FROM `mosaic_rooms`",
             'room_bookings' => "SELECT * FROM `mosaic_room_bookings`",
+            'period_times' => "SELECT * FROM `mosaic_period_times`",
+            'timetable_entries' => "SELECT * FROM `mosaic_timetable_entries`",
+            'substitutions' => "SELECT * FROM `mosaic_substitutions`",
         ];
         $snapshot = [
             'exported_at' => date('c'),
@@ -1171,6 +1174,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       ?>
         <a class="studio-tab <?= $activeTab === $k ? 'is-active' : '' ?>" href="?tab=<?= h($k) ?>"><?= h($lbl) ?></a>
       <?php endforeach; ?>
+      <a class="studio-tab" href="plan_admin.php">Stundenplan</a>
     </nav>
 
     <?php if ($activeTab === 'overview'): ?>
@@ -1766,14 +1770,90 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <input type="hidden" name="action" value="run_migrations">
             <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Version &amp; Migrationen prüfen</button>
           </form>
+          <div style="border-top:1px solid var(--mosaic-line); margin-top:16px; padding-top:14px;">
+            <strong>GitHub-Release prüfen</strong>
+            <p style="color:var(--mosaic-muted); font-size:0.9rem;">Prüft die neueste stabile Version von teamgreis/mosaic-website. Die Installation erfolgt anschließend manuell über GitHub.</p>
+            <button id="checkGithubRelease" class="btn btn-sm" type="button" style="border:1px solid var(--mosaic-line);">Nach Updates suchen</button>
+            <span id="githubReleaseStatus" role="status" aria-live="polite" style="margin-left:8px; font-size:0.9rem;"></span>
+            <div><a id="githubReleaseLink" href="https://github.com/teamgreis/mosaic-website/releases/latest" target="_blank" rel="noopener noreferrer" hidden>GitHub-Release öffnen</a></div>
+          </div>
+          <div style="border-top:1px solid var(--mosaic-line); margin-top:16px; padding-top:14px;">
+            <strong>Datenbank-Änderungsprüfung</strong>
+            <p style="color:var(--mosaic-muted); font-size:0.9rem;">Alle Mosaic-Tabelleninhalte werden regelmäßig verglichen. Änderungen, auch an bestehenden Zeilen über phpMyAdmin, werden erkannt. Startseite und Monitor aktualisieren sich automatisch; das Team-Studio meldet die Änderung.</p>
+            <span id="databaseChangeStatus" role="status" aria-live="polite" style="font-size:0.9rem;">Noch keine Änderung seit dem Öffnen dieser Seite erkannt.</span>
+          </div>
+          <script>
+          (function () {
+            const currentVersion = <?= json_encode(MOSAIC_APP_VERSION) ?>;
+            const checkButton = document.getElementById('checkGithubRelease');
+            const status = document.getElementById('githubReleaseStatus');
+            const releaseLink = document.getElementById('githubReleaseLink');
+            const changeStatus = document.getElementById('databaseChangeStatus');
+
+            function versionParts(version) {
+              const match = String(version).replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)$/);
+              return match ? match.slice(1).map(Number) : null;
+            }
+
+            function compareVersions(left, right) {
+              const a = versionParts(left);
+              const b = versionParts(right);
+              if (!a || !b) return null;
+              for (let i = 0; i < a.length; i++) {
+                if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+              }
+              return 0;
+            }
+
+            checkButton.addEventListener('click', async function () {
+              checkButton.disabled = true;
+              releaseLink.hidden = true;
+              status.textContent = 'Prüfe GitHub-Releases …';
+              try {
+                const response = await fetch('https://api.github.com/repos/teamgreis/mosaic-website/releases/latest', {
+                  headers: { Accept: 'application/vnd.github+json' },
+                  cache: 'no-store'
+                });
+                if (!response.ok) throw new Error('GitHub antwortet mit HTTP ' + response.status);
+                const release = await response.json();
+                const latestVersion = String(release.tag_name || '');
+                const comparison = compareVersions(latestVersion, currentVersion);
+                if (comparison === null) throw new Error('Das Release-Tag hat kein unterstütztes Versionsformat.');
+                releaseLink.href = 'https://github.com/teamgreis/mosaic-website/releases/latest';
+                releaseLink.hidden = false;
+                status.textContent = comparison > 0
+                  ? 'Version ' + latestVersion + ' ist verfügbar.'
+                  : comparison === 0
+                    ? 'Du verwendest bereits die aktuelle Version (' + currentVersion + ').'
+                    : 'Installierte Version ist neuer als das neueste GitHub-Release.';
+              } catch (error) {
+                status.textContent = 'Updateprüfung fehlgeschlagen: ' + error.message;
+              } finally {
+                checkButton.disabled = false;
+              }
+            });
+
+            window.addEventListener('mosaic:data-updated', function () {
+              changeStatus.textContent = 'Datenbankänderung seit dem Öffnen dieser Seite erkannt. Bitte Seite neu laden, um die Änderungen zu sehen.';
+              changeStatus.style.color = '#7d152b';
+              changeStatus.style.fontWeight = '700';
+            });
+            window.addEventListener('mosaic:sync-error', function () {
+              changeStatus.textContent = 'Datenbankprüfung derzeit nicht erreichbar. Verbindung und Datenbankzugriff prüfen.';
+              changeStatus.style.color = '#7d152b';
+              changeStatus.style.fontWeight = '700';
+            });
+          })();
+          </script>
         </div>
 
         <div class="surface">
           <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Backup &amp; Export</h2>
           <p style="color:var(--mosaic-muted); font-size:0.92rem;">
-            Lade einen JSON-Snapshot aller Klassen, Termine, Pausen-Einträge, Schülerprofile, Klassenbuch-Einträge, Folien, Blöcke, Aufgaben, Ressourcen, Räume und Einstellungen (inkl. App-Version) herunter.
+            Lade einen JSON-Snapshot der vorhandenen Mosaic-Daten einschließlich Stundenzeiten, Wochenplan und Vertretungen herunter.
           </p>
           <a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="admin.php?export=json">JSON-Snapshot herunterladen</a>
+          <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="plan_admin.php">Stunden- &amp; Vertretungsplan verwalten</a>
         </div>
       </div>
 
@@ -2337,6 +2417,6 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     </div>
   <?php endif; ?>
 </main>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 20000, false) ?>
+<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, false) ?>
 </body>
 </html>

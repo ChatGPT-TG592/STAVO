@@ -64,13 +64,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sp_lo
 $spUser = isset($_SESSION['mosaic_sp_user']) && is_string($_SESSION['mosaic_sp_user']) && $_SESSION['mosaic_sp_user'] !== ''
     ? strtolower(trim($_SESSION['mosaic_sp_user']))
     : null;
-$spRole = strtolower((string) ($_SESSION['mosaic_sp_role'] ?? ''));
+$spRole = '';
+if ($spUser !== null) {
+    $accountStmt = $db->prepare("SELECT `role` FROM `mosaic_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
+    $accountStmt->execute([':u' => $spUser]);
+    $spRole = strtolower((string) ($accountStmt->fetchColumn() ?? ''));
+    if ($spRole === '') {
+        unset($_SESSION['mosaic_sp_user'], $_SESSION['mosaic_sp_role']);
+        $spUser = null;
+    } else {
+        $_SESSION['mosaic_sp_role'] = $spRole;
+    }
+}
 
 $students = [];
 $classbookEntries = [];
+$hasStudentParentAccess = false;
 
 if ($spUser !== null) {
-    if ($spRole === 'parent') {
+    $canViewAllStudents = mosaicHasPermission($db, $spUser, 'students.view');
+    $canViewClassbook = mosaicHasPermission($db, $spUser, 'classbook.view');
+    $hasStudentParentAccess = $canViewAllStudents
+        || $canViewClassbook
+        || in_array($spRole, ['student', 'parent'], true);
+
+    if ($spRole === 'parent' && !$canViewAllStudents) {
         $stStmt = $db->prepare(
             "SELECT s.*, ps.relation_label
              FROM `mosaic_parent_students` ps
@@ -81,14 +99,16 @@ if ($spUser !== null) {
         $stStmt->execute([':u' => $spUser]);
         $students = $stStmt->fetchAll();
 
-        $cbStmt = $db->query(
-            "SELECT * FROM `mosaic_classbook_entries`
-             WHERE `visible_to_parents` = 1
-             ORDER BY `entry_date` DESC, `created_at` DESC
-             LIMIT 30"
-        );
-        $classbookEntries = $cbStmt->fetchAll();
-    } elseif ($spRole === 'student') {
+        if ($canViewClassbook) {
+            $cbStmt = $db->query(
+                "SELECT * FROM `mosaic_classbook_entries`
+                 WHERE `visible_to_parents` = 1
+                 ORDER BY `entry_date` DESC, `created_at` DESC
+                 LIMIT 30"
+            );
+            $classbookEntries = $cbStmt->fetchAll();
+        }
+    } elseif ($spRole === 'student' && !$canViewAllStudents) {
         $stStmt = $db->prepare(
             "SELECT * FROM `mosaic_students`
              WHERE LOWER(`username`) = :u AND `active` = 1"
@@ -96,16 +116,22 @@ if ($spUser !== null) {
         $stStmt->execute([':u' => $spUser]);
         $students = $stStmt->fetchAll();
 
-        $cbStmt = $db->query(
-            "SELECT * FROM `mosaic_classbook_entries`
-             WHERE `visible_to_students` = 1
-             ORDER BY `entry_date` DESC, `created_at` DESC
-             LIMIT 30"
-        );
-        $classbookEntries = $cbStmt->fetchAll();
-    } elseif (in_array($spRole, ['admin', 'editor', 'teacher'], true)) {
-        $students = $db->query("SELECT * FROM `mosaic_students` WHERE `active` = 1 ORDER BY `class_label` ASC, `display_name` ASC LIMIT 30")->fetchAll();
-        $classbookEntries = $db->query("SELECT * FROM `mosaic_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 30")->fetchAll();
+        if ($canViewClassbook) {
+            $cbStmt = $db->query(
+                "SELECT * FROM `mosaic_classbook_entries`
+                 WHERE `visible_to_students` = 1
+                 ORDER BY `entry_date` DESC, `created_at` DESC
+                 LIMIT 30"
+            );
+            $classbookEntries = $cbStmt->fetchAll();
+        }
+    } else {
+        if ($canViewAllStudents) {
+            $students = $db->query("SELECT * FROM `mosaic_students` WHERE `active` = 1 ORDER BY `class_label` ASC, `display_name` ASC LIMIT 30")->fetchAll();
+        }
+        if ($canViewClassbook) {
+            $classbookEntries = $db->query("SELECT * FROM `mosaic_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 30")->fetchAll();
+        }
     }
 }
 ?>
@@ -181,6 +207,9 @@ if ($spUser !== null) {
       </form>
     </div>
   <?php else: ?>
+    <?php if (!$hasStudentParentAccess): ?>
+      <div class="surface" style="margin-top:20px;">Für diesen Bereich hast du keine Berechtigung. Wende dich an die Schuladministration.</div>
+    <?php else: ?>
     <div class="grid-2" style="margin-top:20px;">
       <section class="surface">
         <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Freigegebene Profile</h2>
@@ -235,6 +264,7 @@ if ($spUser !== null) {
         <?php endif; ?>
       </section>
     </div>
+    <?php endif; ?>
   <?php endif; ?>
 </main>
 </body>

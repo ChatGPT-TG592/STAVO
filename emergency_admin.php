@@ -17,7 +17,7 @@ if ($currentUser === '') {
     header('Location: admin.php');
     exit;
 }
-if (!mosaicHasPermission($db, $currentUser, 'system.manage')) {
+if (!mosaicHasPermission($db, $currentUser, 'emergency.manage') && !mosaicHasPermission($db, $currentUser, 'system.manage')) {
     http_response_code(403);
     exit('Keine Berechtigung zum Verwalten des Notfall-Lageboards.');
 }

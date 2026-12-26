@@ -17,7 +17,7 @@ if ($currentUser === '') {
     header('Location: admin.php');
     exit;
 }
-if (!mosaicHasPermission($db, $currentUser, 'system.manage')) {
+if (!mosaicHasPermission($db, $currentUser, 'timetable.manage') && !mosaicHasPermission($db, $currentUser, 'system.manage')) {
     http_response_code(403);
     exit('Keine Berechtigung zum Verwalten des Stundenplans.');
 }
@@ -241,6 +241,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     throw $e;
                 }
+            } elseif ($action === 'save_teacher_absence') {
+                $date = $_POST['absence_date'] ?? '';
+                if (!is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+                    throw new InvalidArgumentException('Ungültiges Abwesenheitsdatum.');
+                }
+                [$year, $month, $day] = array_map('intval', explode('-', $date));
+                if (!checkdate($month, $day, $year) || (int) date('N', strtotime($date)) > 5) {
+                    throw new InvalidArgumentException('Bitte ein gültiges Datum von Montag bis Freitag angeben.');
+                }
+                $teacher = planAdminText('teacher', 120, true);
+                $periodStart = planAdminInteger('period_start', 1, 9);
+                $periodEnd = planAdminInteger('period_end', 1, 9);
+                if ($periodStart > $periodEnd) {
+                    throw new InvalidArgumentException('Die letzte Stunde muss nach der ersten Stunde liegen.');
+                }
+
+                $id = bin2hex(random_bytes(16));
+                $db->beginTransaction();
+                try {
+                    $conflictStmt = $db->prepare(
+                        "SELECT 1 FROM `mosaic_teacher_absences`
+                         WHERE `absence_date` = :absence_date AND `teacher` = :teacher
+                           AND `period_start` <= :period_end AND `period_end` >= :period_start
+                           AND `period_start` != :same_start
+                         LIMIT 1 FOR UPDATE"
+                    );
+                    $conflictStmt->execute([
+                        ':absence_date' => $date,
+                        ':teacher' => $teacher,
+                        ':period_end' => $periodEnd,
+                        ':period_start' => $periodStart,
+                        ':same_start' => $periodStart,
+                    ]);
+                    if ($conflictStmt->fetchColumn()) {
+                        throw new InvalidArgumentException('Diese Abwesenheit überschneidet sich mit einem bestehenden Zeitraum derselben Lehrkraft.');
+                    }
+
+                    $stmt = $db->prepare(
+                        "INSERT INTO `mosaic_teacher_absences` (`id`, `absence_date`, `teacher`, `period_start`, `period_end`, `updated_by`)
+                         VALUES (:id, :absence_date, :teacher, :period_start, :period_end, :updated_by)
+                         ON DUPLICATE KEY UPDATE `period_end` = VALUES(`period_end`), `updated_by` = VALUES(`updated_by`)"
+                    );
+                    $stmt->execute([
+                        ':id' => $id,
+                        ':absence_date' => $date,
+                        ':teacher' => $teacher,
+                        ':period_start' => $periodStart,
+                        ':period_end' => $periodEnd,
+                        ':updated_by' => $currentUser,
+                    ]);
+                    mosaicWriteAuditLog($db, $currentUser, 'timetable.teacher_absence.save', 'teacher_absence', $date, 'Stunden ' . $periodStart . '–' . $periodEnd);
+                    $db->commit();
+                } catch (Throwable $e) {
+                    if ($db->inTransaction()) {
+                        $db->rollBack();
+                    }
+                    throw $e;
+                }
             } elseif ($action === 'delete_substitution') {
                 $id = $_POST['substitution_id'] ?? '';
                 if (!is_string($id)) {
@@ -252,11 +310,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $db->prepare("DELETE FROM `mosaic_substitutions` WHERE `id` = :id");
                 $stmt->execute([':id' => $id]);
                 mosaicWriteAuditLog($db, $currentUser, 'timetable.substitution.delete', 'substitution', $id, 'Vertretung gelöscht');
+            } elseif ($action === 'delete_teacher_absence') {
+                $id = $_POST['absence_id'] ?? '';
+                if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/', $id)) {
+                    throw new InvalidArgumentException('Ungültiger Abwesenheitseintrag.');
+                }
+                $stmt = $db->prepare("DELETE FROM `mosaic_teacher_absences` WHERE `id` = :id");
+                $stmt->execute([':id' => $id]);
+                mosaicWriteAuditLog($db, $currentUser, 'timetable.teacher_absence.delete', 'teacher_absence', $id, 'Abwesenheit gelöscht');
             } else {
                 throw new InvalidArgumentException('Unbekannte Aktion.');
             }
 
-            $deleted = in_array($action, ['delete_timetable_entry', 'delete_substitution'], true);
+            $deleted = in_array($action, ['delete_timetable_entry', 'delete_substitution', 'delete_teacher_absence'], true);
             header('Location: plan_admin.php?status=' . ($deleted ? 'deleted' : 'saved'));
             exit;
         } catch (InvalidArgumentException $e) {
@@ -281,6 +347,45 @@ $substitutions = $db->query(
      ORDER BY `substitute_date`, `class_name`, `period_number`
      LIMIT 200"
 )->fetchAll();
+$teacherAbsences = $db->query(
+    "SELECT `id`, `absence_date`, `teacher`, `period_start`, `period_end`
+     FROM `mosaic_teacher_absences`
+     WHERE `absence_date` >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+     ORDER BY `absence_date`, `teacher`, `period_start`
+     LIMIT 200"
+)->fetchAll();
+$teachers = $db->query(
+    "SELECT DISTINCT `teacher` FROM `mosaic_timetable_entries`
+     WHERE `teacher` != ''
+     ORDER BY `teacher`"
+)->fetchAll(PDO::FETCH_COLUMN);
+$absenceSchedule = $db->query(
+    "SELECT `class_name`, `weekday`, `period_number`, `period_count`, `subject`, `room`, `teacher`
+     FROM `mosaic_timetable_entries`
+     WHERE `teacher` != ''
+     ORDER BY `class_name`, `weekday`, `period_number`"
+)->fetchAll();
+$absenceImpacts = [];
+foreach ($teacherAbsences as $absence) {
+    $absenceId = (string) $absence['id'];
+    $absenceTeacher = mb_strtolower(trim((string) $absence['teacher']), 'UTF-8');
+    $absenceWeekday = (int) date('N', strtotime((string) $absence['absence_date']));
+    $absenceStart = (int) $absence['period_start'];
+    $absenceEnd = (int) $absence['period_end'];
+    foreach ($absenceSchedule as $lesson) {
+        if (
+            mb_strtolower(trim((string) $lesson['teacher']), 'UTF-8') !== $absenceTeacher
+            || (int) $lesson['weekday'] !== $absenceWeekday
+        ) {
+            continue;
+        }
+        $lessonStart = (int) $lesson['period_number'];
+        $lessonEnd = $lessonStart + (int) $lesson['period_count'] - 1;
+        if ($lessonStart <= $absenceEnd && $lessonEnd >= $absenceStart) {
+            $absenceImpacts[$absenceId][] = $lesson;
+        }
+    }
+}
 $classes = $db->query(
     "SELECT `class_name` FROM `mosaic_classes`
      UNION SELECT DISTINCT `class_name` FROM `mosaic_timetable_entries`
@@ -406,7 +511,24 @@ $today = date('Y-m-d');
     </form>
   </section>
 
+  <section class="surface plan-admin-section">
+    <h2>Lehrkraft-Abwesenheit intern erfassen</h2>
+    <p class="plan-admin-help plan-admin-warning">Nur für die interne Planung. Abwesenheitsgründe werden nicht gespeichert oder öffentlich angezeigt. Betroffene Stunden werden aus dem Wochenplan ermittelt; Vertretungen müssen separat eingetragen und veröffentlicht werden.</p>
+    <form method="post" class="plan-admin-form">
+      <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
+      <input type="hidden" name="action" value="save_teacher_absence">
+      <div class="plan-admin-grid">
+        <div class="field"><label for="absence_date">Datum</label><input id="absence_date" name="absence_date" type="date" value="<?= planAdminEscape($today) ?>" required></div>
+        <div class="field"><label for="absence_teacher">Lehrkraft</label><input id="absence_teacher" name="teacher" list="schoolTeachers" maxlength="120" required></div>
+        <div class="field"><label for="absence_period_start">Erste Stunde</label><select id="absence_period_start" name="period_start"><?php for ($period = 1; $period <= 9; $period++): ?><option value="<?= $period ?>"><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+        <div class="field"><label for="absence_period_end">Letzte Stunde</label><select id="absence_period_end" name="period_end"><?php for ($period = 1; $period <= 9; $period++): ?><option value="<?= $period ?>" <?= $period === 9 ? 'selected' : '' ?>><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+      </div>
+      <div class="plan-admin-form-actions"><button class="btn" type="submit">Abwesenheit intern speichern</button></div>
+    </form>
+  </section>
+
   <datalist id="schoolClasses"><?php foreach ($classes as $class): ?><option value="<?= planAdminEscape((string) $class) ?>"><?php endforeach; ?></datalist>
+  <datalist id="schoolTeachers"><?php foreach ($teachers as $teacher): ?><option value="<?= planAdminEscape((string) $teacher) ?>"><?php endforeach; ?></datalist>
 
   <section class="surface plan-admin-section">
     <h2>Eingetragener Wochenplan</h2>
@@ -459,6 +581,44 @@ $today = date('Y-m-d');
               <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
               <input type="hidden" name="action" value="delete_substitution">
               <input type="hidden" name="substitution_id" value="<?= planAdminEscape((string) $substitution['id']) ?>">
+              <button class="btn btn-sm btn-danger" type="submit">Löschen</button>
+            </form></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+    <?php endif; ?>
+  </section>
+
+  <section class="surface plan-admin-section">
+    <h2>Erfasste Lehrkraft-Abwesenheiten (intern)</h2>
+    <?php if ($teacherAbsences === []): ?>
+      <p>Keine Abwesenheiten im Zeitraum der letzten sieben Tage und der Zukunft eingetragen.</p>
+    <?php else: ?>
+      <div class="plan-admin-table-wrap"><table class="plan-admin-table">
+        <thead><tr><th>Datum</th><th>Lehrkraft</th><th>Stunden</th><th>Betroffene Wochenplanstunden</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($teacherAbsences as $absence): ?>
+          <tr>
+            <td><?= planAdminEscape((string) $absence['absence_date']) ?></td>
+            <td><?= planAdminEscape((string) $absence['teacher']) ?></td>
+            <td><?= (int) $absence['period_start'] ?>.–<?= (int) $absence['period_end'] ?>. Stunde</td>
+            <td>
+              <?php $impacts = $absenceImpacts[(string) $absence['id']] ?? []; ?>
+              <?php if ($impacts === []): ?>
+                Keine passenden Wochenplanstunden gefunden.
+              <?php else: ?>
+                <ul style="margin:0; padding-left:18px;">
+                  <?php foreach ($impacts as $lesson): ?>
+                    <li><?= planAdminEscape((string) $lesson['class_name']) ?> · <?= (int) $lesson['period_number'] ?><?= (int) $lesson['period_count'] === 2 ? '.–' . ((int) $lesson['period_number'] + 1) . '.' : '.' ?> Stunde · <?= planAdminEscape((string) $lesson['subject']) ?><?= (string) $lesson['room'] !== '' ? ' · Raum ' . planAdminEscape((string) $lesson['room']) : '' ?></li>
+                  <?php endforeach; ?>
+                </ul>
+              <?php endif; ?>
+            </td>
+            <td><form method="post" onsubmit="return confirm('Interne Abwesenheit löschen?');">
+              <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
+              <input type="hidden" name="action" value="delete_teacher_absence">
+              <input type="hidden" name="absence_id" value="<?= planAdminEscape((string) $absence['id']) ?>">
               <button class="btn btn-sm btn-danger" type="submit">Löschen</button>
             </form></td>
           </tr>

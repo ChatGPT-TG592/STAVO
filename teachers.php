@@ -53,7 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
             $rStmt = $db->prepare("SELECT `role` FROM `mosaic_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
             $rStmt->execute([':u' => $u]);
             $role = strtolower((string) ($rStmt->fetchColumn() ?? ''));
-            if (!in_array($role, ['admin', 'editor', 'teacher'], true)) {
+            if ($role === '' || !mosaicHasPermission($db, $u, 'teacher.portal.view')) {
                 $errors[] = 'Dieser Account hat keinen Zugang zum Lehrer-Portal.';
             } else {
                 session_regenerate_id(true);
@@ -70,11 +70,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
 $tUser = isset($_SESSION['mosaic_teacher_user']) && is_string($_SESSION['mosaic_teacher_user']) && $_SESSION['mosaic_teacher_user'] !== ''
     ? strtolower(trim($_SESSION['mosaic_teacher_user']))
     : null;
+$tRole = '';
+if ($tUser !== null) {
+    $accountStmt = $db->prepare("SELECT `role` FROM `mosaic_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
+    $accountStmt->execute([':u' => $tUser]);
+    $tRole = strtolower((string) ($accountStmt->fetchColumn() ?? ''));
+    if ($tRole === '' || !mosaicHasPermission($db, $tUser, 'teacher.portal.view')) {
+        unset($_SESSION['mosaic_teacher_user'], $_SESSION['mosaic_teacher_role']);
+        $tUser = null;
+    } else {
+        $_SESSION['mosaic_teacher_role'] = $tRole;
+    }
+}
 
-$allStudents = $tUser !== null
+$allStudents = $tUser !== null && mosaicHasPermission($db, $tUser, 'students.view')
     ? $db->query("SELECT `id`, `first_name`, `last_name`, `display_name`, `class_label` FROM `mosaic_students` WHERE `active` = 1 ORDER BY `class_label` ASC, `last_name` ASC, `first_name` ASC")->fetchAll()
     : [];
-$allClasses = $tUser !== null
+$allClasses = $tUser !== null && mosaicHasPermission($db, $tUser, 'students.view')
     ? $db->query("SELECT * FROM `mosaic_classes` ORDER BY `sort_order` ASC, `class_name` ASC")->fetchAll()
     : [];
 
@@ -214,6 +226,7 @@ $duties = $tUser !== null
     ? $db->query("SELECT * FROM `mosaic_break_duty` ORDER BY `duty_date` DESC, `break_slot` ASC, `person_name` ASC LIMIT 30")->fetchAll()
     : [];
 $recentClassbook = $tUser !== null
+    && (mosaicHasPermission($db, $tUser, 'classbook.view_all') || mosaicHasPermission($db, $tUser, 'classbook.edit'))
     ? $db->query("SELECT * FROM `mosaic_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 20")->fetchAll()
     : [];
 
@@ -351,6 +364,9 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
     <div class="grid-2" style="margin-top:20px;">
       <section class="surface">
         <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Schnelleintrag ins Klassenbuch</h2>
+        <?php if (!mosaicHasPermission($db, $tUser, 'classbook.create')): ?>
+          <p style="margin:0; color:var(--mosaic-muted);">Du hast keine Berechtigung, Klassenbuch-Einträge anzulegen.</p>
+        <?php else: ?>
         <form method="post">
           <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
           <input type="hidden" name="action" value="quick_classbook">
@@ -436,11 +452,14 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
           </div>
           <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Eintrag speichern</button>
         </form>
+        <?php endif; ?>
       </section>
 
       <section class="surface">
         <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Klassen &amp; zuständige Lehrkräfte</h2>
-        <?php if (empty($allClasses)): ?>
+        <?php if (!mosaicHasPermission($db, $tUser, 'students.view')): ?>
+          <p style="margin:0 0 14px; color:var(--mosaic-muted); font-size:0.9rem;">Du hast keine Berechtigung, Klassen- und Schülerdaten anzusehen.</p>
+        <?php elseif (empty($allClasses)): ?>
           <p style="margin:0 0 14px; color:var(--mosaic-muted); font-size:0.9rem;">Noch keine Klassen hinterlegt.</p>
         <?php else: ?>
           <?php foreach ($allClasses as $cl): ?>

@@ -87,6 +87,9 @@ $savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
 $notices = [];
 $errors = [];
 $disambiguationPrompt = null;
+if (($_GET['status'] ?? '') === 'school_reset') {
+    $notices[] = 'Schuldaten wurden zurückgesetzt. Der angemeldete Account bleibt als Admin erhalten.';
+}
 
 if (isset($_GET['logout'])) {
     if (!empty($_SESSION['mosaic_db_user'])) {
@@ -131,18 +134,74 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
 $currentUser = isset($_SESSION['mosaic_db_user']) && is_string($_SESSION['mosaic_db_user']) && $_SESSION['mosaic_db_user'] !== ''
     ? strtolower(trim($_SESSION['mosaic_db_user']))
     : null;
+$currentUserId = null;
+$currentUserRole = '';
 
 if ($currentUser !== null) {
-    $uChk = $db->prepare("SELECT `active` FROM `mosaic_users` WHERE LOWER(`username`) = :u LIMIT 1");
+    $uChk = $db->prepare("SELECT `id`, `role`, `active` FROM `mosaic_users` WHERE LOWER(`username`) = :u LIMIT 1");
     $uChk->execute([':u' => $currentUser]);
-    if ((int) $uChk->fetchColumn() !== 1) {
+    $currentUserRow = $uChk->fetch();
+    if (!$currentUserRow || (int) $currentUserRow['active'] !== 1) {
         unset($_SESSION['mosaic_db_user']);
         $currentUser = null;
+    } else {
+        $currentUserId = (int) $currentUserRow['id'];
+        $currentUserRole = strtolower((string) $currentUserRow['role']);
     }
 }
 
 $canManageSystem = $currentUser !== null && mosaicHasPermission($db, $currentUser, 'system.manage');
 $canManageTeam = $currentUser !== null && mosaicHasPermission($db, $currentUser, 'team.manage');
+$canManageTimetable = $currentUser !== null
+    && (mosaicHasPermission($db, $currentUser, 'timetable.manage') || $canManageSystem);
+$canManageEmergency = $currentUser !== null
+    && (mosaicHasPermission($db, $currentUser, 'emergency.manage') || $canManageSystem);
+$canViewEmergency = $currentUser !== null && mosaicHasPermission($db, $currentUser, 'emergency.view');
+$canViewDashboard = $currentUser !== null
+    && (mosaicHasPermission($db, $currentUser, 'dashboard.view') || $canManageSystem);
+$canViewCalendar = $currentUser !== null
+    && (mosaicHasPermission($db, $currentUser, 'calendar.view') || $canManageSystem);
+$canViewStudents = $currentUser !== null
+    && (mosaicHasPermission($db, $currentUser, 'students.view') || $canManageSystem);
+$canViewClassbookAdmin = $currentUser !== null
+    && (
+        mosaicHasPermission($db, $currentUser, 'classbook.view_all')
+        || mosaicHasPermission($db, $currentUser, 'classbook.edit')
+        || $canManageSystem
+    );
+$isAdministrator = $currentUserRole === 'admin';
+
+$tabAccess = [
+    'overview' => $canViewDashboard,
+    'calendar' => $currentUser !== null && (
+        $canViewCalendar
+        || mosaicHasPermission($db, $currentUser, 'calendar.create')
+        || mosaicHasPermission($db, $currentUser, 'calendar.edit')
+        || mosaicHasPermission($db, $currentUser, 'calendar.delete')
+    ),
+    'teachers' => $canManageTimetable,
+    'students' => $currentUser !== null && (
+        $canViewStudents
+        || mosaicHasPermission($db, $currentUser, 'students.create')
+        || mosaicHasPermission($db, $currentUser, 'students.edit')
+    ),
+    'classbook' => $currentUser !== null && (
+        $canViewClassbookAdmin
+        || mosaicHasPermission($db, $currentUser, 'classbook.create')
+        || mosaicHasPermission($db, $currentUser, 'classbook.export')
+    ),
+    'monitors' => $canManageSystem,
+    'announcement' => $canManageSystem,
+    'builder' => $canManageSystem,
+    'settings' => $canManageSystem,
+    'team' => $canManageTeam,
+    'system' => $canManageSystem,
+];
+$availableTabs = array_keys(array_filter($tabAccess));
+if ($currentUser !== null && $availableTabs === []) {
+    http_response_code(403);
+    exit('Für die Verwaltung ist keine Berechtigung vergeben.');
+}
 
 if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
     if (!$canManageSystem) {
@@ -166,6 +225,13 @@ if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
             'period_times' => "SELECT * FROM `mosaic_period_times`",
             'timetable_entries' => "SELECT * FROM `mosaic_timetable_entries`",
             'substitutions' => "SELECT * FROM `mosaic_substitutions`",
+            'teacher_absences' => "SELECT * FROM `mosaic_teacher_absences`",
+            'accounts' => "SELECT `id`, `username`, `role`, `active`, `created_at` FROM `mosaic_users`",
+            'user_permissions' => "SELECT * FROM `mosaic_user_permissions`",
+            'access_groups' => "SELECT * FROM `mosaic_access_groups`",
+            'group_members' => "SELECT * FROM `mosaic_group_members`",
+            'group_permissions' => "SELECT * FROM `mosaic_group_permissions`",
+            'group_workspace_items' => "SELECT * FROM `mosaic_group_workspace_items`",
             'emergency_incidents' => "SELECT * FROM `mosaic_emergency_incidents`",
             'emergency_plans' => "SELECT * FROM `mosaic_emergency_plans`",
             'emergency_updates' => "SELECT * FROM `mosaic_emergency_updates`",
@@ -203,10 +269,16 @@ $validTabs = [
 if (!in_array($activeTab, $validTabs, true)) {
     $activeTab = 'calendar';
 }
+if ($currentUser !== null && !in_array($activeTab, $availableTabs, true)) {
+    $activeTab = $availableTabs[0];
+}
 
 if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string) ($_POST['action'] ?? '');
     $activeTab = in_array($_POST['tab'] ?? '', $validTabs, true) ? (string) $_POST['tab'] : $activeTab;
+    if (!in_array($activeTab, $availableTabs, true)) {
+        $activeTab = $availableTabs[0];
+    }
 
     if (!verifyCsrf()) {
         $errors[] = 'Sicherheitstoken abgelaufen.';
@@ -336,7 +408,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($action === 'add_duty') {
                 $person = trim((string) ($_POST['person_name'] ?? ''));
                 $dutyDate = trim((string) ($_POST['duty_date'] ?? date('Y-m-d')));
-                if (!$canManageSystem) {
+                if (!$canManageTimetable) {
                     $errors[] = 'Keine Berechtigung zum Pflegen des Pausenplans.';
                 } elseif ($person === '' || !isValidIsoDate($dutyDate)) {
                     $errors[] = 'Bitte ein gültiges Datum und einen Namen angeben.';
@@ -360,7 +432,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } elseif ($action === 'delete_duty') {
                 $dutyId = (string) ($_POST['duty_id'] ?? '');
-                if (!$canManageSystem) {
+                if (!$canManageTimetable) {
                     $errors[] = 'Keine Berechtigung zum Löschen von Pausen-Einträgen.';
                 } elseif (!isValidId($dutyId)) {
                     $errors[] = 'Ungültige Eintrags-ID.';
@@ -498,10 +570,12 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif ($topic === '' || !isValidIsoDate($entryDate)) {
                     $errors[] = 'Bitte ein gültiges Datum und ein Thema für den Klassenbuch-Eintrag angeben.';
                 } else {
-                    $allStudentsForMatch = $db->query(
-                        "SELECT `id`, `first_name`, `last_name`, `display_name`, `class_label`
-                         FROM `mosaic_students` WHERE `active` = 1"
-                    )->fetchAll();
+                    $allStudentsForMatch = $canViewStudents
+                        ? $db->query(
+                            "SELECT `id`, `first_name`, `last_name`, `display_name`, `class_label`
+                             FROM `mosaic_students` WHERE `active` = 1"
+                        )->fetchAll()
+                        : [];
                     $byId = [];
                     foreach ($allStudentsForMatch as $stRow) {
                         $byId[(string) $stRow['id']] = $stRow;
@@ -830,6 +904,20 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':h' => password_hash($newPass, PASSWORD_DEFAULT),
                             ':r' => $newRole,
                         ]);
+                        $newUserId = (int) $db->lastInsertId();
+                        $defaultGroupKeys = [
+                            'admin' => 'grp_system_admin',
+                            'editor' => 'grp_editorial_team',
+                            'teacher' => 'grp_teachers',
+                            'student' => 'grp_students',
+                            'parent' => 'grp_parents',
+                        ];
+                        $groupId = $defaultGroupKeys[$newRole] ?? '';
+                        if ($groupId !== '') {
+                            $db->prepare(
+                                "INSERT IGNORE INTO `mosaic_group_members` (`group_id`, `user_id`) VALUES (:group_id, :user_id)"
+                            )->execute([':group_id' => $groupId, ':user_id' => $newUserId]);
+                        }
                         mosaicWriteAuditLog($db, $currentUser, 'user.create', 'user', $newUser, 'Rolle: ' . $newRole);
                         $notices[] = 'Account angelegt (' . $newRole . ').';
                     }
@@ -863,6 +951,114 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $appVerAfter = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
                     mosaicWriteAuditLog($db, $currentUser, 'system.migrate', 'schema', (string) $verAfter, 'Migration geprüft · v' . $appVerAfter);
                     $notices[] = 'Migrationen geprüft (Schema-Version ' . $verAfter . ', App-Version v' . $appVerAfter . ').';
+                }
+            } elseif ($action === 'reset_school_data') {
+                if (!$canManageSystem || !$isAdministrator || $currentUserId === null) {
+                    $errors[] = 'Nur ein aktiver Admin darf den vollständigen Schuldaten-Reset ausführen.';
+                } elseif (
+                    ($_POST['confirm_reset'] ?? '') !== '1'
+                    || ($_POST['reset_phrase'] ?? '') !== 'STAVO ALLE DATEN LÖSCHEN'
+                ) {
+                    $errors[] = 'Reset nicht ausgeführt. Bitte bestätigen und den Sicherheits-Text exakt eingeben.';
+                } else {
+                    $db->beginTransaction();
+                    try {
+                        $tablesToClear = [
+                            'mosaic_appointments',
+                            'mosaic_audit_logs',
+                            'mosaic_blocks',
+                            'mosaic_break_duty',
+                            'mosaic_classbook_entries',
+                            'mosaic_classes',
+                            'mosaic_event_registrations',
+                            'mosaic_events',
+                            'mosaic_emergency_incidents',
+                            'mosaic_emergency_plans',
+                            'mosaic_emergency_updates',
+                            'mosaic_group_members',
+                            'mosaic_group_permissions',
+                            'mosaic_group_workspace_items',
+                            'mosaic_messages',
+                            'mosaic_notifications',
+                            'mosaic_parent_students',
+                            'mosaic_period_times',
+                            'mosaic_resources',
+                            'mosaic_room_bookings',
+                            'mosaic_rooms',
+                            'mosaic_slides',
+                            'mosaic_students',
+                            'mosaic_substitutions',
+                            'mosaic_support_requests',
+                            'mosaic_task_comments',
+                            'mosaic_tasks',
+                            'mosaic_teacher_absences',
+                            'mosaic_timetable_entries',
+                        ];
+                        foreach ($tablesToClear as $tableName) {
+                            $db->exec('DELETE FROM `' . $tableName . '`');
+                        }
+                        $periodTimeStmt = $db->prepare(
+                            "INSERT INTO `mosaic_period_times` (`period_number`, `start_time`, `end_time`)
+                             VALUES (:period, '', '')"
+                        );
+                        for ($period = 1; $period <= 9; $period++) {
+                            $periodTimeStmt->execute([':period' => $period]);
+                        }
+
+                        $db->exec("DELETE FROM `mosaic_access_groups` WHERE `is_system` = 0");
+                        $db->exec(
+                            "UPDATE `mosaic_access_groups`
+                             SET `name` = CASE `group_key`
+                                 WHEN 'system_admin' THEN 'Systemadministration'
+                                 WHEN 'editorial_team' THEN 'Team-Studio-Redaktion'
+                                 WHEN 'teachers' THEN 'Lehrkräfte'
+                                 WHEN 'students' THEN 'Schüler:innen'
+                                 WHEN 'parents' THEN 'Eltern und Erziehungsberechtigte'
+                                 WHEN 'school_leadership' THEN 'Schulleitung'
+                                 WHEN 'deputy_principals' THEN 'Konrektor:in'
+                                 WHEN 'support_association' THEN 'Förderverein'
+                                 WHEN 'secretariat' THEN 'Sekretariat'
+                                 WHEN 'school_it' THEN 'IT'
+                                 ELSE `name`
+                             END,
+                             `description` = CASE `group_key`
+                                 WHEN 'system_admin' THEN 'Technische Administration und Systempflege'
+                                 WHEN 'editorial_team' THEN 'Redaktion und schulische Organisation'
+                                 WHEN 'teachers' THEN 'Lehrkräfte der Schule'
+                                 WHEN 'students' THEN 'Schüler:innen der Schule'
+                                 WHEN 'parents' THEN 'Eltern und Erziehungsberechtigte'
+                                 WHEN 'school_leadership' THEN 'Schulleiter:in und Schulleitung'
+                                 WHEN 'deputy_principals' THEN 'Stellvertretende Schulleitung'
+                                 WHEN 'support_association' THEN 'Förderverein der Schule'
+                                 WHEN 'secretariat' THEN 'Schulsekretariat'
+                                 WHEN 'school_it' THEN 'IT-Verantwortliche der Schule'
+                                 ELSE `description`
+                             END
+                             WHERE `is_system` = 1"
+                        );
+                        $db->prepare("DELETE FROM `mosaic_users` WHERE `id` != :current_user_id")
+                            ->execute([':current_user_id' => $currentUserId]);
+                        $db->exec("DELETE FROM `mosaic_user_permissions`");
+                        $db->exec("DELETE FROM `mosaic_role_permissions` WHERE `role` NOT IN ('admin', 'editor', 'teacher', 'student', 'parent')");
+                        $db->exec("DELETE FROM `mosaic_meta` WHERE `meta_key` NOT IN ('schema_version', 'app_version')");
+                        $db->prepare("UPDATE `mosaic_users` SET `role` = 'admin', `active` = 1 WHERE `id` = :id")
+                            ->execute([':id' => $currentUserId]);
+                        $db->prepare(
+                            "INSERT IGNORE INTO `mosaic_group_members` (`group_id`, `user_id`)
+                             VALUES ('grp_system_admin', :user_id)"
+                        )->execute([':user_id' => $currentUserId]);
+
+                        mosaicWriteAuditLog($db, $currentUser, 'system.school_reset', 'database', 'full-reset', 'Schuldaten gelöscht; ausführender Admin und Datenbankverbindung beibehalten');
+                        $db->commit();
+                        session_regenerate_id(true);
+                        header('Location: admin.php?tab=system&status=school_reset');
+                        exit;
+                    } catch (Throwable $e) {
+                        if ($db->inTransaction()) {
+                            $db->rollBack();
+                        }
+                        throw $e;
+                    }
                 }
             }
         } catch (Throwable $ex) {
@@ -930,29 +1126,49 @@ if ($announcements === []) {
     ], $announcement);
 }
 
-$events = $db->query("SELECT * FROM `mosaic_events` ORDER BY `event_date` ASC, `start_time` ASC")->fetchAll();
-$blocks = $db->query("SELECT * FROM `mosaic_blocks` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll();
-$duties = $db->query("SELECT * FROM `mosaic_break_duty` ORDER BY `duty_date` DESC, `break_slot` ASC, `person_name` ASC")->fetchAll();
-$classes = $db->query("SELECT * FROM `mosaic_classes` ORDER BY `sort_order` ASC, `class_name` ASC")->fetchAll();
-$students = $db->query("SELECT * FROM `mosaic_students` ORDER BY `class_label` ASC, `last_name` ASC, `first_name` ASC, `display_name` ASC")->fetchAll();
+$events = $canViewCalendar
+    ? $db->query("SELECT * FROM `mosaic_events` ORDER BY `event_date` ASC, `start_time` ASC")->fetchAll()
+    : [];
+$blocks = $canManageSystem
+    ? $db->query("SELECT * FROM `mosaic_blocks` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll()
+    : [];
+$duties = $canManageTimetable
+    ? $db->query("SELECT * FROM `mosaic_break_duty` ORDER BY `duty_date` DESC, `break_slot` ASC, `person_name` ASC")->fetchAll()
+    : [];
+$classes = $canViewStudents
+    ? $db->query("SELECT * FROM `mosaic_classes` ORDER BY `sort_order` ASC, `class_name` ASC")->fetchAll()
+    : [];
+$students = $canViewStudents
+    ? $db->query("SELECT * FROM `mosaic_students` ORDER BY `class_label` ASC, `last_name` ASC, `first_name` ASC, `display_name` ASC")->fetchAll()
+    : [];
 $studentsByClass = [];
 foreach ($students as $st) {
     $cKey = trim((string) ($st['class_label'] ?? '')) ?: 'Ohne Klasse';
     $studentsByClass[$cKey][] = $st;
 }
-$parentLinks = $db->query(
-    "SELECT ps.*, s.display_name, s.class_label
-     FROM `mosaic_parent_students` ps
-     LEFT JOIN `mosaic_students` s ON s.id = ps.student_id
-     ORDER BY ps.parent_username ASC, s.display_name ASC"
-)->fetchAll();
-$classbook = $db->query("SELECT * FROM `mosaic_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC")->fetchAll();
-$slides = $db->query("SELECT * FROM `mosaic_slides` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll();
+$parentLinks = $canViewStudents
+    ? $db->query(
+        "SELECT ps.*, s.display_name, s.class_label
+         FROM `mosaic_parent_students` ps
+         LEFT JOIN `mosaic_students` s ON s.id = ps.student_id
+         ORDER BY ps.parent_username ASC, s.display_name ASC"
+    )->fetchAll()
+    : [];
+$classbook = $canViewClassbookAdmin
+    ? $db->query("SELECT * FROM `mosaic_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC")->fetchAll()
+    : [];
+$slides = $canManageSystem
+    ? $db->query("SELECT * FROM `mosaic_slides` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll()
+    : [];
 $users = $canManageTeam
     ? $db->query("SELECT `id`, `username`, `role`, `active`, `created_at` FROM `mosaic_users` ORDER BY `id` ASC")->fetchAll()
     : [];
-$openTasksCount = (int) $db->query("SELECT COUNT(*) FROM `mosaic_tasks` WHERE `status` != 'done'")->fetchColumn();
-$openSupportCount = (int) $db->query("SELECT COUNT(*) FROM `mosaic_support_requests` WHERE `status` != 'closed'")->fetchColumn();
+$openTasksCount = $canViewDashboard
+    ? (int) $db->query("SELECT COUNT(*) FROM `mosaic_tasks` WHERE `status` != 'done'")->fetchColumn()
+    : 0;
+$openSupportCount = $canViewDashboard
+    ? (int) $db->query("SELECT COUNT(*) FROM `mosaic_support_requests` WHERE `status` != 'closed'")->fetchColumn()
+    : 0;
 $schemaVer = mosaicGetSchemaVersion($db);
 
 $ym = (string) ($_GET['ym'] ?? date('Y-m'));
@@ -1123,10 +1339,8 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       <a class="btn btn-outline-light btn-sm" href="teachers.php" target="_blank" rel="noopener">Lehrer-Portal</a>
       <a class="btn btn-outline-light btn-sm" href="student_parent.php" target="_blank" rel="noopener">Schüler &amp; Eltern</a>
       <a class="btn btn-outline-light btn-sm" href="display.php" target="_blank" rel="noopener">Monitor-Board</a>
-      <?php if ($canManageSystem): ?>
-        <a class="btn btn-outline-light btn-sm" href="emergency_plans_admin.php">Notfallpläne</a>
-        <a class="btn btn-outline-light btn-sm" href="emergency_display.php">Mitarbeiter-Lagebild</a>
-      <?php endif; ?>
+      <?php if ($canManageEmergency): ?><a class="btn btn-outline-light btn-sm" href="emergency_plans_admin.php">Notfallpläne</a><?php endif; ?>
+      <?php if ($canViewEmergency): ?><a class="btn btn-outline-light btn-sm" href="emergency_display.php">Mitarbeiter-Lagebild</a><?php endif; ?>
       <?php if ($currentUser !== null): ?>
         <span class="btn btn-outline-light btn-sm"><?= h($currentUser) ?></span>
         <a class="btn btn-outline-light btn-sm" href="?logout=1">Logout</a>
@@ -1178,12 +1392,15 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           'system' => 'Backup & Migration',
       ];
       foreach ($tabs as $k => $lbl):
+          if (!in_array($k, $availableTabs, true)) {
+              continue;
+          }
       ?>
         <a class="studio-tab <?= $activeTab === $k ? 'is-active' : '' ?>" href="?tab=<?= h($k) ?>"><?= h($lbl) ?></a>
       <?php endforeach; ?>
-      <a class="studio-tab" href="plan_admin.php">Stundenplan</a>
-      <?php if ($canManageSystem): ?><a class="studio-tab" href="emergency_admin.php">Notfall-Lageboard</a><?php endif; ?>
-      <?php if ($canManageSystem): ?><a class="studio-tab" href="emergency_plans_admin.php">Notfallpläne</a><?php endif; ?>
+      <?php if ($canManageTimetable): ?><a class="studio-tab" href="plan_admin.php">Stundenplan</a><?php endif; ?>
+      <?php if ($canManageEmergency): ?><a class="studio-tab" href="emergency_admin.php">Notfall-Lageboard</a><?php endif; ?>
+      <?php if ($canManageEmergency): ?><a class="studio-tab" href="emergency_plans_admin.php">Notfallpläne</a><?php endif; ?>
     </nav>
 
     <?php if ($activeTab === 'overview'): ?>
@@ -1859,15 +2076,38 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         <div class="surface">
           <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Backup &amp; Export</h2>
           <p style="color:var(--mosaic-muted); font-size:0.92rem;">
-            Lade einen JSON-Snapshot der STAVO-Daten einschließlich Stundenzeiten, Wochenplan, Vertretungen, Notfallplänen und internem Lageboard herunter.
+            Lade einen JSON-Snapshot der STAVO-Daten einschließlich Stundenzeiten, Wochenplan, Vertretungen, internen Lehrkraft-Abwesenheiten, Notfallplänen und Lageboard herunter.
           </p>
-          <a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="admin.php?export=json">JSON-Snapshot herunterladen</a>
-          <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="plan_admin.php">Stunden- &amp; Vertretungsplan verwalten</a>
-          <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_admin.php">Ergänzendes Notfall-Lageboard öffnen</a>
-          <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_plans_admin.php">Schulweite Notfallpläne verwalten</a>
-          <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_display.php">Mitarbeiter-Lagebild öffnen</a>
+          <?php if ($canManageSystem): ?><a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="admin.php?export=json">JSON-Snapshot herunterladen</a><?php endif; ?>
+          <?php if ($canManageTimetable): ?><a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="plan_admin.php">Stunden- &amp; Vertretungsplan verwalten</a><?php endif; ?>
+          <?php if ($canManageEmergency): ?>
+            <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_admin.php">Ergänzendes Notfall-Lageboard öffnen</a>
+            <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_plans_admin.php">Schulweite Notfallpläne verwalten</a>
+          <?php endif; ?>
+          <?php if ($canViewEmergency): ?><a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_display.php">Mitarbeiter-Lagebild öffnen</a><?php endif; ?>
         </div>
       </div>
+      <?php if ($canManageSystem && $isAdministrator): ?>
+        <div class="surface" style="margin-top:18px; border:2px solid #a1203d;">
+          <h2 style="margin:0 0 8px; color:#7d152b;">Gefahrenbereich: vollständiger Schul-Reset</h2>
+          <p style="color:var(--mosaic-muted); font-size:0.92rem;">
+            Setzt Schul- und Planungsinhalte, Einstellungen und Nutzerkonten außer deinem aktuellen Account zurück. Bisherige Protokolle und individuelle Rechte werden gelöscht; der Reset selbst bleibt aus Sicherheitsgründen protokolliert. Dein Account bleibt aktiv und wird Admin. Datenbankverbindung, Schema und Anwendung bleiben erhalten; Standardinhalte werden neu angelegt. Der JSON-Snapshot enthält Benutzernamen und Rollen, aber keine Passwort-Hashes; Konten müssen nach einem Reset neu angelegt werden.
+          </p>
+          <form method="post" onsubmit="return confirm('Wirklich alle Schuldaten zurücksetzen? Dieser Vorgang kann nicht rückgängig gemacht werden.');">
+            <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
+            <input type="hidden" name="tab" value="system">
+            <input type="hidden" name="action" value="reset_school_data">
+            <div class="field">
+              <label><input type="checkbox" name="confirm_reset" value="1" required> Ich verstehe, dass dieser Reset dauerhaft ist.</label>
+            </div>
+            <div class="field">
+              <label for="reset_phrase">Zur Bestätigung exakt eingeben: <strong>STAVO ALLE DATEN LÖSCHEN</strong></label>
+              <input id="reset_phrase" name="reset_phrase" type="text" autocomplete="off" required>
+            </div>
+            <button class="btn btn-danger" type="submit">Schuldaten vollständig löschen</button>
+          </form>
+        </div>
+      <?php endif; ?>
 
     <?php elseif ($activeTab === 'calendar'): ?>
       <div class="grid-2">
@@ -2309,6 +2549,13 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           <p style="margin:0; color:var(--mosaic-muted);">Für die Account-Verwaltung wird die Berechtigung <code>team.manage</code> benötigt.</p>
         </div>
       <?php else: ?>
+        <?php if ($canManageSystem): ?>
+          <div class="surface" style="margin-bottom:18px;">
+            <h2 style="margin:0 0 8px; font-size:1.15rem; color:var(--mosaic-plum);">Gruppen und Zugriffsrechte</h2>
+            <p style="margin:0 0 12px; color:var(--mosaic-muted);">Lege eigene Gruppen oder Arbeitsgemeinschaften an, verwalte Mitglieder und lege Gruppen- oder Einzelrechte fest.</p>
+            <a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="access_admin.php">Gruppenrechte verwalten</a>
+          </div>
+        <?php endif; ?>
         <div class="grid-2">
           <div class="surface">
             <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Neuen Account anlegen</h2>

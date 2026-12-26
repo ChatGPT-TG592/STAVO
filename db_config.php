@@ -4,7 +4,7 @@ declare(strict_types=1);
 const MOSAIC_DATA_DIR = __DIR__ . '/data';
 const MOSAIC_CONFIG_FILE = MOSAIC_DATA_DIR . '/config.php';
 const MOSAIC_LEGACY_CONTENT_FILE = MOSAIC_DATA_DIR . '/content.json';
-const MOSAIC_LATEST_SCHEMA_VERSION = 11;
+const MOSAIC_LATEST_SCHEMA_VERSION = 13;
 const MOSAIC_APP_VERSION = '2.3.7';
 
 function mosaicSendSecurityHeaders(): void
@@ -266,6 +266,10 @@ function mosaicGetDataFingerprint(PDO $db): string
         'mosaic_emergency_incidents' => ['id'],
         'mosaic_emergency_plans' => ['id'],
         'mosaic_emergency_updates' => ['id'],
+        'mosaic_access_groups' => ['id'],
+        'mosaic_group_members' => ['group_id', 'user_id'],
+        'mosaic_group_permissions' => ['group_id', 'perm_key'],
+        'mosaic_group_workspace_items' => ['id'],
         'mosaic_messages' => ['id'],
         'mosaic_meta' => ['meta_key'],
         'mosaic_notifications' => ['id'],
@@ -280,6 +284,7 @@ function mosaicGetDataFingerprint(PDO $db): string
         'mosaic_students' => ['id'],
         'mosaic_support_requests' => ['id'],
         'mosaic_substitutions' => ['id'],
+        'mosaic_teacher_absences' => ['id'],
         'mosaic_task_comments' => ['id'],
         'mosaic_tasks' => ['id'],
         'mosaic_timetable_entries' => ['id'],
@@ -1313,6 +1318,160 @@ function runMosaicMigrations(PDO $db): void
         $current = 11;
     }
 
+    if ($current < 12) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_teacher_absences` (
+              `id` VARCHAR(40) NOT NULL,
+              `absence_date` DATE NOT NULL,
+              `teacher` VARCHAR(120) NOT NULL,
+              `period_start` TINYINT UNSIGNED NOT NULL,
+              `period_end` TINYINT UNSIGNED NOT NULL,
+              `updated_by` VARCHAR(64) NOT NULL DEFAULT '',
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_teacher_absence_slot` (`absence_date`, `teacher`, `period_start`),
+              KEY `idx_teacher_absence_date` (`absence_date`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        mosaicSetSchemaVersion($db, 12);
+        $current = 12;
+    }
+
+    if ($current < 13) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_access_groups` (
+              `id` VARCHAR(40) NOT NULL,
+              `group_key` VARCHAR(64) NOT NULL,
+              `name` VARCHAR(120) NOT NULL,
+              `description` VARCHAR(255) NOT NULL DEFAULT '',
+              `is_system` TINYINT(1) NOT NULL DEFAULT 0,
+              `created_by` VARCHAR(64) NOT NULL DEFAULT '',
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_access_group_key` (`group_key`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_group_members` (
+              `group_id` VARCHAR(40) NOT NULL,
+              `user_id` INT UNSIGNED NOT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`group_id`, `user_id`),
+              KEY `idx_group_member_user` (`user_id`, `group_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_group_permissions` (
+              `group_id` VARCHAR(40) NOT NULL,
+              `perm_key` VARCHAR(80) NOT NULL,
+              `allowed` TINYINT(1) NOT NULL DEFAULT 1,
+              PRIMARY KEY (`group_id`, `perm_key`),
+              KEY `idx_group_permission_key` (`perm_key`, `allowed`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_group_workspace_items` (
+              `id` VARCHAR(40) NOT NULL,
+              `group_id` VARCHAR(40) NOT NULL,
+              `item_type` VARCHAR(20) NOT NULL,
+              `title` VARCHAR(200) NOT NULL,
+              `body` TEXT NOT NULL,
+              `due_date` DATE DEFAULT NULL,
+              `status` VARCHAR(24) NOT NULL DEFAULT 'open',
+              `created_by` VARCHAR(64) NOT NULL DEFAULT '',
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_group_workspace_items` (`group_id`, `item_type`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $newPermissions = [
+            ['hub.resources.view', 'Ressourcen und Hilfsangebote ansehen'],
+            ['hub.resources.manage', 'Ressourcen und Hilfsangebote verwalten'],
+            ['hub.tasks.view', 'Schulweite Aufgaben ansehen'],
+            ['hub.tasks.manage', 'Schulweite Aufgaben verwalten'],
+            ['hub.messages.view', 'Interne Nachrichten ansehen'],
+            ['hub.messages.send', 'Interne Nachrichten senden'],
+            ['hub.rooms.view', 'Räume und Buchungen ansehen'],
+            ['hub.rooms.book', 'Räume reservieren'],
+            ['hub.rooms.manage', 'Räume und Raumdaten verwalten'],
+            ['requests.create', 'Vertrauliche Gesprächsanfragen stellen'],
+            ['timetable.manage', 'Stunden- und Vertretungsplan verwalten'],
+            ['emergency.manage', 'Notfallpläne und Lageinformationen verwalten'],
+            ['groups.workspace.view', 'Eigene Gruppenbereiche ansehen'],
+            ['groups.workspace.manage', 'Inhalte im eigenen Gruppenbereich verwalten'],
+            ['teacher.portal.view', 'Lehrer-Portal öffnen'],
+            ['classbook.view_all', 'Alle Klassenbuch-Einträge im Team-Studio ansehen'],
+        ];
+        $permissionStmt = $db->prepare(
+            "INSERT IGNORE INTO `mosaic_permissions` (`perm_key`, `description`) VALUES (:key, :description)"
+        );
+        foreach ($newPermissions as [$key, $description]) {
+            $permissionStmt->execute([':key' => $key, ':description' => $description]);
+        }
+
+        $additionalRolePermissions = [
+            'editor' => [
+                'hub.resources.view', 'hub.resources.manage', 'hub.tasks.view', 'hub.tasks.manage',
+                'hub.messages.view', 'hub.messages.send', 'hub.rooms.view', 'hub.rooms.book', 'hub.rooms.manage',
+                'requests.create', 'teacher.portal.view', 'classbook.view_all',
+            ],
+            'teacher' => [
+                'hub.resources.view', 'hub.resources.manage', 'hub.tasks.view', 'hub.tasks.manage',
+                'hub.messages.view', 'hub.messages.send', 'hub.rooms.view', 'hub.rooms.book', 'hub.rooms.manage',
+                'requests.create', 'teacher.portal.view', 'classbook.view_all',
+            ],
+            'student' => ['hub.resources.view', 'requests.create'],
+            'parent' => ['hub.resources.view', 'requests.create'],
+        ];
+        $rolePermissionStmt = $db->prepare(
+            "INSERT IGNORE INTO `mosaic_role_permissions` (`role`, `perm_key`) VALUES (:role, :perm_key)"
+        );
+        foreach ($additionalRolePermissions as $role => $permissions) {
+            foreach ($permissions as $permission) {
+                $rolePermissionStmt->execute([':role' => $role, ':perm_key' => $permission]);
+            }
+        }
+
+        $defaultGroups = [
+            ['grp_system_admin', 'system_admin', 'Systemadministration', 'Technische Administration und Systempflege', 'admin'],
+            ['grp_editorial_team', 'editorial_team', 'Team-Studio-Redaktion', 'Redaktion und schulische Organisation', 'editor'],
+            ['grp_teachers', 'teachers', 'Lehrkräfte', 'Lehrkräfte der Schule', 'teacher'],
+            ['grp_students', 'students', 'Schüler:innen', 'Schüler:innen der Schule', 'student'],
+            ['grp_parents', 'parents', 'Eltern und Erziehungsberechtigte', 'Eltern und Erziehungsberechtigte', 'parent'],
+            ['grp_school_leadership', 'school_leadership', 'Schulleitung', 'Schulleiter:in und Schulleitung', null],
+            ['grp_deputy_principals', 'deputy_principals', 'Konrektor:in', 'Stellvertretende Schulleitung', null],
+            ['grp_support_association', 'support_association', 'Förderverein', 'Förderverein der Schule', null],
+            ['grp_secretariat', 'secretariat', 'Sekretariat', 'Schulsekretariat', null],
+            ['grp_school_it', 'school_it', 'IT', 'IT-Verantwortliche der Schule', null],
+        ];
+        $groupStmt = $db->prepare(
+            "INSERT IGNORE INTO `mosaic_access_groups` (`id`, `group_key`, `name`, `description`, `is_system`)
+             VALUES (:id, :group_key, :name, :description, 1)"
+        );
+        $membershipStmt = $db->prepare(
+            "INSERT IGNORE INTO `mosaic_group_members` (`group_id`, `user_id`)
+             SELECT :group_id, `id` FROM `mosaic_users` WHERE `role` = :role"
+        );
+        foreach ($defaultGroups as [$id, $groupKey, $name, $description, $role]) {
+            $groupStmt->execute([
+                ':id' => $id,
+                ':group_key' => $groupKey,
+                ':name' => $name,
+                ':description' => $description,
+            ]);
+            if ($role !== null) {
+                $membershipStmt->execute([':group_id' => $id, ':role' => $role]);
+            }
+        }
+
+        mosaicSetSchemaVersion($db, 13);
+        $current = 13;
+    }
+
     mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
 }
 
@@ -1344,9 +1503,77 @@ function mosaicHasPermission(PDO $db, string $username, string $permKey): bool
         return true;
     }
 
+    $groupPermissionStmt = $db->prepare(
+        "SELECT gp.`allowed`
+         FROM `mosaic_group_members` gm
+         INNER JOIN `mosaic_group_permissions` gp ON gp.`group_id` = gm.`group_id`
+         WHERE gm.`user_id` = :uid AND gp.`perm_key` = :pk"
+    );
+    $groupPermissionStmt->execute([':uid' => $uid, ':pk' => $permKey]);
+    $groupPermissions = $groupPermissionStmt->fetchAll(PDO::FETCH_COLUMN);
+    if (in_array(0, array_map('intval', $groupPermissions), true)) {
+        return false;
+    }
+    if (in_array(1, array_map('intval', $groupPermissions), true)) {
+        return true;
+    }
+
     $rpStmt = $db->prepare("SELECT 1 FROM `mosaic_role_permissions` WHERE `role` = :r AND `perm_key` = :pk LIMIT 1");
     $rpStmt->execute([':r' => $role, ':pk' => $permKey]);
     return (bool) $rpStmt->fetchColumn();
+}
+
+function mosaicHasGroupPermission(PDO $db, string $username, string $groupId, string $permKey): bool
+{
+    $u = strtolower(trim($username));
+    if ($u === '' || $groupId === '' || $permKey === '') {
+        return false;
+    }
+
+    $userStmt = $db->prepare("SELECT `id`, `role`, `active` FROM `mosaic_users` WHERE LOWER(`username`) = :u LIMIT 1");
+    $userStmt->execute([':u' => $u]);
+    $userRow = $userStmt->fetch();
+    if (!$userRow || (int) ($userRow['active'] ?? 0) !== 1) {
+        return false;
+    }
+
+    $userId = (int) $userRow['id'];
+    $overrideStmt = $db->prepare(
+        "SELECT `allowed` FROM `mosaic_user_permissions` WHERE `user_id` = :uid AND `perm_key` = :pk LIMIT 1"
+    );
+    $overrideStmt->execute([':uid' => $userId, ':pk' => $permKey]);
+    $override = $overrideStmt->fetchColumn();
+    if ($override !== false) {
+        return (int) $override === 1;
+    }
+
+    $role = strtolower((string) ($userRow['role'] ?? ''));
+    if ($role === 'admin') {
+        return true;
+    }
+
+    $membershipStmt = $db->prepare(
+        "SELECT 1 FROM `mosaic_group_members` WHERE `group_id` = :group_id AND `user_id` = :user_id LIMIT 1"
+    );
+    $membershipStmt->execute([':group_id' => $groupId, ':user_id' => $userId]);
+    if (!$membershipStmt->fetchColumn()) {
+        return false;
+    }
+
+    $groupPermissionStmt = $db->prepare(
+        "SELECT `allowed` FROM `mosaic_group_permissions` WHERE `group_id` = :group_id AND `perm_key` = :pk LIMIT 1"
+    );
+    $groupPermissionStmt->execute([':group_id' => $groupId, ':pk' => $permKey]);
+    $groupPermission = $groupPermissionStmt->fetchColumn();
+    if ($groupPermission !== false) {
+        return (int) $groupPermission === 1;
+    }
+
+    $rolePermissionStmt = $db->prepare(
+        "SELECT 1 FROM `mosaic_role_permissions` WHERE `role` = :role AND `perm_key` = :pk LIMIT 1"
+    );
+    $rolePermissionStmt->execute([':role' => $role, ':pk' => $permKey]);
+    return (bool) $rolePermissionStmt->fetchColumn();
 }
 
 function mosaicWriteAuditLog(

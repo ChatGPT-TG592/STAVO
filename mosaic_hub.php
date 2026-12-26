@@ -70,13 +70,85 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'hub_l
 $hubUser = isset($_SESSION['mosaic_hub_user']) && is_string($_SESSION['mosaic_hub_user']) && $_SESSION['mosaic_hub_user'] !== ''
     ? strtolower(trim($_SESSION['mosaic_hub_user']))
     : null;
-$hubRole = strtolower((string) ($_SESSION['mosaic_hub_role'] ?? ''));
-$isStaff = $hubUser !== null && in_array($hubRole, ['admin', 'editor', 'teacher'], true);
+$hubUserId = null;
+$hubRole = '';
+if ($hubUser !== null) {
+    $hubAccountStmt = $db->prepare("SELECT `id`, `role`, `active` FROM `mosaic_users` WHERE LOWER(`username`) = :u LIMIT 1");
+    $hubAccountStmt->execute([':u' => $hubUser]);
+    $hubAccount = $hubAccountStmt->fetch();
+    if (!$hubAccount || (int) $hubAccount['active'] !== 1) {
+        unset($_SESSION['mosaic_hub_user'], $_SESSION['mosaic_hub_role']);
+        $hubUser = null;
+    } else {
+        $hubUserId = (int) $hubAccount['id'];
+        $hubRole = strtolower((string) $hubAccount['role']);
+        $_SESSION['mosaic_hub_role'] = $hubRole;
+    }
+}
+$hasHubPermission = static function (string $permission) use ($db, $hubUser): bool {
+    return $hubUser !== null && mosaicHasPermission($db, $hubUser, $permission);
+};
+$canManageResources = $hasHubPermission('hub.resources.manage');
+$canViewResources = $hubUser === null || $hasHubPermission('hub.resources.view') || $canManageResources;
+$canCreateSupport = $hasHubPermission('requests.create');
+$canManageSupport = $hasHubPermission('requests.manage_assigned');
+$canViewAssignedSupport = $hasHubPermission('requests.view_assigned') || $canManageSupport;
+$canManageTasks = $hasHubPermission('hub.tasks.manage');
+$canViewTasks = $hasHubPermission('hub.tasks.view') || $canManageTasks;
+$canSendMessages = $hasHubPermission('hub.messages.send');
+$canViewMessages = $hasHubPermission('hub.messages.view') || $canSendMessages;
+$canManageRooms = $hasHubPermission('hub.rooms.manage');
+$canBookRooms = $hasHubPermission('hub.rooms.book') || $canManageRooms;
+$canViewRooms = $hasHubPermission('hub.rooms.view') || $canBookRooms;
 
 $section = (string) ($_GET['sec'] ?? 'resources');
-$allowedSections = ['resources', 'support', 'tasks', 'messages', 'rooms'];
+$allowedSections = ['resources', 'support', 'tasks', 'messages', 'rooms', 'groups'];
 if (!in_array($section, $allowedSections, true)) {
     $section = 'resources';
+}
+
+$groupWorkspaceGroups = [];
+$groupWorkspaceItems = [];
+$selectedGroupId = '';
+if ($hubUser !== null && $hubUserId !== null) {
+    $groupViewOverrideStmt = $db->prepare(
+        "SELECT `allowed` FROM `mosaic_user_permissions` WHERE `user_id` = :user_id AND `perm_key` = 'groups.workspace.view' LIMIT 1"
+    );
+    $groupViewOverrideStmt->execute([':user_id' => $hubUserId]);
+    $groupViewOverride = $groupViewOverrideStmt->fetchColumn();
+    $hasGlobalGroupView = $hubRole === 'admin' || (int) $groupViewOverride === 1;
+    if ($hasGlobalGroupView) {
+        $groupWorkspaceGroups = $db->query(
+            "SELECT `id`, `name` FROM `mosaic_access_groups` ORDER BY `name`"
+        )->fetchAll();
+    } else {
+        $groupStmt = $db->prepare(
+            "SELECT g.`id`, g.`name`
+             FROM `mosaic_access_groups` g
+             INNER JOIN `mosaic_group_members` gm ON gm.`group_id` = g.`id`
+             WHERE gm.`user_id` = :user_id
+             ORDER BY g.`name`"
+        );
+        $groupStmt->execute([':user_id' => $hubUserId]);
+        $groupWorkspaceGroups = $groupStmt->fetchAll();
+    }
+    $groupWorkspaceGroups = array_values(array_filter(
+        $groupWorkspaceGroups,
+        static fn (array $group): bool => mosaicHasGroupPermission($db, $hubUser, (string) $group['id'], 'groups.workspace.view')
+    ));
+
+    $requestedGroupId = $_GET['group'] ?? ($_POST['group_id'] ?? '');
+    if (is_string($requestedGroupId)) {
+        foreach ($groupWorkspaceGroups as $group) {
+            if ((string) $group['id'] === $requestedGroupId) {
+                $selectedGroupId = $requestedGroupId;
+                break;
+            }
+        }
+    }
+    if ($selectedGroupId === '' && $groupWorkspaceGroups !== []) {
+        $selectedGroupId = (string) $groupWorkspaceGroups[0]['id'];
+    }
 }
 
 if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -87,7 +159,7 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = (string) ($_POST['action'] ?? '');
         try {
             if ($action === 'add_resource') {
-                if (!$isStaff) {
+                if (!$canManageResources) {
                     $errors[] = 'Keine Berechtigung zum Anlegen von Ressourcen.';
                 } else {
                     $title = trim((string) ($_POST['res_title'] ?? ''));
@@ -113,7 +185,9 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } elseif ($action === 'create_support_request') {
                 $msg = trim((string) ($_POST['sr_message'] ?? ''));
-                if ($msg === '') {
+                if (!$canCreateSupport) {
+                    $errors[] = 'Keine Berechtigung zum Stellen von Gesprächsanfragen.';
+                } elseif ($msg === '') {
                     $errors[] = 'Bitte kurz beschreiben, worum es bei deiner Gesprächsanfrage geht.';
                 } else {
                     $anon = !empty($_POST['sr_anon']) ? 1 : 0;
@@ -134,7 +208,7 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } elseif ($action === 'update_support_status') {
                 $srId = (string) ($_POST['sr_id'] ?? '');
-                if (!$isStaff || !mosaicHasPermission($db, $hubUser, 'requests.manage_assigned')) {
+                if (!$canManageSupport) {
                     $errors[] = 'Keine Berechtigung zum Aktualisieren von Gesprächsanfragen.';
                 } elseif (!isHubValidId($srId)) {
                     $errors[] = 'Ungültige Anfrage-ID.';
@@ -148,7 +222,7 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $notices[] = 'Status der Gesprächsanfrage aktualisiert.';
                 }
             } elseif ($action === 'add_task') {
-                if (!$isStaff) {
+                if (!$canManageTasks) {
                     $errors[] = 'Keine Berechtigung zum Anlegen von Aufgaben.';
                 } else {
                     $title = trim((string) ($_POST['task_title'] ?? ''));
@@ -176,7 +250,7 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } elseif ($action === 'update_task_status') {
                 $tid = (string) ($_POST['task_id'] ?? '');
-                if (!$isStaff) {
+                if (!$canManageTasks) {
                     $errors[] = 'Keine Berechtigung zum Ändern des Aufgabenstatus.';
                 } elseif (!isHubValidId($tid)) {
                     $errors[] = 'Ungültige Aufgaben-ID.';
@@ -187,7 +261,7 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $notices[] = 'Aufgabenstatus aktualisiert.';
                 }
             } elseif ($action === 'send_message') {
-                if (!$isStaff) {
+                if (!$canSendMessages) {
                     $errors[] = 'Keine Berechtigung zum Senden interner Mitteilungen.';
                 } else {
                     $rec = strtolower(trim((string) ($_POST['msg_to'] ?? '')));
@@ -211,7 +285,7 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             } elseif ($action === 'book_room') {
-                if (!$isStaff) {
+                if (!$canBookRooms) {
                     $errors[] = 'Keine Berechtigung zum Reservieren von Räumen.';
                 } else {
                     $roomId = trim((string) ($_POST['room_id'] ?? ''));
@@ -251,7 +325,7 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             } elseif ($action === 'add_room') {
-                if (!$isStaff) {
+                if (!$canManageRooms) {
                     $errors[] = 'Keine Berechtigung zum Anlegen von Räumen.';
                 } else {
                     $rName = trim((string) ($_POST['room_name'] ?? ''));
@@ -270,6 +344,105 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $notices[] = 'Raum angelegt.';
                     }
                 }
+            } elseif ($action === 'save_group_item') {
+                $groupId = $_POST['group_id'] ?? '';
+                if (!is_string($groupId) || !isHubValidId($groupId) || !mosaicHasGroupPermission($db, $hubUser, $groupId, 'groups.workspace.manage')) {
+                    $errors[] = 'Keine Berechtigung für diesen Gruppenbereich.';
+                } else {
+                    $itemId = $_POST['item_id'] ?? '';
+                    $itemType = $_POST['item_type'] ?? '';
+                    $title = $_POST['item_title'] ?? '';
+                    $body = $_POST['item_body'] ?? '';
+                    $dueDate = $_POST['item_due_date'] ?? '';
+                    $itemStatus = $_POST['item_status'] ?? 'open';
+                    if (
+                        !is_string($itemId)
+                        || !is_string($itemType)
+                        || !is_string($title)
+                        || !is_string($body)
+                        || !is_string($dueDate)
+                        || !is_string($itemStatus)
+                    ) {
+                        throw new InvalidArgumentException('Ungültige Gruppeninhalte.');
+                    }
+                    $title = trim($title);
+                    $body = trim($body);
+                    if (!in_array($itemType, ['material', 'task', 'message'], true) || $title === '' || mb_strlen($title, 'UTF-8') > 200 || mb_strlen($body, 'UTF-8') > 12000) {
+                        throw new InvalidArgumentException('Bitte Inhaltstyp, Titel und zulässige Textlänge prüfen.');
+                    }
+                    if ($itemType === 'task' && !in_array($itemStatus, ['open', 'in_progress', 'done'], true)) {
+                        throw new InvalidArgumentException('Ungültiger Aufgabenstatus.');
+                    }
+                    $validatedDueDate = null;
+                    if ($itemType === 'task' && $dueDate !== '') {
+                        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueDate)) {
+                            throw new InvalidArgumentException('Ungültiges Fälligkeitsdatum.');
+                        }
+                        [$dueYear, $dueMonth, $dueDay] = array_map('intval', explode('-', $dueDate));
+                        if (!checkdate($dueMonth, $dueDay, $dueYear)) {
+                            throw new InvalidArgumentException('Ungültiges Fälligkeitsdatum.');
+                        }
+                        $validatedDueDate = $dueDate;
+                    }
+
+                    if ($itemId === '') {
+                        $itemId = 'gwi_' . bin2hex(random_bytes(6));
+                        $db->prepare(
+                            "INSERT INTO `mosaic_group_workspace_items`
+                             (`id`, `group_id`, `item_type`, `title`, `body`, `due_date`, `status`, `created_by`)
+                             VALUES (:id, :group_id, :item_type, :title, :body, :due_date, :status, :created_by)"
+                        )->execute([
+                            ':id' => $itemId,
+                            ':group_id' => $groupId,
+                            ':item_type' => $itemType,
+                            ':title' => $title,
+                            ':body' => $body,
+                            ':due_date' => $validatedDueDate,
+                            ':status' => $itemType === 'task' ? $itemStatus : 'open',
+                            ':created_by' => $hubUser,
+                        ]);
+                        mosaicWriteAuditLog($db, $hubUser, 'group_workspace.create', 'group_workspace_item', $itemId, $itemType);
+                        $notices[] = 'Gruppeninhalt gespeichert.';
+                    } else {
+                        if (!isHubValidId($itemId)) {
+                            throw new InvalidArgumentException('Ungültige Inhalts-ID.');
+                        }
+                        $db->prepare(
+                            "UPDATE `mosaic_group_workspace_items`
+                             SET `item_type` = :item_type, `title` = :title, `body` = :body, `due_date` = :due_date, `status` = :status
+                             WHERE `id` = :id AND `group_id` = :group_id"
+                        )->execute([
+                            ':item_type' => $itemType,
+                            ':title' => $title,
+                            ':body' => $body,
+                            ':due_date' => $validatedDueDate,
+                            ':status' => $itemType === 'task' ? $itemStatus : 'open',
+                            ':id' => $itemId,
+                            ':group_id' => $groupId,
+                        ]);
+                        mosaicWriteAuditLog($db, $hubUser, 'group_workspace.update', 'group_workspace_item', $itemId, $itemType);
+                        $notices[] = 'Gruppeninhalt aktualisiert.';
+                    }
+                }
+            } elseif ($action === 'delete_group_item') {
+                $groupId = $_POST['group_id'] ?? '';
+                $itemId = $_POST['item_id'] ?? '';
+                if (
+                    !is_string($groupId)
+                    || !isHubValidId($groupId)
+                    || !is_string($itemId)
+                    || !isHubValidId($itemId)
+                    || !mosaicHasGroupPermission($db, $hubUser, $groupId, 'groups.workspace.manage')
+                ) {
+                    $errors[] = 'Keine Berechtigung für diesen Gruppenbereich.';
+                } else {
+                    $stmt = $db->prepare(
+                        "DELETE FROM `mosaic_group_workspace_items` WHERE `id` = :id AND `group_id` = :group_id"
+                    );
+                    $stmt->execute([':id' => $itemId, ':group_id' => $groupId]);
+                    mosaicWriteAuditLog($db, $hubUser, 'group_workspace.delete', 'group_workspace_item', $itemId, 'Gruppeninhalt gelöscht');
+                    $notices[] = 'Gruppeninhalt gelöscht.';
+                }
             }
         } catch (Throwable $ex) {
             $errors[] = 'Fehler beim Speichern: ' . $ex->getMessage();
@@ -277,10 +450,12 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$resources = $db->query("SELECT * FROM `mosaic_resources` WHERE `published` = 1 ORDER BY `category` ASC, `title` ASC")->fetchAll();
+$resources = $canViewResources
+    ? $db->query("SELECT * FROM `mosaic_resources` WHERE `published` = 1 ORDER BY `category` ASC, `title` ASC")->fetchAll()
+    : [];
 $supportRequests = [];
 if ($hubUser !== null) {
-    if ($isStaff && mosaicHasPermission($db, $hubUser, 'requests.view_assigned')) {
+    if ($canViewAssignedSupport) {
         $supportRequests = $db->query("SELECT * FROM `mosaic_support_requests` ORDER BY `created_at` DESC LIMIT 30")->fetchAll();
     } else {
         $srStmt = $db->prepare(
@@ -293,9 +468,11 @@ if ($hubUser !== null) {
         $supportRequests = $srStmt->fetchAll();
     }
 }
-$tasks = $isStaff ? $db->query("SELECT * FROM `mosaic_tasks` ORDER BY `status` ASC, `due_date` ASC LIMIT 30")->fetchAll() : [];
+$tasks = $canViewTasks
+    ? $db->query("SELECT * FROM `mosaic_tasks` ORDER BY `status` ASC, `due_date` ASC LIMIT 30")->fetchAll()
+    : [];
 $messages = [];
-if ($hubUser !== null && $isStaff) {
+if ($canViewMessages && $hubUser !== null) {
     $mStmt = $db->prepare(
         "SELECT * FROM `mosaic_messages`
          WHERE `recipient_user` = :u1 OR `sender_user` = :u2
@@ -304,13 +481,38 @@ if ($hubUser !== null && $isStaff) {
     $mStmt->execute([':u1' => $hubUser, ':u2' => $hubUser]);
     $messages = $mStmt->fetchAll();
 }
-$rooms = $db->query("SELECT * FROM `mosaic_rooms` WHERE `active` = 1 ORDER BY `name` ASC")->fetchAll();
-$bookings = $db->query(
-    "SELECT rb.*, r.name AS room_name
-     FROM `mosaic_room_bookings` rb
-     LEFT JOIN `mosaic_rooms` r ON r.id = rb.room_id
-     ORDER BY rb.booking_date DESC, rb.start_time ASC LIMIT 25"
-)->fetchAll();
+$rooms = ($canViewRooms || $canBookRooms || $canManageRooms)
+    ? $db->query("SELECT * FROM `mosaic_rooms` WHERE `active` = 1 ORDER BY `name` ASC")->fetchAll()
+    : [];
+$bookings = ($canViewRooms || $canBookRooms || $canManageRooms)
+    ? $db->query(
+        "SELECT rb.*, r.name AS room_name
+         FROM `mosaic_room_bookings` rb
+         LEFT JOIN `mosaic_rooms` r ON r.id = rb.room_id
+         ORDER BY rb.booking_date DESC, rb.start_time ASC LIMIT 25"
+    )->fetchAll()
+    : [];
+$selectedGroup = null;
+if ($selectedGroupId !== '') {
+    foreach ($groupWorkspaceGroups as $group) {
+        if ((string) $group['id'] === $selectedGroupId) {
+            $selectedGroup = $group;
+            break;
+        }
+    }
+    $itemStmt = $db->prepare(
+        "SELECT `id`, `item_type`, `title`, `body`, `due_date`, `status`, `created_by`, `created_at`
+         FROM `mosaic_group_workspace_items`
+         WHERE `group_id` = :group_id
+         ORDER BY `created_at` DESC
+         LIMIT 200"
+    );
+    $itemStmt->execute([':group_id' => $selectedGroupId]);
+    $groupWorkspaceItems = $itemStmt->fetchAll();
+}
+$canManageSelectedGroup = $selectedGroupId !== ''
+    && $hubUser !== null
+    && mosaicHasGroupPermission($db, $hubUser, $selectedGroupId, 'groups.workspace.manage');
 ?>
 <!doctype html>
 <html lang="de">
@@ -356,6 +558,7 @@ $bookings = $db->query(
       font-size: 0.94rem;
       background: #fff;
     }
+    .hub-help { margin: 0 0 14px; color: var(--mosaic-muted); font-size: .9rem; }
     .h-alert { padding: 12px 14px; border-radius: 12px; margin-top: 14px; font-weight: 600; }
     .h-alert--ok { background: #eaf7ef; color: #165b33; border: 1px solid #b7e4c7; }
     .h-alert--err { background: #fdecec; color: #8c1c23; border: 1px solid #f5c2c7; }
@@ -430,18 +633,17 @@ $bookings = $db->query(
   <?php endif; ?>
 
   <nav class="hub-nav" aria-label="Hub-Module">
-    <a class="hub-tab <?= $section === 'resources' ? 'is-active' : '' ?>" href="?sec=resources">Ressourcen &amp; Hilfe</a>
-    <a class="hub-tab <?= $section === 'support' ? 'is-active' : '' ?>" href="?sec=support">Gesprächsanfragen</a>
-    <?php if ($isStaff): ?>
-      <a class="hub-tab <?= $section === 'tasks' ? 'is-active' : '' ?>" href="?sec=tasks">Aufgaben</a>
-      <a class="hub-tab <?= $section === 'messages' ? 'is-active' : '' ?>" href="?sec=messages">Nachrichten</a>
-      <a class="hub-tab <?= $section === 'rooms' ? 'is-active' : '' ?>" href="?sec=rooms">Räume</a>
-    <?php endif; ?>
+    <?php if ($canViewResources): ?><a class="hub-tab <?= $section === 'resources' ? 'is-active' : '' ?>" href="?sec=resources">Ressourcen &amp; Hilfe</a><?php endif; ?>
+    <?php if ($hubUser !== null && ($canCreateSupport || $canViewAssignedSupport)): ?><a class="hub-tab <?= $section === 'support' ? 'is-active' : '' ?>" href="?sec=support">Gesprächsanfragen</a><?php endif; ?>
+    <?php if ($canViewTasks): ?><a class="hub-tab <?= $section === 'tasks' ? 'is-active' : '' ?>" href="?sec=tasks">Aufgaben</a><?php endif; ?>
+    <?php if ($canViewMessages): ?><a class="hub-tab <?= $section === 'messages' ? 'is-active' : '' ?>" href="?sec=messages">Nachrichten</a><?php endif; ?>
+    <?php if ($canViewRooms): ?><a class="hub-tab <?= $section === 'rooms' ? 'is-active' : '' ?>" href="?sec=rooms">Räume</a><?php endif; ?>
+    <?php if ($groupWorkspaceGroups !== []): ?><a class="hub-tab <?= $section === 'groups' ? 'is-active' : '' ?>" href="?sec=groups">Meine Gruppen</a><?php endif; ?>
   </nav>
 
   <?php if ($section === 'resources'): ?>
-    <div class="<?= $isStaff ? 'grid-2' : 'grid-1' ?>">
-      <?php if ($isStaff): ?>
+    <div class="<?= $canManageResources ? 'grid-2' : 'grid-1' ?>">
+      <?php if ($canManageResources): ?>
         <div class="surface">
           <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Neue Ressource / Anlaufstelle</h2>
           <form method="post">
@@ -502,8 +704,9 @@ $bookings = $db->query(
       </div>
     </div>
 
-  <?php elseif ($section === 'support' && $hubUser !== null): ?>
-    <div class="grid-2">
+  <?php elseif ($section === 'support' && $hubUser !== null && ($canCreateSupport || $canViewAssignedSupport)): ?>
+    <div class="<?= $canCreateSupport ? 'grid-2' : 'grid-1' ?>">
+      <?php if ($canCreateSupport): ?>
       <div class="surface">
         <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Vertrauliche Gesprächsanfrage stellen</h2>
         <form method="post">
@@ -531,10 +734,11 @@ $bookings = $db->query(
           <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Anfrage absenden</button>
         </form>
       </div>
+      <?php endif; ?>
 
       <div class="surface">
         <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">
-          <?= ($isStaff && mosaicHasPermission($db, $hubUser, 'requests.view_assigned')) ? 'Zugewiesene / aktuelle Anfragen' : 'Meine Anfragen' ?>
+          <?= $canViewAssignedSupport ? 'Zugewiesene / aktuelle Anfragen' : 'Meine Anfragen' ?>
         </h2>
         <?php if (empty($supportRequests)): ?>
           <p style="margin:0; color:var(--mosaic-muted);">Keine Anfragen vorhanden.</p>
@@ -546,9 +750,9 @@ $bookings = $db->query(
                 <small style="color:var(--mosaic-muted);"><?= mh((string) $sr['created_at']) ?></small>
               </div>
               <strong><?= mh((string) $sr['topic_category']) ?></strong>
-              <?php if ($isStaff && isset($sr['message'])): ?>
+              <?php if ($canViewAssignedSupport && isset($sr['message'])): ?>
                 <p style="margin:6px 0; font-size:0.92rem;"><?= nl2br(mh((string) $sr['message'])) ?></p>
-                <?php if (mosaicHasPermission($db, $hubUser, 'requests.manage_assigned')): ?>
+                <?php if ($canManageSupport): ?>
                   <form method="post" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                     <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
                     <input type="hidden" name="sec" value="support">
@@ -569,8 +773,9 @@ $bookings = $db->query(
       </div>
     </div>
 
-  <?php elseif ($section === 'tasks' && $isStaff): ?>
-    <div class="grid-2">
+  <?php elseif ($section === 'tasks' && $canViewTasks): ?>
+    <div class="<?= $canManageTasks ? 'grid-2' : 'grid-1' ?>">
+      <?php if ($canManageTasks): ?>
       <div class="surface">
         <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Neue Aufgabe anlegen</h2>
         <form method="post">
@@ -613,6 +818,7 @@ $bookings = $db->query(
           <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Aufgabe speichern</button>
         </form>
       </div>
+      <?php endif; ?>
 
       <div class="surface">
         <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Aufgabenübersicht</h2>
@@ -624,7 +830,7 @@ $bookings = $db->query(
             </div>
             <strong><?= mh((string) $t['title']) ?></strong>
             <div style="font-size:0.84rem; color:var(--mosaic-muted); margin:4px 0 8px;">Zuständig: <?= mh((string) $t['assignee_user']) ?></div>
-            <form method="post" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <?php if ($canManageTasks): ?><form method="post" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
               <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
               <input type="hidden" name="sec" value="tasks">
               <input type="hidden" name="action" value="update_task_status">
@@ -635,14 +841,15 @@ $bookings = $db->query(
                 <option value="done" <?= $t['status'] === 'done' ? 'selected' : '' ?>>erledigt</option>
               </select>
               <button class="btn" style="padding:6px 12px; font-size:0.84rem; background:var(--mosaic-wine); color:#fff;" type="submit">Status setzen</button>
-            </form>
+            </form><?php endif; ?>
           </div>
         <?php endforeach; ?>
       </div>
     </div>
 
-  <?php elseif ($section === 'messages' && $isStaff): ?>
-    <div class="grid-2">
+  <?php elseif ($section === 'messages' && $canViewMessages): ?>
+    <div class="<?= $canSendMessages ? 'grid-2' : 'grid-1' ?>">
+      <?php if ($canSendMessages): ?>
       <div class="surface">
         <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Interne Mitteilung senden</h2>
         <form method="post">
@@ -653,6 +860,7 @@ $bookings = $db->query(
             <label for="msg_to">Empfänger (Benutzername) *</label>
             <input id="msg_to" name="msg_to" type="text" required>
           </div>
+          <?php endif; ?>
           <div class="h-field">
             <label for="msg_subject">Betreff *</label>
             <input id="msg_subject" name="msg_subject" type="text" required>
@@ -680,10 +888,12 @@ $bookings = $db->query(
       </div>
     </div>
 
-  <?php elseif ($section === 'rooms' && $isStaff): ?>
-    <div class="grid-2">
+  <?php elseif ($section === 'rooms' && $canViewRooms): ?>
+    <div class="<?= ($canManageRooms || $canBookRooms) ? 'grid-2' : 'grid-1' ?>">
+      <?php if ($canManageRooms || $canBookRooms): ?>
       <div class="surface">
         <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Raum anlegen &amp; reservieren</h2>
+        <?php if ($canManageRooms): ?>
         <form method="post" style="margin-bottom:20px;">
           <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
           <input type="hidden" name="sec" value="rooms">
@@ -710,7 +920,9 @@ $bookings = $db->query(
         </form>
 
         <hr style="border:none; border-top:1px solid var(--mosaic-line); margin:16px 0;">
+        <?php endif; ?>
 
+        <?php if ($canBookRooms): ?>
         <form method="post">
           <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
           <input type="hidden" name="sec" value="rooms">
@@ -743,9 +955,11 @@ $bookings = $db->query(
           </div>
           <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Raum reservieren</button>
         </form>
+        <?php endif; ?>
       </div>
+      <?php endif; ?>
 
-      <div class="surface">
+      <?php if ($canViewRooms): ?><div class="surface">
         <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Raumbuchungen</h2>
         <?php foreach ($bookings as $b): ?>
           <div class="event-card">
@@ -758,7 +972,134 @@ $bookings = $db->query(
           </div>
         <?php endforeach; ?>
       </div>
+      <?php endif; ?>
     </div>
+  <?php elseif ($section === 'groups' && $hubUser !== null && $selectedGroup !== null): ?>
+    <div class="surface">
+      <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);"><?= mh((string) $selectedGroup['name']) ?> · Gruppenbereich</h2>
+      <form method="get" class="grid-2" style="align-items:end; margin-bottom:16px;">
+        <input type="hidden" name="sec" value="groups">
+        <div class="h-field">
+          <label for="workspace_group">Gruppe auswählen</label>
+          <select id="workspace_group" name="group">
+            <?php foreach ($groupWorkspaceGroups as $group): ?>
+              <option value="<?= mh((string) $group['id']) ?>" <?= (string) $group['id'] === $selectedGroupId ? 'selected' : '' ?>><?= mh((string) $group['name']) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <button class="btn" type="submit">Bereich öffnen</button>
+      </form>
+      <p class="hub-help">Dieser Bereich ist nur für berechtigte Mitglieder dieser Gruppe und die Schuladministration sichtbar. Materialien können auch Links und interne Hinweise enthalten; keine besonders sensiblen personenbezogenen Daten eintragen.</p>
+
+      <?php if ($canManageSelectedGroup): ?>
+        <form method="post" class="event-card" style="margin-bottom:18px;">
+          <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
+          <input type="hidden" name="sec" value="groups">
+          <input type="hidden" name="action" value="save_group_item">
+          <input type="hidden" name="group_id" value="<?= mh($selectedGroupId) ?>">
+          <div class="grid-2">
+            <div class="h-field">
+              <label for="item_type">Inhaltstyp</label>
+              <select id="item_type" name="item_type">
+                <option value="material">Material / Notiz</option>
+                <option value="task">Aufgabe</option>
+                <option value="message">Gruppenmitteilung</option>
+              </select>
+            </div>
+            <div class="h-field">
+              <label for="item_title">Titel</label>
+              <input id="item_title" name="item_title" maxlength="200" required>
+            </div>
+            <div class="h-field">
+              <label for="item_due_date">Fällig am (nur Aufgaben)</label>
+              <input id="item_due_date" name="item_due_date" type="date">
+            </div>
+            <div class="h-field">
+              <label for="item_status">Aufgabenstatus</label>
+              <select id="item_status" name="item_status">
+                <option value="open">Offen</option>
+                <option value="in_progress">In Bearbeitung</option>
+                <option value="done">Erledigt</option>
+              </select>
+            </div>
+          </div>
+          <div class="h-field">
+            <label for="item_body">Inhalt</label>
+            <textarea id="item_body" name="item_body" rows="4" maxlength="12000"></textarea>
+          </div>
+          <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Im Gruppenbereich speichern</button>
+        </form>
+      <?php endif; ?>
+
+      <?php if ($groupWorkspaceItems === []): ?>
+        <p style="color:var(--mosaic-muted);">In diesem Gruppenbereich gibt es noch keine Einträge.</p>
+      <?php else: ?>
+        <?php foreach ($groupWorkspaceItems as $item):
+            $itemTypeLabels = ['material' => 'Material / Notiz', 'task' => 'Aufgabe', 'message' => 'Gruppenmitteilung'];
+            $itemStatusLabels = ['open' => 'Offen', 'in_progress' => 'In Bearbeitung', 'done' => 'Erledigt'];
+        ?>
+          <article class="event-card">
+            <div class="event-top">
+              <span class="tag"><?= mh($itemTypeLabels[(string) $item['item_type']] ?? 'Gruppeneintrag') ?><?= $item['item_type'] === 'task' ? ' · ' . mh($itemStatusLabels[(string) $item['status']] ?? (string) $item['status']) : '' ?></span>
+              <small style="color:var(--mosaic-muted);"><?= mh((string) $item['created_at']) ?> · <?= mh((string) $item['created_by']) ?></small>
+            </div>
+            <h3 style="margin:0 0 6px; font-size:1.05rem;"><?= mh((string) $item['title']) ?></h3>
+            <?php if ((string) ($item['due_date'] ?? '') !== ''): ?><div class="hub-help">Fällig: <?= mh((string) $item['due_date']) ?></div><?php endif; ?>
+            <?php if ((string) $item['body'] !== ''): ?><p style="margin:0;"><?= nl2br(mh((string) $item['body'])) ?></p><?php endif; ?>
+            <?php if ($canManageSelectedGroup): ?>
+              <details style="margin-top:12px;">
+                <summary>Eintrag bearbeiten</summary>
+                <form method="post" style="margin-top:10px;">
+                  <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
+                  <input type="hidden" name="sec" value="groups">
+                  <input type="hidden" name="action" value="save_group_item">
+                  <input type="hidden" name="group_id" value="<?= mh($selectedGroupId) ?>">
+                  <input type="hidden" name="item_id" value="<?= mh((string) $item['id']) ?>">
+                  <div class="grid-2">
+                    <div class="h-field">
+                      <label>Inhaltstyp</label>
+                      <select name="item_type">
+                        <option value="material" <?= $item['item_type'] === 'material' ? 'selected' : '' ?>>Material / Notiz</option>
+                        <option value="task" <?= $item['item_type'] === 'task' ? 'selected' : '' ?>>Aufgabe</option>
+                        <option value="message" <?= $item['item_type'] === 'message' ? 'selected' : '' ?>>Gruppenmitteilung</option>
+                      </select>
+                    </div>
+                    <div class="h-field">
+                      <label>Titel</label>
+                      <input name="item_title" maxlength="200" value="<?= mh((string) $item['title']) ?>" required>
+                    </div>
+                    <div class="h-field">
+                      <label>Fällig am (nur Aufgaben)</label>
+                      <input name="item_due_date" type="date" value="<?= mh((string) ($item['due_date'] ?? '')) ?>">
+                    </div>
+                    <div class="h-field">
+                      <label>Aufgabenstatus</label>
+                      <select name="item_status">
+                        <option value="open" <?= $item['status'] === 'open' ? 'selected' : '' ?>>Offen</option>
+                        <option value="in_progress" <?= $item['status'] === 'in_progress' ? 'selected' : '' ?>>In Bearbeitung</option>
+                        <option value="done" <?= $item['status'] === 'done' ? 'selected' : '' ?>>Erledigt</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="h-field"><label>Inhalt</label><textarea name="item_body" rows="4" maxlength="12000"><?= mh((string) $item['body']) ?></textarea></div>
+                  <button class="btn btn-sm" type="submit">Änderungen speichern</button>
+                </form>
+                <form method="post" style="margin-top:8px;" onsubmit="return confirm('Gruppeneintrag löschen?');">
+                  <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
+                  <input type="hidden" name="sec" value="groups">
+                  <input type="hidden" name="action" value="delete_group_item">
+                  <input type="hidden" name="group_id" value="<?= mh($selectedGroupId) ?>">
+                  <input type="hidden" name="item_id" value="<?= mh((string) $item['id']) ?>">
+                  <button class="btn btn-sm btn-danger" type="submit">Eintrag löschen</button>
+                </form>
+              </details>
+            <?php endif; ?>
+          </article>
+        <?php endforeach; ?>
+      <?php endif; ?>
+    </div>
+  <?php else: ?>
+    <div class="surface" role="status">Für diesen Bereich hast du keine Berechtigung oder die Gruppe ist nicht verfügbar.</div>
   <?php endif; ?>
 </main>
 </body>

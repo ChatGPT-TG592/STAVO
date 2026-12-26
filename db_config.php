@@ -4,7 +4,7 @@ declare(strict_types=1);
 const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
-const STAVO_LATEST_SCHEMA_VERSION = 21;
+const STAVO_LATEST_SCHEMA_VERSION = 22;
 const STAVO_APP_VERSION = '4.5.9';
 
 function stavoSendSecurityHeaders(): void
@@ -1904,6 +1904,18 @@ function runStavoMigrations(PDO $db): void
 
         stavoSetSchemaVersion($db, 21);
         $current = 21;
+    }
+
+    if ($current < 22) {
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_group_permissions` (`group_id`, `perm_key`, `allowed`)
+             SELECT `id`, 'identity.manage', 1
+             FROM `stavo_access_groups`
+             WHERE `group_key` IN ('secretariat', 'deputy_principals', 'school_leadership', 'system_admin')"
+        );
+
+        stavoSetSchemaVersion($db, 22);
+        $current = 22;
     }
 
     stavoSyncAppVersion($db, STAVO_APP_VERSION);

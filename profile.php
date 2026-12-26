@@ -81,7 +81,10 @@ if ($status === 'profile_saved') {
 } elseif ($status === 'person_saved') {
     $notices[] = 'Das Schulprofil wurde gespeichert.';
 } elseif ($status === 'card_issued') {
-    $notices[] = 'Der Ausweis wurde für das aktuelle Kalenderjahr ausgestellt.';
+    $notices[] = 'Der Ausweis wurde für das aktuelle Schuljahr ausgestellt.';
+} elseif ($status === 'bulk_cards_issued') {
+    $issuedCount = filter_var($_GET['count'] ?? null, FILTER_VALIDATE_INT);
+    $notices[] = max(0, (int) $issuedCount) . ' Schülerausweise wurden für das aktuelle Schuljahr ausgestellt bzw. erneuert.';
 } elseif ($status === 'document_issued') {
     $notices[] = 'Die Bescheinigung wurde ausgestellt.';
 } elseif ($status === 'revoked') {
@@ -268,75 +271,147 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit;
             }
         }
-    } elseif ($action === 'issue_card') {
-        $targetUser = is_string($_POST['target_username'] ?? null) ? strtolower(trim($_POST['target_username'])) : '';
+    } elseif ($action === 'issue_card' || $action === 'issue_cards_bulk') {
         if (!$canManageIdentity) {
             $errors[] = 'Keine Berechtigung zum Ausstellen von Schulausweisen.';
         } else {
-            $issueStmt = $db->prepare(
-                "SELECT u.`role`, p.`photo_mime`, p.`photo_sha256`, p.`school_email`, p.`first_name`, p.`last_name`,
-                        s.`id` AS student_id, s.`display_name` AS student_name
-                 FROM `stavo_users` u
-                 LEFT JOIN `stavo_user_profiles` p ON LOWER(p.`username`) = LOWER(u.`username`)
-                 LEFT JOIN `stavo_students` s ON LOWER(s.`username`) = LOWER(u.`username`) AND s.`active` = 1
-                 WHERE LOWER(u.`username`) = :username AND u.`active` = 1 LIMIT 1"
-            );
-            $issueStmt->execute([':username' => $targetUser]);
-            $identity = $issueStmt->fetch();
-            $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
-            $settingsStmt->execute();
-            $settingsRaw = json_decode((string) ($settingsStmt->fetchColumn() ?: '{}'), true);
-            $schoolName = is_array($settingsRaw) ? trim((string) ($settingsRaw['school_line'] ?? '')) : '';
-            $schoolAddress = is_array($settingsRaw) ? trim((string) ($settingsRaw['school_address'] ?? '')) : '';
-            $principalName = is_array($settingsRaw) ? trim((string) ($settingsRaw['principal_name'] ?? '')) : '';
-            $schoolYearStart = stavoCurrentSchoolYearStart();
-            $cardType = $identity && strtolower((string) $identity['role']) === 'student' && $identity['student_id'] !== null
-                ? 'student'
-                : ($identity && strtolower((string) $identity['role']) === 'teacher' ? 'teacher' : '');
-            $fullName = $cardType === 'student'
-                ? trim((string) $identity['student_name'])
-                : trim((string) ($identity['first_name'] ?? '') . ' ' . (string) ($identity['last_name'] ?? ''));
-            if ($fullName === '' && $identity) {
-                $fullName = trim((string) ($identity['first_name'] ?? '') . ' ' . (string) ($identity['last_name'] ?? ''));
-            }
-            if (
-                !$identity || $cardType === '' || $fullName === '' || $schoolName === '' || $schoolAddress === '' || $principalName === ''
-                || trim((string) $schoolName) === 'Schulname im Team-Studio eintragen'
-                || trim((string) $identity['photo_mime']) === '' || trim((string) $identity['photo_sha256']) === ''
-                || trim((string) $identity['school_email']) === ''
-            ) {
-                $errors[] = 'Für den Ausweis werden ein aktives Schüler-/Lehrkraftkonto, Name, Foto, Schul-E-Mail sowie Schulname, Anschrift und Schulleitung in den Einstellungen benötigt.';
+            $isBulkIssue = $action === 'issue_cards_bulk';
+            $rawTargets = $isBulkIssue ? ($_POST['target_usernames'] ?? null) : [$_POST['target_username'] ?? null];
+            $targetUsers = [];
+            if (!is_array($rawTargets)) {
+                $errors[] = 'Bitte wähle mindestens eine gültige Person aus.';
             } else {
-                $verificationId = bin2hex(random_bytes(16));
-                $db->beginTransaction();
-                $db->prepare(
-                    "UPDATE `stavo_identity_cards` SET `revoked_at` = CURRENT_TIMESTAMP
-                     WHERE LOWER(`username`) = :username AND `card_type` = :card_type AND `revoked_at` IS NULL"
-                )->execute([':username' => $targetUser, ':card_type' => $cardType]);
-                $db->prepare(
-                    "INSERT INTO `stavo_identity_cards`
-                     (`id`, `username`, `card_type`, `issue_year`, `school_year_start`, `verification_id`, `school_name`, `school_address`, `principal_name`, `issued_by`, `revoked_at`)
-                     VALUES (:id, :username, :card_type, :issue_year, :school_year_start, :verification_id, :school_name, :school_address, :principal_name, :issued_by, NULL)
-                     ON DUPLICATE KEY UPDATE `verification_id` = VALUES(`verification_id`), `issued_by` = VALUES(`issued_by`),
-                      `school_year_start` = VALUES(`school_year_start`), `school_name` = VALUES(`school_name`),
-                      `school_address` = VALUES(`school_address`), `principal_name` = VALUES(`principal_name`),
-                      `issued_at` = CURRENT_TIMESTAMP, `revoked_at` = NULL"
-                )->execute([
-                    ':id' => 'idc_' . bin2hex(random_bytes(8)),
-                    ':username' => $targetUser,
-                    ':card_type' => $cardType,
-                    ':issue_year' => (int) date('Y'),
-                    ':school_year_start' => $schoolYearStart,
-                    ':verification_id' => $verificationId,
-                    ':school_name' => $schoolName,
-                    ':school_address' => $schoolAddress,
-                    ':principal_name' => $principalName,
-                    ':issued_by' => $currentUser,
-                ]);
-                $db->commit();
-                stavoWriteAuditLog($db, $currentUser, 'identity.card.issue', 'identity_card', $verificationId, $targetUser . ' · ' . $cardType);
-                header('Location: profile.php?portal=' . rawurlencode($portal) . '&manage=1&status=card_issued');
-                exit;
+                foreach ($rawTargets as $rawTarget) {
+                    if (!is_string($rawTarget)) {
+                        $errors[] = 'Die Auswahlliste enthält einen ungültigen Eintrag.';
+                        break;
+                    }
+                    $targetUser = strtolower(trim($rawTarget));
+                    if (preg_match('/^[a-z0-9_.-]{2,64}$/', $targetUser) !== 1) {
+                        $errors[] = 'Die Auswahlliste enthält einen ungültigen Benutzernamen.';
+                        break;
+                    }
+                    $targetUsers[$targetUser] = $targetUser;
+                }
+                $targetUsers = array_values($targetUsers);
+                if ($targetUsers === []) {
+                    $errors[] = 'Bitte wähle mindestens eine gültige Person aus.';
+                }
+            }
+
+            if ($errors === []) {
+                $placeholders = [];
+                $queryParams = [];
+                foreach ($targetUsers as $index => $targetUser) {
+                    $placeholder = ':target_' . $index;
+                    $placeholders[] = $placeholder;
+                    $queryParams[$placeholder] = $targetUser;
+                }
+                $issueStmt = $db->prepare(
+                    "SELECT u.`username`, u.`role`, p.`photo_mime`, p.`photo_sha256`, p.`school_email`,
+                            p.`first_name`, p.`last_name`, s.`id` AS student_id, s.`display_name` AS student_name
+                     FROM `stavo_users` u
+                     LEFT JOIN `stavo_user_profiles` p ON LOWER(p.`username`) = LOWER(u.`username`)
+                     LEFT JOIN `stavo_students` s ON LOWER(s.`username`) = LOWER(u.`username`)
+                       AND s.`active` = 1 AND u.`role` = 'student'
+                     WHERE LOWER(u.`username`) IN (" . implode(', ', $placeholders) . ")
+                       AND u.`active` = 1
+                       AND (u.`role` = 'teacher' OR (u.`role` = 'student' AND s.`id` IS NOT NULL))"
+                );
+                $issueStmt->execute($queryParams);
+                $identities = $issueStmt->fetchAll();
+                $identitiesByUsername = [];
+                foreach ($identities as $identity) {
+                    $identitiesByUsername[strtolower((string) $identity['username'])] = $identity;
+                }
+                if (count($identitiesByUsername) !== count($targetUsers)) {
+                    $errors[] = 'Mindestens eine Auswahl ist kein aktives Schüler- oder Lehrkraftkonto mit zugeordnetem Schulprofil. Bitte prüfe die Auswahl und versuche es erneut.';
+                }
+            }
+
+            if ($errors === []) {
+                $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+                $settingsStmt->execute();
+                $settingsRaw = json_decode((string) ($settingsStmt->fetchColumn() ?: '{}'), true);
+                $schoolName = is_array($settingsRaw) ? trim((string) ($settingsRaw['school_line'] ?? '')) : '';
+                $schoolAddress = is_array($settingsRaw) ? trim((string) ($settingsRaw['school_address'] ?? '')) : '';
+                $principalName = is_array($settingsRaw) ? trim((string) ($settingsRaw['principal_name'] ?? '')) : '';
+                $incompleteProfiles = [];
+                foreach ($identitiesByUsername as $targetUser => $identity) {
+                    $cardType = strtolower((string) $identity['role']) === 'student' ? 'student' : 'teacher';
+                    $fullName = $cardType === 'student'
+                        ? trim((string) $identity['student_name'])
+                        : trim((string) ($identity['first_name'] ?? '') . ' ' . (string) ($identity['last_name'] ?? ''));
+                    if (
+                        $fullName === '' && $cardType === 'student'
+                        && trim((string) ($identity['first_name'] ?? '') . ' ' . (string) ($identity['last_name'] ?? '')) !== ''
+                    ) {
+                        $fullName = trim((string) $identity['first_name'] . ' ' . (string) $identity['last_name']);
+                    }
+                    if (
+                        $fullName === '' || trim((string) $identity['photo_mime']) === ''
+                        || trim((string) $identity['photo_sha256']) === '' || trim((string) $identity['school_email']) === ''
+                    ) {
+                        $incompleteProfiles[] = $targetUser;
+                    }
+                }
+                if (
+                    $schoolName === '' || $schoolAddress === '' || $principalName === ''
+                    || $schoolName === 'Schulname im Team-Studio eintragen'
+                ) {
+                    $errors[] = 'Hinterlege zuerst Schulname, Anschrift und Schulleitung in den Verwaltungseinstellungen.';
+                }
+                if ($incompleteProfiles !== []) {
+                    $errors[] = 'Für folgende Konten fehlen Name, Foto oder Schul-E-Mail: ' . implode(', ', $incompleteProfiles);
+                }
+
+                if ($errors === []) {
+                    $schoolYearStart = stavoCurrentSchoolYearStart();
+                    $db->beginTransaction();
+                    foreach ($identitiesByUsername as $targetUser => $identity) {
+                        $cardType = strtolower((string) $identity['role']) === 'student' ? 'student' : 'teacher';
+                        $verificationId = bin2hex(random_bytes(16));
+                        $db->prepare(
+                            "UPDATE `stavo_identity_cards` SET `revoked_at` = CURRENT_TIMESTAMP
+                             WHERE LOWER(`username`) = :username AND `card_type` = :card_type AND `revoked_at` IS NULL"
+                        )->execute([':username' => $targetUser, ':card_type' => $cardType]);
+                        $db->prepare(
+                            "INSERT INTO `stavo_identity_cards`
+                             (`id`, `username`, `card_type`, `issue_year`, `school_year_start`, `verification_id`, `school_name`, `school_address`, `principal_name`, `issued_by`, `revoked_at`)
+                             VALUES (:id, :username, :card_type, :issue_year, :school_year_start, :verification_id, :school_name, :school_address, :principal_name, :issued_by, NULL)
+                             ON DUPLICATE KEY UPDATE `verification_id` = VALUES(`verification_id`), `issued_by` = VALUES(`issued_by`),
+                              `school_year_start` = VALUES(`school_year_start`), `school_name` = VALUES(`school_name`),
+                              `school_address` = VALUES(`school_address`), `principal_name` = VALUES(`principal_name`),
+                              `issued_at` = CURRENT_TIMESTAMP, `revoked_at` = NULL"
+                        )->execute([
+                            ':id' => 'idc_' . bin2hex(random_bytes(8)),
+                            ':username' => $targetUser,
+                            ':card_type' => $cardType,
+                            ':issue_year' => (int) date('Y'),
+                            ':school_year_start' => $schoolYearStart,
+                            ':verification_id' => $verificationId,
+                            ':school_name' => $schoolName,
+                            ':school_address' => $schoolAddress,
+                            ':principal_name' => $principalName,
+                            ':issued_by' => $currentUser,
+                        ]);
+                    }
+                    $db->commit();
+                    $actionKey = $isBulkIssue ? 'identity.card.issue.bulk' : 'identity.card.issue';
+                    stavoWriteAuditLog(
+                        $db,
+                        $currentUser,
+                        $actionKey,
+                        'identity_card',
+                        (string) count($identitiesByUsername),
+                        count($identitiesByUsername) . ' Ausweise · Schuljahr ' . stavoSchoolYearLabel($schoolYearStart)
+                    );
+                    $statusQuery = $isBulkIssue
+                        ? '&status=bulk_cards_issued&count=' . count($identitiesByUsername)
+                        : '&status=card_issued';
+                    header('Location: profile.php?portal=' . rawurlencode($portal) . '&manage=1' . $statusQuery);
+                    exit;
+                }
             }
         }
     } elseif ($action === 'issue_document') {
@@ -486,6 +561,7 @@ if ($manageProfiles) {
         $managedAccounts,
         static fn(array $account): bool => (string) $account['role'] === 'student' && $account['student_id'] !== null
     ));
+    $managedStudents = $documentStudents;
 }
 ?>
 <!doctype html>
@@ -508,6 +584,10 @@ if ($manageProfiles) {
     .profile-photo { width:112px; height:132px; border-radius:12px; object-fit:cover; background:#f2edff; }
     .profile-record { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--stavo-line); }
     .profile-card { border:1px solid var(--stavo-line); border-radius:16px; padding:14px; margin:12px 0; }
+    .bulk-card-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:6px; max-height:300px; overflow:auto; padding:8px; border:1px solid var(--stavo-line); border-radius:12px; }
+    .bulk-card-option { display:flex; align-items:flex-start; gap:8px; padding:7px; border-radius:8px; cursor:pointer; }
+    .bulk-card-option:hover { background:#f6effa; }
+    .bulk-card-option input { margin-top:4px; }
     @media(max-width:640px) { .header-inner { align-items:flex-start; flex-direction:column; gap:12px; } .profile-actions { justify-content:flex-start; } }
     @media print { .site-header, .profile-actions, .profile-admin, .profile-form, .profile-record form { display:none !important; } body { background:#fff !important; } .surface { box-shadow:none !important; } }
   </style>
@@ -581,6 +661,25 @@ if ($manageProfiles) {
     <section class="surface profile-admin" style="margin-bottom:18px;">
       <h2 style="margin:0 0 8px;font-size:1.2rem;color:var(--stavo-plum);">Schulprofile verwalten</h2>
       <p style="margin:0 0 14px;color:var(--stavo-muted);">Nur berechtigte Schuladministration kann Namen, Geburtsdaten und Fotos ändern. Eine Schul-E-Mail kann von der Person selbst oder der Schule gepflegt werden.</p>
+      <?php if ($managedStudents !== []): ?>
+        <form method="post" class="profile-card" style="background:#fbf9ff;">
+          <input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>">
+          <input type="hidden" name="action" value="issue_cards_bulk">
+          <fieldset style="border:0;padding:0;margin:0;">
+            <legend style="font-weight:750;color:var(--stavo-plum);margin-bottom:6px;">Mehrere Schülerausweise gleichzeitig ausstellen oder erneuern</legend>
+            <p style="margin:0 0 10px;color:var(--stavo-muted);font-size:.9rem;">Wähle alle gewünschten Schüler:innen aus. Bei einer Erneuerung wird der bisherige Ausweis der ausgewählten Person widerrufen.</p>
+            <div class="bulk-card-list">
+              <?php foreach ($managedStudents as $studentAccount): ?>
+                <label class="bulk-card-option">
+                  <input type="checkbox" name="target_usernames[]" value="<?= profileEscape((string) $studentAccount['username']) ?>">
+                  <span><strong><?= profileEscape((string) $studentAccount['student_name']) ?></strong><br><small><?= profileEscape((string) $studentAccount['class_label']) ?> · <?= profileEscape((string) $studentAccount['username']) ?></small></span>
+                </label>
+              <?php endforeach; ?>
+            </div>
+          </fieldset>
+          <button class="btn" type="submit" style="margin-top:12px;">Ausweise für Auswahl ausstellen / erneuern</button>
+        </form>
+      <?php endif; ?>
       <?php foreach ($managedAccounts as $account):
           $accountName = $account['student_name'] !== null
               ? (string) $account['student_name']
@@ -614,7 +713,7 @@ if ($manageProfiles) {
               <input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>">
               <input type="hidden" name="action" value="issue_card">
               <input type="hidden" name="target_username" value="<?= profileEscape((string) $account['username']) ?>">
-              <button class="btn" type="submit">Jahresausweis ausstellen / erneuern</button>
+              <button class="btn" type="submit">Ausweis fürs Schuljahr ausstellen / erneuern</button>
             </form>
           <?php endif; ?>
         </details>

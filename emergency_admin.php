@@ -262,31 +262,7 @@ if ($incidents !== []) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Notfall-Lageboard (v<?= emergencyBoardEscape($savedAppVersion) ?>)</title>
   <link rel="stylesheet" href="assets/style.css">
-  <style>
-    .emergency-page { display:grid; gap:18px; padding-top:24px; padding-bottom:64px; }
-    .emergency-page .hero-card { margin:0; }
-    .emergency-section h2 { margin:0 0 14px; color:var(--mosaic-plum); font-size:1.2rem; }
-    .emergency-intro,.emergency-muted { color:var(--mosaic-muted); }
-    .emergency-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; }
-    .emergency-grid .field { margin:0; }
-    .emergency-form-actions { margin-top:14px; }
-    .emergency-warning { padding:10px 12px; border-left:4px solid #d59a2a; border-radius:8px; background:#fff7e6; color:#5c3b00; }
-    .emergency-list { display:grid; gap:14px; }
-    .emergency-card { min-width:0; }
-    .emergency-card-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
-    .emergency-card h3 { margin:0; color:var(--mosaic-plum); font-size:1.1rem; }
-    .emergency-badges { display:flex; flex-wrap:wrap; gap:6px; }
-    .emergency-badge { display:inline-block; padding:4px 9px; border-radius:999px; background:#f4e8f0; color:var(--mosaic-wine); font-size:.78rem; font-weight:700; }
-    .emergency-badge--active { background:#fff0d6; color:#754700; }
-    .emergency-badge--resolved { background:#e8f4ec; color:#245d38; }
-    .emergency-badge--critical { background:#fff0f3; color:#7d152b; }
-    .emergency-meta { display:flex; flex-wrap:wrap; gap:6px 16px; margin:10px 0; color:var(--mosaic-muted); font-size:.88rem; }
-    .emergency-summary { white-space:normal; overflow-wrap:anywhere; }
-    .emergency-timeline { display:grid; gap:8px; margin:14px 0; padding:0; list-style:none; }
-    .emergency-timeline li { padding:10px 12px; border-left:3px solid var(--mosaic-line); border-radius:0 8px 8px 0; background:#fcfafc; }
-    .emergency-timeline time { display:block; margin-bottom:4px; color:var(--mosaic-muted); font-size:.8rem; }
-    .emergency-update-form { padding-top:14px; border-top:1px solid var(--mosaic-line); }
-  </style>
+  <link rel="stylesheet" href="assets/emergency.css">
 </head>
 <body>
 <header class="site-header">
@@ -345,7 +321,7 @@ if ($incidents !== []) {
           $incidentStatus = (string) $incident['status'];
           $incidentSeverity = (string) $incident['severity'];
           ?>
-          <article class="surface emergency-card">
+          <article class="emergency-card">
             <div class="emergency-card-head">
               <h3><?= emergencyBoardEscape((string) $incident['title']) ?></h3>
               <div class="emergency-badges">
@@ -372,19 +348,22 @@ if ($incidents !== []) {
                 <?php endforeach; ?>
               </ol>
             <?php endif; ?>
-            <form method="post" class="emergency-update-form">
-              <input type="hidden" name="csrf_token" value="<?= emergencyBoardEscape(emergencyBoardCsrfToken()) ?>">
-              <input type="hidden" name="action" value="add_update">
-              <input type="hidden" name="incident_id" value="<?= emergencyBoardEscape($incidentId) ?>">
-              <div class="emergency-grid">
-                <div class="field"><label for="status_<?= emergencyBoardEscape($incidentId) ?>">Status</label><select id="status_<?= emergencyBoardEscape($incidentId) ?>" name="incident_status"><?php foreach ($statusLabels as $key => $label): ?><option value="<?= emergencyBoardEscape($key) ?>" <?= $incidentStatus === $key ? 'selected' : '' ?>><?= emergencyBoardEscape($label) ?></option><?php endforeach; ?></select></div>
-                <div class="field"><label for="severity_<?= emergencyBoardEscape($incidentId) ?>">Einstufung</label><select id="severity_<?= emergencyBoardEscape($incidentId) ?>" name="incident_severity"><?php foreach ($severityLabels as $key => $label): ?><option value="<?= emergencyBoardEscape($key) ?>" <?= $incidentSeverity === $key ? 'selected' : '' ?>><?= emergencyBoardEscape($label) ?></option><?php endforeach; ?></select></div>
-                <div class="field"><label for="coordinator_<?= emergencyBoardEscape($incidentId) ?>">Zuständigkeit</label><input id="coordinator_<?= emergencyBoardEscape($incidentId) ?>" name="coordinator" maxlength="120" value="<?= emergencyBoardEscape((string) $incident['coordinator']) ?>"></div>
-                <div class="field"><label for="plan_<?= emergencyBoardEscape($incidentId) ?>">Freigegebener Notfallplan</label><select id="plan_<?= emergencyBoardEscape($incidentId) ?>" name="plan_id"><option value="">Kein Plan zugeordnet</option><?php foreach ($approvedPlans as $plan): ?><option value="<?= emergencyBoardEscape((string) $plan['id']) ?>" <?= (string) ($incident['plan_id'] ?? '') === (string) $plan['id'] ? 'selected' : '' ?>><?= emergencyBoardEscape((string) $plan['situation']) ?> · <?= emergencyBoardEscape((string) $plan['title']) ?></option><?php endforeach; ?></select></div>
-                <div class="field"><label for="update_<?= emergencyBoardEscape($incidentId) ?>">Neuer Stand / Maßnahme</label><textarea id="update_<?= emergencyBoardEscape($incidentId) ?>" name="update_message" rows="2" maxlength="3000" required></textarea></div>
-              </div>
-              <div class="emergency-form-actions"><button class="btn btn-sm" type="submit">Verlauf ergänzen</button></div>
-            </form>
+            <details class="emergency-update-details">
+              <summary>Verlauf aktualisieren</summary>
+              <form method="post" class="emergency-update-form">
+                <input type="hidden" name="csrf_token" value="<?= emergencyBoardEscape(emergencyBoardCsrfToken()) ?>">
+                <input type="hidden" name="action" value="add_update">
+                <input type="hidden" name="incident_id" value="<?= emergencyBoardEscape($incidentId) ?>">
+                <div class="emergency-grid">
+                  <div class="field"><label for="status_<?= emergencyBoardEscape($incidentId) ?>">Status</label><select id="status_<?= emergencyBoardEscape($incidentId) ?>" name="incident_status"><?php foreach ($statusLabels as $key => $label): ?><option value="<?= emergencyBoardEscape($key) ?>" <?= $incidentStatus === $key ? 'selected' : '' ?>><?= emergencyBoardEscape($label) ?></option><?php endforeach; ?></select></div>
+                  <div class="field"><label for="severity_<?= emergencyBoardEscape($incidentId) ?>">Einstufung</label><select id="severity_<?= emergencyBoardEscape($incidentId) ?>" name="incident_severity"><?php foreach ($severityLabels as $key => $label): ?><option value="<?= emergencyBoardEscape($key) ?>" <?= $incidentSeverity === $key ? 'selected' : '' ?>><?= emergencyBoardEscape($label) ?></option><?php endforeach; ?></select></div>
+                  <div class="field"><label for="coordinator_<?= emergencyBoardEscape($incidentId) ?>">Zuständigkeit</label><input id="coordinator_<?= emergencyBoardEscape($incidentId) ?>" name="coordinator" maxlength="120" value="<?= emergencyBoardEscape((string) $incident['coordinator']) ?>"></div>
+                  <div class="field"><label for="plan_<?= emergencyBoardEscape($incidentId) ?>">Freigegebener Notfallplan</label><select id="plan_<?= emergencyBoardEscape($incidentId) ?>" name="plan_id"><option value="">Kein Plan zugeordnet</option><?php foreach ($approvedPlans as $plan): ?><option value="<?= emergencyBoardEscape((string) $plan['id']) ?>" <?= (string) ($incident['plan_id'] ?? '') === (string) $plan['id'] ? 'selected' : '' ?>><?= emergencyBoardEscape((string) $plan['situation']) ?> · <?= emergencyBoardEscape((string) $plan['title']) ?></option><?php endforeach; ?></select></div>
+                  <div class="field"><label for="update_<?= emergencyBoardEscape($incidentId) ?>">Neuer Stand / Maßnahme</label><textarea id="update_<?= emergencyBoardEscape($incidentId) ?>" name="update_message" rows="2" maxlength="3000" required></textarea></div>
+                </div>
+                <div class="emergency-form-actions"><button class="btn btn-sm" type="submit">Verlauf ergänzen</button></div>
+              </form>
+            </details>
           </article>
         <?php endforeach; ?>
       </div>

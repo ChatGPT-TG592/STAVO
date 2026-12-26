@@ -80,19 +80,7 @@ $severityLabels = ['information' => 'Information', 'warning' => 'Erhöhte Aufmer
   <meta http-equiv="refresh" content="60">
   <title>Mitarbeiter-Lagebild · Schulportal</title>
   <link rel="stylesheet" href="assets/style.css">
-  <style>
-    .staff-emergency { display:grid; gap:18px; padding-top:24px; padding-bottom:48px; }
-    .staff-emergency .hero-card { margin:0; }
-    .staff-emergency h2 { margin:0 0 14px; color:var(--mosaic-plum); font-size:1.2rem; }
-    .staff-emergency-list { display:grid; gap:12px; }
-    .staff-emergency-card h3 { margin:0 0 8px; color:var(--mosaic-plum); }
-    .staff-emergency-meta { color:var(--mosaic-muted); font-size:.9rem; }
-    .staff-emergency-plan { border-left:4px solid var(--mosaic-wine); }
-    .staff-emergency-plan-body { white-space:pre-wrap; overflow-wrap:anywhere; }
-    .staff-emergency-warning { padding:10px 12px; border-left:4px solid #d59a2a; border-radius:8px; background:#fff7e6; color:#5c3b00; }
-    .staff-emergency-timeline { display:grid; gap:8px; padding-left:20px; }
-    .staff-emergency-timeline time { display:block; color:var(--mosaic-muted); font-size:.82rem; }
-  </style>
+  <link rel="stylesheet" href="assets/emergency.css">
 </head>
 <body>
 <header class="site-header">
@@ -122,7 +110,7 @@ $severityLabels = ['information' => 'Information', 'warning' => 'Erhöhte Aufmer
       <div class="staff-emergency-list">
         <?php foreach ($incidents as $incident): ?>
           <?php $updates = $updatesByIncident[(string) $incident['id']] ?? []; ?>
-          <article class="surface staff-emergency-card">
+          <article class="staff-emergency-card">
             <h3><?= emergencyDisplayEscape((string) $incident['title']) ?></h3>
             <div class="staff-emergency-meta">
               <?= emergencyDisplayEscape($statusLabels[(string) $incident['status']] ?? 'Status prüfen') ?> ·
@@ -158,7 +146,7 @@ $severityLabels = ['information' => 'Information', 'warning' => 'Erhöhte Aufmer
     <?php else: ?>
       <div class="staff-emergency-list">
         <?php foreach ($plans as $plan): ?>
-          <article class="surface staff-emergency-plan">
+          <article class="staff-emergency-plan">
             <div class="staff-emergency-meta"><?= emergencyDisplayEscape((string) $plan['situation']) ?> · Quelle: <?= emergencyDisplayEscape((string) $plan['official_source']) ?> · Freigegeben von <?= emergencyDisplayEscape((string) $plan['approved_by']) ?> am <?= emergencyDisplayEscape((string) $plan['approved_at']) ?></div>
             <h3><?= emergencyDisplayEscape((string) $plan['title']) ?></h3>
             <h4>Geltungsbereich / Zweck</h4>

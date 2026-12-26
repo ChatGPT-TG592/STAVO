@@ -1,0 +1,422 @@
+.emergency-page,
+.emergency-plans-page,
+.staff-emergency {
+  display: grid;
+  gap: 20px;
+  max-width: 1240px;
+  padding-top: 24px;
+  padding-bottom: 56px;
+}
+
+.emergency-page .hero,
+.emergency-plans-page .hero,
+.staff-emergency .hero {
+  padding: 0;
+}
+
+.emergency-page .hero-card,
+.emergency-plans-page .hero-card,
+.staff-emergency .hero-card {
+  margin: 0;
+}
+
+.emergency-section,
+.emergency-plans-section,
+.staff-emergency > section.surface {
+  padding: clamp(18px, 2.8vw, 28px);
+}
+
+.emergency-section > h2,
+.emergency-plans-section > h2,
+.staff-emergency section > h2 {
+  margin: 0 0 16px;
+  color: var(--mosaic-plum);
+  font-size: clamp(1.15rem, 2vw, 1.35rem);
+}
+
+.emergency-intro,
+.emergency-muted {
+  color: var(--mosaic-muted);
+}
+
+.emergency-grid,
+.emergency-plans-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.emergency-grid .field,
+.emergency-plans-grid .field {
+  min-width: 0;
+  margin: 0;
+}
+
+.emergency-page .field,
+.emergency-plans-page .field {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.emergency-page .field label,
+.emergency-plans-page .field label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--mosaic-ink);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.emergency-page .field input:not([type="hidden"]),
+.emergency-page .field select,
+.emergency-page .field textarea,
+.emergency-plans-page .field input:not([type="hidden"]),
+.emergency-plans-page .field select,
+.emergency-plans-page .field textarea {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #d5c7d0;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--mosaic-ink);
+  font: inherit;
+}
+
+.emergency-page .field textarea,
+.emergency-plans-page .field textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.emergency-page .field input:focus-visible,
+.emergency-page .field select:focus-visible,
+.emergency-page .field textarea:focus-visible,
+.emergency-plans-page .field input:focus-visible,
+.emergency-plans-page .field select:focus-visible,
+.emergency-plans-page .field textarea:focus-visible {
+  border-color: var(--mosaic-wine);
+  outline: 3px solid rgba(110, 29, 54, 0.16);
+}
+
+.emergency-section form > .field,
+.emergency-plans-section form > .field {
+  margin-top: 16px;
+}
+
+.emergency-page .btn,
+.emergency-plans-page .btn {
+  background: linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
+  color: #fff;
+  font-family: inherit;
+}
+
+.emergency-page .btn-danger,
+.emergency-plans-page .btn-danger {
+  border-color: #fecdd3;
+  background: #fff1f2;
+  color: #9f1239;
+}
+
+.emergency-page .btn-sm,
+.emergency-plans-page .btn-sm {
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  font-size: 0.84rem;
+}
+
+.emergency-page .notice,
+.emergency-plans-page .notice {
+  padding: 12px 16px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.emergency-page .notice--ok,
+.emergency-plans-page .notice--ok {
+  border-color: #b7e4c7;
+  background: #eaf7ef;
+  color: #165b33;
+}
+
+.emergency-page .notice--err,
+.emergency-plans-page .notice--err {
+  border-color: #f5c2c7;
+  background: #fdecec;
+  color: #8c1c23;
+}
+
+.emergency-form-actions,
+.emergency-plans-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.emergency-plans-actions form {
+  margin: 0;
+}
+
+.emergency-warning,
+.emergency-plans-warning,
+.staff-emergency-warning {
+  padding: 12px 14px;
+  border: 1px solid #f0d7a4;
+  border-left: 4px solid #d59a2a;
+  border-radius: 10px;
+  background: #fff8e9;
+  color: #5c3b00;
+  overflow-wrap: anywhere;
+}
+
+.emergency-plans-warning {
+  margin: 0 0 18px;
+}
+
+.emergency-list,
+.emergency-plans-list,
+.staff-emergency-list {
+  display: grid;
+  gap: 14px;
+}
+
+.emergency-card,
+.emergency-plan-row,
+.staff-emergency-card,
+.staff-emergency-plan {
+  min-width: 0;
+  padding: clamp(16px, 2vw, 22px);
+  border: 1px solid var(--mosaic-line);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(54, 22, 59, 0.045);
+  overflow-wrap: anywhere;
+}
+
+.emergency-card {
+  border-left: 4px solid var(--mosaic-rose);
+}
+
+.emergency-card-head,
+.emergency-plan-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.emergency-card h3,
+.emergency-plan-row h3,
+.staff-emergency-card h3,
+.staff-emergency-plan h3 {
+  margin: 0 0 8px;
+  color: var(--mosaic-plum);
+  font-size: 1.12rem;
+  line-height: 1.35;
+}
+
+.emergency-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.emergency-badge,
+.emergency-plan-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid #e7d7e4;
+  border-radius: 999px;
+  background: #f7eff6;
+  color: var(--mosaic-wine);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.emergency-badge--active {
+  border-color: #f0d7a4;
+  background: #fff5df;
+  color: #754700;
+}
+
+.emergency-badge--resolved,
+.emergency-plan-badge--approved {
+  border-color: #c9e2d0;
+  background: #edf7f0;
+  color: #245d38;
+}
+
+.emergency-badge--critical {
+  border-color: #edc4cd;
+  background: #fff0f3;
+  color: #7d152b;
+}
+
+.emergency-plan-badge--archived {
+  border-color: #ddd;
+  background: #f3f3f3;
+  color: #555;
+}
+
+.emergency-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 16px;
+  margin: 10px 0 14px;
+  color: var(--mosaic-muted);
+  font-size: 0.88rem;
+}
+
+.emergency-meta .emergency-warning {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 9px;
+  border-left-width: 3px;
+  border-radius: 8px;
+}
+
+.emergency-summary {
+  margin: 12px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.emergency-timeline,
+.staff-emergency-timeline {
+  display: grid;
+  gap: 9px;
+  margin: 12px 0 0;
+  padding-left: 22px;
+}
+
+.emergency-timeline li,
+.staff-emergency-timeline li {
+  padding: 10px 12px;
+  border-left: 3px solid var(--mosaic-line);
+  border-radius: 0 10px 10px 0;
+  background: #fbf9fc;
+  overflow-wrap: anywhere;
+}
+
+.emergency-timeline time,
+.staff-emergency-timeline time {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--mosaic-muted);
+  font-size: 0.82rem;
+}
+
+.emergency-update-details {
+  margin-top: 16px;
+  border-top: 1px solid var(--mosaic-line);
+}
+
+.emergency-update-details > summary {
+  padding: 14px 0 2px;
+  color: var(--mosaic-wine);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.emergency-update-details[open] > summary {
+  padding-bottom: 14px;
+}
+
+.emergency-update-form {
+  padding-top: 14px;
+  border-top: 1px solid var(--mosaic-line);
+}
+
+.emergency-plan-row {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.emergency-plan-row > div:first-child {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.emergency-plan-row > .emergency-plans-actions {
+  justify-content: flex-end;
+  margin-top: 0;
+}
+
+.emergency-plan-meta,
+.staff-emergency-meta {
+  color: var(--mosaic-muted);
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.emergency-plan-meta + .emergency-plan-meta {
+  margin-top: 4px;
+}
+
+.staff-emergency-card h3 {
+  margin-bottom: 6px;
+}
+
+.staff-emergency-card > p {
+  margin: 12px 0 0;
+}
+
+.staff-emergency-plan {
+  border-left: 4px solid var(--mosaic-wine);
+}
+
+.staff-emergency-plan h3 {
+  margin-top: 10px;
+}
+
+.staff-emergency-plan h4 {
+  margin: 18px 0 7px;
+  color: var(--mosaic-plum);
+  font-size: 0.96rem;
+}
+
+.staff-emergency-plan-body {
+  padding: 12px 14px;
+  border: 1px solid var(--mosaic-line);
+  border-radius: 10px;
+  background: #fbf9fc;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 1000px) {
+  .emergency-plans-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .emergency-page,
+  .emergency-plans-page,
+  .staff-emergency {
+    gap: 16px;
+    padding-top: 16px;
+    padding-bottom: 36px;
+  }
+
+  .emergency-grid,
+  .emergency-plans-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .emergency-card-head,
+  .emergency-plan-row {
+    flex-direction: column;
+  }
+
+}

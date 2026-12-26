@@ -219,22 +219,7 @@ $formPlan = $editingPlan ?: [];
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Schulweite Notfallpläne (v<?= emergencyPlanEscape($savedAppVersion) ?>)</title>
   <link rel="stylesheet" href="assets/style.css">
-  <style>
-    .emergency-plans-page { display:grid; gap:18px; padding-top:24px; padding-bottom:64px; }
-    .emergency-plans-page .hero-card { margin:0; }
-    .emergency-plans-section h2 { margin:0 0 14px; color:var(--mosaic-plum); font-size:1.2rem; }
-    .emergency-plans-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; }
-    .emergency-plans-grid .field { margin:0; }
-    .emergency-plans-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
-    .emergency-plans-warning { padding:10px 12px; border-left:4px solid #d59a2a; border-radius:8px; background:#fff7e6; color:#5c3b00; }
-    .emergency-plans-list { display:grid; gap:12px; }
-    .emergency-plan-row { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; }
-    .emergency-plan-row h3 { margin:0 0 6px; color:var(--mosaic-plum); font-size:1.05rem; }
-    .emergency-plan-meta { color:var(--mosaic-muted); font-size:.88rem; }
-    .emergency-plan-badge { display:inline-block; padding:4px 9px; border-radius:999px; background:#f4e8f0; color:var(--mosaic-wine); font-size:.78rem; font-weight:700; }
-    .emergency-plan-badge--approved { background:#e8f4ec; color:#245d38; }
-    .emergency-plan-badge--archived { background:#eee; color:#555; }
-  </style>
+  <link rel="stylesheet" href="assets/emergency.css">
 </head>
 <body>
 <header class="site-header">
@@ -291,7 +276,7 @@ $formPlan = $editingPlan ?: [];
       <div class="emergency-plans-list">
         <?php foreach ($plans as $plan): ?>
           <?php $planStatus = (string) $plan['status']; ?>
-          <article class="surface emergency-plan-row">
+          <article class="emergency-plan-row">
             <div>
               <span class="emergency-plan-badge <?= $planStatus === 'approved' ? 'emergency-plan-badge--approved' : ($planStatus === 'archived' ? 'emergency-plan-badge--archived' : '') ?>"><?= emergencyPlanEscape($planStatusLabels[$planStatus] ?? 'Unbekannt') ?></span>
               <h3><?= emergencyPlanEscape((string) $plan['situation']) ?> · <?= emergencyPlanEscape((string) $plan['title']) ?></h3>

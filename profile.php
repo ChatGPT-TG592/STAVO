@@ -287,7 +287,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $settingsStmt->execute();
             $settingsRaw = json_decode((string) ($settingsStmt->fetchColumn() ?: '{}'), true);
             $schoolName = is_array($settingsRaw) ? trim((string) ($settingsRaw['school_line'] ?? '')) : '';
+            $schoolAddress = is_array($settingsRaw) ? trim((string) ($settingsRaw['school_address'] ?? '')) : '';
             $principalName = is_array($settingsRaw) ? trim((string) ($settingsRaw['principal_name'] ?? '')) : '';
+            $schoolYearStart = stavoCurrentSchoolYearStart();
             $cardType = $identity && strtolower((string) $identity['role']) === 'student' && $identity['student_id'] !== null
                 ? 'student'
                 : ($identity && strtolower((string) $identity['role']) === 'teacher' ? 'teacher' : '');
@@ -298,31 +300,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $fullName = trim((string) ($identity['first_name'] ?? '') . ' ' . (string) ($identity['last_name'] ?? ''));
             }
             if (
-                !$identity || $cardType === '' || $fullName === '' || $schoolName === '' || $principalName === ''
+                !$identity || $cardType === '' || $fullName === '' || $schoolName === '' || $schoolAddress === '' || $principalName === ''
                 || trim((string) $schoolName) === 'Schulname im Team-Studio eintragen'
                 || trim((string) $identity['photo_mime']) === '' || trim((string) $identity['photo_sha256']) === ''
                 || trim((string) $identity['school_email']) === ''
             ) {
-                $errors[] = 'Für den Ausweis werden ein aktives Schüler-/Lehrkraftkonto, Name, Foto, Schul-E-Mail sowie Schulname und Schulleitung in den Einstellungen benötigt.';
+                $errors[] = 'Für den Ausweis werden ein aktives Schüler-/Lehrkraftkonto, Name, Foto, Schul-E-Mail sowie Schulname, Anschrift und Schulleitung in den Einstellungen benötigt.';
             } else {
                 $verificationId = bin2hex(random_bytes(16));
+                $db->beginTransaction();
+                $db->prepare(
+                    "UPDATE `stavo_identity_cards` SET `revoked_at` = CURRENT_TIMESTAMP
+                     WHERE LOWER(`username`) = :username AND `card_type` = :card_type AND `revoked_at` IS NULL"
+                )->execute([':username' => $targetUser, ':card_type' => $cardType]);
                 $db->prepare(
                     "INSERT INTO `stavo_identity_cards`
-                     (`id`, `username`, `card_type`, `issue_year`, `verification_id`, `school_name`, `principal_name`, `issued_by`, `revoked_at`)
-                     VALUES (:id, :username, :card_type, :issue_year, :verification_id, :school_name, :principal_name, :issued_by, NULL)
+                     (`id`, `username`, `card_type`, `issue_year`, `school_year_start`, `verification_id`, `school_name`, `school_address`, `principal_name`, `issued_by`, `revoked_at`)
+                     VALUES (:id, :username, :card_type, :issue_year, :school_year_start, :verification_id, :school_name, :school_address, :principal_name, :issued_by, NULL)
                      ON DUPLICATE KEY UPDATE `verification_id` = VALUES(`verification_id`), `issued_by` = VALUES(`issued_by`),
-                      `school_name` = VALUES(`school_name`), `principal_name` = VALUES(`principal_name`),
+                      `school_year_start` = VALUES(`school_year_start`), `school_name` = VALUES(`school_name`),
+                      `school_address` = VALUES(`school_address`), `principal_name` = VALUES(`principal_name`),
                       `issued_at` = CURRENT_TIMESTAMP, `revoked_at` = NULL"
                 )->execute([
                     ':id' => 'idc_' . bin2hex(random_bytes(8)),
                     ':username' => $targetUser,
                     ':card_type' => $cardType,
                     ':issue_year' => (int) date('Y'),
+                    ':school_year_start' => $schoolYearStart,
                     ':verification_id' => $verificationId,
                     ':school_name' => $schoolName,
+                    ':school_address' => $schoolAddress,
                     ':principal_name' => $principalName,
                     ':issued_by' => $currentUser,
                 ]);
+                $db->commit();
                 stavoWriteAuditLog($db, $currentUser, 'identity.card.issue', 'identity_card', $verificationId, $targetUser . ' · ' . $cardType);
                 header('Location: profile.php?portal=' . rawurlencode($portal) . '&manage=1&status=card_issued');
                 exit;
@@ -410,7 +421,7 @@ if ($myName === '') {
 }
 $manageProfiles = $canManageIdentity && ($_GET['manage'] ?? '') === '1';
 $cardsStmt = $db->prepare(
-    "SELECT * FROM `stavo_identity_cards` WHERE LOWER(`username`) = :username ORDER BY `issue_year` DESC LIMIT 10"
+    "SELECT * FROM `stavo_identity_cards` WHERE LOWER(`username`) = :username ORDER BY `school_year_start` DESC, `issued_at` DESC LIMIT 10"
 );
 $cardsStmt->execute([':username' => $currentUser]);
 $myCards = $cardsStmt->fetchAll();
@@ -462,7 +473,7 @@ if ($manageProfiles) {
          FROM `stavo_identity_cards` c
          INNER JOIN `stavo_users` u ON LOWER(u.`username`) = LOWER(c.`username`)
          LEFT JOIN `stavo_students` s ON LOWER(s.`username`) = LOWER(c.`username`)
-         ORDER BY c.`issue_year` DESC, c.`username`"
+         ORDER BY c.`school_year_start` DESC, c.`issued_at` DESC, c.`username`"
     )->fetchAll();
     $managedDocuments = $db->query(
         "SELECT d.*, s.`display_name`
@@ -488,9 +499,16 @@ if ($manageProfiles) {
     .profile-field { margin-bottom:12px; }
     .profile-field label { display:block; font-size:.88rem; font-weight:650; margin-bottom:4px; }
     .profile-field input, .profile-field textarea, .profile-field select { width:100%; padding:9px 11px; border:1px solid #d5c7d0; border-radius:10px; font:inherit; background:#fff; }
+    .profile-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
+    .profile-actions a { display:inline-flex; align-items:center; min-height:38px; padding:8px 13px; border:1px solid #d8c8df; border-radius:11px; background:#fff; color:var(--stavo-plum); font-size:.88rem; font-weight:650; line-height:1.2; text-decoration:none; transition:background-color .14s ease,transform .14s ease,box-shadow .14s ease; }
+    .profile-actions a:hover { background:#f6effa; transform:translateY(-1px); box-shadow:0 5px 14px #27143a14; }
+    .profile-actions a:focus-visible { outline:2px solid var(--stavo-plum); outline-offset:2px; }
+    .profile-actions a.profile-action--primary { border-color:transparent; background:linear-gradient(135deg,var(--stavo-wine),var(--stavo-plum)); color:#fff; }
+    .profile-actions a.profile-action--primary:hover { background:linear-gradient(135deg,#673d69,#4b2f58); }
     .profile-photo { width:112px; height:132px; border-radius:12px; object-fit:cover; background:#f2edff; }
     .profile-record { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--stavo-line); }
     .profile-card { border:1px solid var(--stavo-line); border-radius:16px; padding:14px; margin:12px 0; }
+    @media(max-width:640px) { .header-inner { align-items:flex-start; flex-direction:column; gap:12px; } .profile-actions { justify-content:flex-start; } }
     @media print { .site-header, .profile-actions, .profile-admin, .profile-form, .profile-record form { display:none !important; } body { background:#fff !important; } .surface { box-shadow:none !important; } }
   </style>
 </head>
@@ -500,7 +518,7 @@ if ($manageProfiles) {
     <a class="brand-link" href="index.php"><span class="brand-mark" aria-hidden="true">S</span><span>STAVO · Mein Profil<span class="brand-sub">Schul-E-Mail und persönliche Angaben</span></span></a>
     <nav class="profile-actions" aria-label="Profilnavigation">
       <?php if ($portal === 'teacher'): ?><a href="teachers.php">Lehrer-Portal</a><?php elseif ($portal === 'admin'): ?><a href="admin.php">Team-Studio</a><?php else: ?><a href="student_parent.php">Schüler- &amp; Elternbereich</a><?php endif; ?>
-      <?php if ($canManageIdentity): ?><a href="profile.php?portal=<?= profileEscape($portal) ?>&amp;manage=1">Ausweise &amp; Bescheinigungen verwalten</a><?php endif; ?>
+      <?php if ($canManageIdentity): ?><a class="profile-action--primary" href="profile.php?portal=<?= profileEscape($portal) ?>&amp;manage=1">Ausweise &amp; Bescheinigungen verwalten</a><?php endif; ?>
     </nav>
   </div>
 </header>
@@ -540,8 +558,8 @@ if ($manageProfiles) {
     <?php else: ?>
       <?php foreach ($myCards as $card): ?>
         <div class="profile-record">
-          <div><strong><?= (string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis' ?> · <?= (int) $card['issue_year'] ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);">Verifikations-ID: <?= profileEscape((string) $card['verification_id']) ?><?= $card['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
-          <?php if ($card['revoked_at'] === null && (int) $card['issue_year'] === (int) date('Y')): ?><a class="btn" href="id_card.php?token=<?= rawurlencode((string) $card['verification_id']) ?>">Ausweis öffnen / drucken</a><?php endif; ?>
+          <div><strong><?= (string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis' ?> · Schuljahr <?= stavoSchoolYearLabel((int) $card['school_year_start']) ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);">Verifikations-ID: <?= profileEscape((string) $card['verification_id']) ?><?= $card['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
+          <?php if ($card['revoked_at'] === null && (int) $card['school_year_start'] === stavoCurrentSchoolYearStart()): ?><a class="btn" href="id_card.php?token=<?= rawurlencode((string) $card['verification_id']) ?>">Ausweis öffnen / drucken</a><?php endif; ?>
         </div>
       <?php endforeach; ?>
     <?php endif; ?>
@@ -626,9 +644,9 @@ if ($manageProfiles) {
       <p style="margin:0 0 12px;color:var(--stavo-muted);font-size:.9rem;">Das Prüfzeichen ist kein unprüfbarer Bildstempel: Die Echtheit wird über den Server und die zufällige Verifikations-ID bestätigt. Eine Kopie des Bildzeichens allein gilt nicht als Nachweis.</p>
       <?php foreach ($managedCards as $card): ?>
         <div class="profile-record">
-          <div><strong><?= (string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis' ?> · <?= profileEscape((string) ($card['display_name'] ?? $card['username'])) ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);"><?= (int) $card['issue_year'] ?> · <?= profileEscape((string) $card['verification_id']) ?><?= $card['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
+          <div><strong><?= (string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis' ?> · <?= profileEscape((string) ($card['display_name'] ?? $card['username'])) ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);">Schuljahr <?= stavoSchoolYearLabel((int) $card['school_year_start']) ?> · <?= profileEscape((string) $card['verification_id']) ?><?= $card['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <?php if ($card['revoked_at'] === null && (int) $card['issue_year'] === (int) date('Y')): ?><a class="btn btn-sm" href="id_card.php?token=<?= rawurlencode((string) $card['verification_id']) ?>&amp;portal=admin">Ansehen</a><?php endif; ?>
+            <?php if ($card['revoked_at'] === null && (int) $card['school_year_start'] === stavoCurrentSchoolYearStart()): ?><a class="btn btn-sm" href="id_card.php?token=<?= rawurlencode((string) $card['verification_id']) ?>&amp;portal=admin">Ansehen</a><?php endif; ?>
             <?php if ($card['revoked_at'] === null): ?><form method="post" onsubmit="return confirm('Ausweis widerrufen?');"><input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>"><input type="hidden" name="action" value="revoke_card"><input type="hidden" name="record_id" value="<?= profileEscape((string) $card['id']) ?>"><button class="btn btn-sm btn-danger" type="submit">Widerrufen</button></form><?php endif; ?>
           </div>
         </div>

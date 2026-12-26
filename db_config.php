@@ -4,7 +4,7 @@ declare(strict_types=1);
 const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
-const STAVO_LATEST_SCHEMA_VERSION = 20;
+const STAVO_LATEST_SCHEMA_VERSION = 21;
 const STAVO_APP_VERSION = '4.5.9';
 
 function stavoSendSecurityHeaders(): void
@@ -451,6 +451,18 @@ function stavoHasColumn(PDO $db, string $table, string $column): bool
     );
     $stmt->execute([':t' => $table, ':c' => $column]);
     return (int) $stmt->fetchColumn() > 0;
+}
+
+function stavoCurrentSchoolYearStart(?DateTimeImmutable $today = null): int
+{
+    $today = $today ?? new DateTimeImmutable('today');
+    $year = (int) $today->format('Y');
+    return (int) $today->format('n') >= 8 ? $year : $year - 1;
+}
+
+function stavoSchoolYearLabel(int $startYear): string
+{
+    return $startYear . '/' . str_pad((string) (($startYear + 1) % 100), 2, '0', STR_PAD_LEFT);
 }
 
 function stavoUpgradeLegacyTableNames(PDO $db): void
@@ -1820,11 +1832,13 @@ function runStavoMigrations(PDO $db): void
               `username` VARCHAR(64) NOT NULL,
               `card_type` VARCHAR(16) NOT NULL,
               `issue_year` SMALLINT UNSIGNED NOT NULL,
+              `school_year_start` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
               `verification_id` CHAR(32) NOT NULL,
               `school_name` VARCHAR(180) NOT NULL DEFAULT '',
+              `school_address` VARCHAR(255) NOT NULL DEFAULT '',
               `principal_name` VARCHAR(120) NOT NULL DEFAULT '',
               `issued_by` VARCHAR(64) NOT NULL,
-              `issued_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              `issued_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
               `revoked_at` DATETIME DEFAULT NULL,
               PRIMARY KEY (`id`),
               UNIQUE KEY `uniq_identity_user_year` (`username`, `card_type`, `issue_year`),
@@ -1871,6 +1885,25 @@ function runStavoMigrations(PDO $db): void
 
         stavoSetSchemaVersion($db, 20);
         $current = 20;
+    }
+
+    if ($current < 21) {
+        if (!stavoHasColumn($db, 'stavo_identity_cards', 'school_year_start')) {
+            $db->exec("ALTER TABLE `stavo_identity_cards` ADD COLUMN `school_year_start` SMALLINT UNSIGNED NOT NULL DEFAULT 0 AFTER `issue_year`");
+        }
+        if (!stavoHasColumn($db, 'stavo_identity_cards', 'school_address')) {
+            $db->exec("ALTER TABLE `stavo_identity_cards` ADD COLUMN `school_address` VARCHAR(255) NOT NULL DEFAULT '' AFTER `school_name`");
+        }
+        $db->exec("ALTER TABLE `stavo_identity_cards` MODIFY COLUMN `issued_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP");
+        $db->exec(
+            "UPDATE `stavo_identity_cards`
+             SET `school_year_start` = IF(MONTH(`issued_at`) >= 8, YEAR(`issued_at`), YEAR(`issued_at`) - 1),
+                 `issued_at` = `issued_at`
+             WHERE `school_year_start` = 0"
+        );
+
+        stavoSetSchemaVersion($db, 21);
+        $current = 21;
     }
 
     stavoSyncAppVersion($db, STAVO_APP_VERSION);
@@ -2179,6 +2212,7 @@ function ensureStavoSchema(): void
             'settings' => json_encode([
                 'site_title' => 'STAVO',
                 'school_line' => 'Schulname im Team-Studio eintragen',
+                'school_address' => '',
                 'school_region' => '',
                 'hero_eyebrow' => 'STAVO · Information · Organisation',
                 'hero_title' => 'STAVO – dein Portal für die Schule',

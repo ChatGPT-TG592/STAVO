@@ -885,15 +885,18 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $principalName = trim((string) ($_POST['principal_name'] ?? ''));
                         $deputyPrincipalName = trim((string) ($_POST['deputy_principal_name'] ?? ''));
                         $secretaryName = trim((string) ($_POST['secretary_name'] ?? ''));
+                        $schoolAddress = trim((string) ($_POST['school_address'] ?? ''));
                         if (
                             mb_strlen($principalName, 'UTF-8') > 120
                             || mb_strlen($deputyPrincipalName, 'UTF-8') > 120
                             || mb_strlen($secretaryName, 'UTF-8') > 120
+                            || mb_strlen($schoolAddress, 'UTF-8') > 255
                         ) {
-                            $errors[] = 'Die Namen der Schulleitung und des Sekretariats dürfen höchstens 120 Zeichen lang sein.';
+                            $errors[] = 'Die Namen dürfen höchstens 120 und die Schulanschrift höchstens 255 Zeichen lang sein.';
                         } else {
                             $curSettings['site_title'] = trim((string) ($_POST['site_title'] ?? 'STAVO'));
                             $curSettings['school_line'] = trim((string) ($_POST['school_line'] ?? ''));
+                            $curSettings['school_address'] = $schoolAddress;
                             $curSettings['principal_name'] = $principalName;
                             $curSettings['deputy_principal_name'] = $deputyPrincipalName;
                             $curSettings['secretary_name'] = $secretaryName;
@@ -1111,6 +1114,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
 $settings = getMeta('settings', [
     'site_title' => 'STAVO',
     'school_line' => 'Schulname im Team-Studio eintragen',
+    'school_address' => '',
     'school_region' => '',
     'principal_name' => '',
     'deputy_principal_name' => '',
@@ -2773,6 +2777,11 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <label for="school_line">Schulzeile</label>
               <input id="school_line" name="school_line" type="text" value="<?= h((string) $settings['school_line']) ?>">
             </div>
+          </div>
+          <div class="field">
+            <label for="school_address">Anschrift der Schule</label>
+            <textarea id="school_address" name="school_address" rows="2" maxlength="255" placeholder="Straße und Hausnummer, PLZ und Ort"><?= h((string) ($settings['school_address'] ?? '')) ?></textarea>
+            <small>Diese Anschrift wird auf neu ausgestellten Schulausweisen abgedruckt.</small>
           </div>
           <div class="grid-3">
             <div class="field">

@@ -13,7 +13,7 @@ $recordType = '';
 $state = 'not_found';
 if (preg_match('/^[a-f0-9]{32}$/', $code) === 1) {
     $cardStmt = $db->prepare(
-        "SELECT c.`card_type`, c.`issue_year`, c.`verification_id`, c.`school_name`, c.`principal_name`,
+        "SELECT c.`card_type`, c.`school_year_start`, c.`verification_id`, c.`school_name`, c.`principal_name`,
                 c.`revoked_at`, u.`active` AS user_active,
                 COALESCE(NULLIF(s.`display_name`, ''), NULLIF(CONCAT_WS(' ', p.`first_name`, p.`last_name`), '')) AS `person_name`
          FROM `stavo_identity_cards` c
@@ -28,7 +28,9 @@ if (preg_match('/^[a-f0-9]{32}$/', $code) === 1) {
         $recordType = 'card';
         $state = $record['revoked_at'] !== null
             ? 'revoked'
-            : ((int) $record['user_active'] !== 1 ? 'inactive' : ((int) $record['issue_year'] === (int) date('Y') ? 'valid' : 'expired'));
+            : ((int) $record['user_active'] !== 1
+                ? 'inactive'
+                : ((int) $record['school_year_start'] === stavoCurrentSchoolYearStart() ? 'valid' : 'expired'));
     } else {
         $documentStmt = $db->prepare(
             "SELECT d.`issue_date`, d.`verification_id`, d.`revoked_at`,
@@ -96,7 +98,7 @@ header('X-Content-Type-Options: nosniff');
       <dt>Name</dt><dd><?= htmlspecialchars((string) ($record['person_name'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></dd>
       <dt>Schule</dt><dd><?= htmlspecialchars($schoolName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></dd>
       <?php if ($recordType === 'card'): ?>
-        <dt>Ausweisjahr</dt><dd><?= (int) $record['issue_year'] ?></dd>
+        <dt>Schuljahr</dt><dd><?= stavoSchoolYearLabel((int) $record['school_year_start']) ?> (gültig 01.08.<?= (int) $record['school_year_start'] ?>–31.07.<?= (int) $record['school_year_start'] + 1 ?>)</dd>
         <dt>Schulleitung</dt><dd><?= htmlspecialchars($principalName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></dd>
       <?php else: ?>
         <dt>Ausgestellt am</dt><dd><?= htmlspecialchars((string) $record['issue_date'], ENT_QUOTES, 'UTF-8') ?></dd>

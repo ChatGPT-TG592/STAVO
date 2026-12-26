@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
+require_once __DIR__ . '/qr_code.php';
 stavoStartSession();
 if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
@@ -26,7 +27,11 @@ $stmt = $db->prepare(
 );
 $stmt->execute([':token' => $token]);
 $card = $stmt->fetch();
-if (!$card || $card['revoked_at'] !== null || (int) $card['issue_year'] !== (int) date('Y') || (int) $card['user_active'] !== 1) {
+if (
+    !$card || $card['revoked_at'] !== null
+    || (int) $card['school_year_start'] !== stavoCurrentSchoolYearStart()
+    || (int) $card['user_active'] !== 1
+) {
     http_response_code(404);
     exit('Dieser Ausweis ist nicht verfügbar. Bitte prüfe die Verifikations-ID auf der STAVO-Prüfseite.');
 }
@@ -61,8 +66,54 @@ if ($name === '') {
     $name = trim((string) ($card['first_name'] ?? '') . ' ' . (string) ($card['last_name'] ?? ''));
 }
 $schoolName = trim((string) $card['school_name']);
+$schoolAddress = trim((string) $card['school_address']);
+if ($schoolAddress === '') {
+    $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+    $settingsStmt->execute();
+    $settings = json_decode((string) ($settingsStmt->fetchColumn() ?: '{}'), true);
+    $schoolAddress = is_array($settings) ? trim((string) ($settings['school_address'] ?? '')) : '';
+}
+if ($schoolAddress === '') {
+    http_response_code(409);
+    exit('Hinterlege zuerst die Schulanschrift in der Verwaltung und stelle den Ausweis anschließend neu aus.');
+}
 $principalName = trim((string) $card['principal_name']);
-$verifyUrl = 'verify.php?code=' . rawurlencode($token);
+$publicBaseUrl = getenv('STAVO_PUBLIC_URL');
+if (!is_string($publicBaseUrl) || trim($publicBaseUrl) === '') {
+    $host = is_string($_SERVER['HTTP_HOST'] ?? null) ? trim($_SERVER['HTTP_HOST']) : '';
+    if ($host === '' || preg_match('/[\x00-\x20\/\\\\?#@]/', $host) === 1) {
+        http_response_code(500);
+        exit('Die öffentliche Serveradresse ist ungültig. Bitte STAVO_PUBLIC_URL konfigurieren.');
+    }
+    $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
+        || (string) ($_SERVER['SERVER_PORT'] ?? '') === '443';
+    $scriptDirectory = str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/id_card.php')));
+    $scriptDirectory = $scriptDirectory === '/' || $scriptDirectory === '.' ? '' : '/' . trim($scriptDirectory, '/');
+    $publicBaseUrl = ($isHttps ? 'https://' : 'http://') . $host . $scriptDirectory;
+}
+$publicBaseUrl = rtrim(trim($publicBaseUrl), '/');
+$publicUrlParts = parse_url($publicBaseUrl);
+if (
+    filter_var($publicBaseUrl, FILTER_VALIDATE_URL) === false
+    || !is_array($publicUrlParts)
+    || !in_array(strtolower((string) ($publicUrlParts['scheme'] ?? '')), ['http', 'https'], true)
+    || empty($publicUrlParts['host'])
+    || isset($publicUrlParts['user'])
+    || isset($publicUrlParts['pass'])
+    || isset($publicUrlParts['query'])
+    || isset($publicUrlParts['fragment'])
+) {
+    http_response_code(500);
+    exit('Die öffentliche Serveradresse ist ungültig. Bitte STAVO_PUBLIC_URL konfigurieren.');
+}
+$verifyUrl = $publicBaseUrl . '/verify.php?code=' . rawurlencode($token);
+$qrSvg = '';
+$qrError = '';
+try {
+    $qrSvg = stavoQrCodeSvg($verifyUrl);
+} catch (LengthException $exception) {
+    $qrError = 'Die Prüfadresse ist zu lang für einen Ausweis-QR-Code. Bitte STAVO_PUBLIC_URL kürzen.';
+}
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 ?>
@@ -85,9 +136,14 @@ header('X-Content-Type-Options: nosniff');
     .meta { margin:7px 0; color:#5f5265; }
     .stamp { margin-top:20px; padding:14px; border:2px solid #875a8b; border-radius:14px; color:#65396f; max-width:370px; }
     .stamp strong { display:block; font-size:1.1rem; }
-    .verification { margin-top:20px; padding-top:14px; border-top:1px solid #e1d4e5; color:#65596b; font-size:.84rem; overflow-wrap:anywhere; }
+    .school-address { margin-top:4px; white-space:pre-line; color:#5f5265; }
+    .verification-row { display:flex; justify-content:space-between; align-items:center; gap:18px; margin-top:20px; padding-top:14px; border-top:1px solid #e1d4e5; }
+    .verification { color:#65596b; font-size:.84rem; overflow-wrap:anywhere; }
+    .qr-code { flex:0 0 142px; width:142px; text-align:center; color:#5f5265; font-size:.78rem; font-weight:700; }
+    .qr-code svg { display:block; width:138px; height:138px; margin:4px auto 0; border:1px solid #ddd2e2; }
+    .qr-error { max-width:190px; color:#8a2e3b; font-size:.8rem; }
     .actions { width:min(820px,100%); margin:16px auto; text-align:right; }
-    @media(max-width:540px) { body{padding:10px}.card{padding:18px}.main{grid-template-columns:100px 1fr;gap:14px}.photo{width:100px;height:125px}.name{font-size:1.35rem}.top{align-items:center} }
+    @media(max-width:540px) { body{padding:10px}.card{padding:18px}.main{grid-template-columns:100px 1fr;gap:14px}.photo{width:100px;height:125px}.name{font-size:1.35rem}.top{align-items:center}.verification-row{align-items:flex-start}.qr-code{flex-basis:112px;width:112px}.qr-code svg{width:108px;height:108px} }
     @media print { body{padding:0;background:#fff}.card{width:100%;min-height:180mm;border-radius:0;box-shadow:none}.actions{display:none} }
   </style>
 </head>
@@ -95,8 +151,8 @@ header('X-Content-Type-Options: nosniff');
   <div class="actions"><button type="button" onclick="window.print()">Drucken / als PDF speichern</button></div>
   <main class="card">
     <div class="top">
-      <div><div class="brand">STAVO</div><div><?= htmlspecialchars($schoolName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div></div>
-      <div class="kind"><?= (string) $card['card_type'] === 'student' ? 'SCHÜLERAUSWEIS' : 'LEHRERAUSWEIS' ?><br><?= (int) $card['issue_year'] ?></div>
+      <div><div class="brand">STAVO</div><div><?= htmlspecialchars($schoolName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div><div class="school-address"><?= htmlspecialchars($schoolAddress, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div></div>
+      <div class="kind"><?= (string) $card['card_type'] === 'student' ? 'SCHÜLERAUSWEIS' : 'LEHRERAUSWEIS' ?><br>Schuljahr <?= stavoSchoolYearLabel((int) $card['school_year_start']) ?></div>
     </div>
     <div class="main">
       <?php if (is_string($card['photo_data'] ?? null) && (string) ($card['photo_mime'] ?? '') !== ''): ?>
@@ -108,10 +164,13 @@ header('X-Content-Type-Options: nosniff');
         <div class="name"><?= htmlspecialchars($name !== '' ? $name : $username, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div>
         <?php if ((string) $card['card_type'] === 'student' && trim((string) ($card['class_label'] ?? '')) !== ''): ?><div class="meta">Klasse <?= htmlspecialchars((string) $card['class_label'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div><?php endif; ?>
         <div class="meta"><?= htmlspecialchars((string) $card['school_email'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div>
-        <div class="stamp"><strong>Schuljahr <?= (int) $card['issue_year'] ?></strong>Digital ausgestellt durch STAVO<br><?= htmlspecialchars($principalName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?> · Schulleitung</div>
+        <div class="stamp"><strong>Schuljahr <?= stavoSchoolYearLabel((int) $card['school_year_start']) ?></strong>Gültig 01.08.<?= (int) $card['school_year_start'] ?>–31.07.<?= (int) $card['school_year_start'] + 1 ?><br>Digital ausgestellt durch STAVO<br><?= htmlspecialchars($principalName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?> · Schulleitung</div>
       </div>
     </div>
-    <div class="verification">Verifikations-ID: <strong><?= htmlspecialchars($token, ENT_QUOTES, 'UTF-8') ?></strong><br>Echtheit und aktueller Status online prüfen: <a href="<?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?></a></div>
+    <div class="verification-row">
+      <div class="verification">Verifikations-ID: <strong><?= htmlspecialchars($token, ENT_QUOTES, 'UTF-8') ?></strong><br>Echtheit und aktuellen Status online prüfen: <a href="<?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?></a></div>
+      <?php if ($qrSvg !== ''): ?><div class="qr-code">QR-Code scannen<?= $qrSvg ?></div><?php else: ?><div class="qr-error" role="status"><?= htmlspecialchars($qrError, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div><?php endif; ?>
+    </div>
   </main>
 </body>
 </html>

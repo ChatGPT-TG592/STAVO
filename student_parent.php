@@ -27,8 +27,42 @@ function verifySpCsrf(): bool
     return is_string($token) && hash_equals(spCsrfToken(), $token);
 }
 
+function spIntegerValue(mixed $value): int|false
+{
+    if (!is_string($value) && !is_int($value)) {
+        return false;
+    }
+    return filter_var($value, FILTER_VALIDATE_INT);
+}
+
+function spCanAccessStudentProfile(PDO $db, string $username, string $role, string $studentId): bool
+{
+    if ($role === 'student') {
+        $stmt = $db->prepare(
+            "SELECT 1 FROM `stavo_students`
+             WHERE `id` = :student_id AND LOWER(`username`) = :username AND `active` = 1 LIMIT 1"
+        );
+        $stmt->execute([':student_id' => $studentId, ':username' => strtolower($username)]);
+        return (bool) $stmt->fetchColumn();
+    }
+    if ($role === 'parent') {
+        $stmt = $db->prepare(
+            "SELECT 1
+             FROM `stavo_parent_students` ps
+             INNER JOIN `stavo_students` s ON s.`id` = ps.`student_id`
+             WHERE LOWER(ps.`parent_username`) = :username AND s.`id` = :student_id
+               AND s.`active` = 1 AND s.`share_with_parents` = 1
+             LIMIT 1"
+        );
+        $stmt->execute([':username' => strtolower($username), ':student_id' => $studentId]);
+        return (bool) $stmt->fetchColumn();
+    }
+    return false;
+}
+
 $db = stavoDb();
 $errors = [];
+$notices = [];
 
 if (isset($_GET['logout'])) {
     if (!empty($_SESSION['stavo_sp_user'])) {
@@ -77,16 +111,169 @@ if ($spUser !== null) {
     }
 }
 
+$homeworkSubmit = $spUser !== null && stavoHasPermission($db, $spUser, 'homework.submit');
+$excuseSubmit = $spUser !== null && stavoHasPermission($db, $spUser, 'excuses.submit');
+if ($spUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+    if (in_array($action, ['submit_homework', 'submit_excuse'], true)) {
+        if (!verifySpCsrf()) {
+            $errors[] = 'Sicherheitstoken abgelaufen. Bitte Seite neu laden.';
+        } elseif ($action === 'submit_homework') {
+            if (!$homeworkSubmit || !in_array($spRole, ['student', 'parent'], true)) {
+                $errors[] = 'Keine Berechtigung zum Einreichen dieser Hausaufgabe.';
+            } else {
+                $homeworkId = is_string($_POST['homework_id'] ?? null) ? trim($_POST['homework_id']) : '';
+                $studentId = is_string($_POST['student_id'] ?? null) ? trim($_POST['student_id']) : '';
+                $homeworkStmt = $db->prepare("SELECT `class_name` FROM `stavo_homework` WHERE `id` = :id LIMIT 1");
+                $homeworkStmt->execute([':id' => $homeworkId]);
+                $homeworkClass = $homeworkStmt->fetchColumn();
+                $file = $_FILES['homework_photo'] ?? null;
+                if (
+                    !is_string($homeworkClass)
+                    || !spCanAccessStudentProfile($db, $spUser, $spRole, $studentId)
+                    || !is_array($file)
+                    || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK
+                    || !isset($file['tmp_name']) || !is_string($file['tmp_name'])
+                    || !is_uploaded_file($file['tmp_name'])
+                ) {
+                    $errors[] = 'Bitte wähle eine Hausaufgabe, ein freigegebenes Schülerprofil und ein gültiges Foto aus.';
+                } else {
+                    $classStmt = $db->prepare(
+                        "SELECT 1 FROM `stavo_students`
+                         WHERE `id` = :student_id AND `class_label` = :class_name AND `active` = 1 LIMIT 1"
+                    );
+                    $classStmt->execute([':student_id' => $studentId, ':class_name' => $homeworkClass]);
+                    $fileSize = (int) ($file['size'] ?? 0);
+                    $imageInfo = $fileSize > 0 && $fileSize <= 5 * 1024 * 1024
+                        ? @getimagesize($file['tmp_name'])
+                        : false;
+                    $finfo = class_exists('finfo') ? new finfo(FILEINFO_MIME_TYPE) : null;
+                    $mime = $finfo instanceof finfo ? $finfo->file($file['tmp_name']) : false;
+                    $allowedImages = [
+                        'image/jpeg' => true,
+                        'image/png' => true,
+                        'image/webp' => true,
+                    ];
+                    if (
+                        !$classStmt->fetchColumn() || !is_array($imageInfo)
+                        || !is_string($mime) || !isset($allowedImages[$mime])
+                        || (int) ($imageInfo[0] ?? 0) > 8000 || (int) ($imageInfo[1] ?? 0) > 8000
+                        || (int) ($imageInfo[0] ?? 0) * (int) ($imageInfo[1] ?? 0) > 32000000
+                    ) {
+                        $errors[] = 'Das Foto muss ein gültiges JPEG-, PNG- oder WebP-Bild mit höchstens 5 MB sein.';
+                    } else {
+                        $photoData = file_get_contents($file['tmp_name']);
+                        if (!is_string($photoData) || $photoData === '') {
+                            $errors[] = 'Das Foto konnte nicht gelesen werden. Bitte erneut auswählen.';
+                        } else {
+                            $submissionId = 'hws_' . bin2hex(random_bytes(8));
+                            $submissionStmt = $db->prepare(
+                                "INSERT INTO `stavo_homework_submissions`
+                                 (`id`, `homework_id`, `student_id`, `submitted_by`, `photo_mime`, `photo_data`, `photo_sha256`)
+                                 VALUES (:id, :homework_id, :student_id, :submitted_by, :photo_mime, :photo_data, :photo_sha256)
+                                 ON DUPLICATE KEY UPDATE
+                                  `id` = VALUES(`id`), `submitted_by` = VALUES(`submitted_by`),
+                                  `photo_mime` = VALUES(`photo_mime`), `photo_data` = VALUES(`photo_data`),
+                                  `photo_sha256` = VALUES(`photo_sha256`), `submitted_at` = CURRENT_TIMESTAMP"
+                            );
+                            $submissionStmt->bindValue(':id', $submissionId);
+                            $submissionStmt->bindValue(':homework_id', $homeworkId);
+                            $submissionStmt->bindValue(':student_id', $studentId);
+                            $submissionStmt->bindValue(':submitted_by', $spUser);
+                            $submissionStmt->bindValue(':photo_mime', $mime);
+                            $submissionStmt->bindValue(':photo_data', $photoData, PDO::PARAM_LOB);
+                            $submissionStmt->bindValue(':photo_sha256', hash('sha256', $photoData));
+                            $db->beginTransaction();
+                            $submissionStmt->execute();
+                            $db->prepare(
+                                "DELETE FROM `stavo_homework_reviews`
+                                 WHERE `homework_id` = :homework_id AND `student_id` = :student_id"
+                            )->execute([':homework_id' => $homeworkId, ':student_id' => $studentId]);
+                            $db->commit();
+                            stavoWriteAuditLog($db, $spUser, 'homework.submit', 'homework', $homeworkId, $studentId . ' · Foto');
+                            header('Location: student_parent.php?homework_submitted=1');
+                            exit;
+                        }
+                    }
+                }
+            }
+        } elseif ($action === 'submit_excuse') {
+            if (!$excuseSubmit || !in_array($spRole, ['student', 'parent'], true)) {
+                $errors[] = 'Keine Berechtigung zum Einreichen einer Entschuldigung.';
+            } else {
+                $studentId = is_string($_POST['student_id'] ?? null) ? trim($_POST['student_id']) : '';
+                $startDate = is_string($_POST['start_date'] ?? null) ? trim($_POST['start_date']) : '';
+                $endDate = is_string($_POST['end_date'] ?? null) ? trim($_POST['end_date']) : '';
+                $allDay = ($_POST['all_day'] ?? '') === '1';
+                $periodStart = $allDay ? 1 : spIntegerValue($_POST['period_start'] ?? null);
+                $periodEnd = $allDay ? 9 : spIntegerValue($_POST['period_end'] ?? null);
+                $reason = is_string($_POST['reason'] ?? null) ? trim($_POST['reason']) : '';
+                $validDates = preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate) === 1
+                    && preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate) === 1;
+                if ($validDates) {
+                    [$startYear, $startMonth, $startDay] = array_map('intval', explode('-', $startDate));
+                    [$endYear, $endMonth, $endDay] = array_map('intval', explode('-', $endDate));
+                    $validDates = checkdate($startMonth, $startDay, $startYear)
+                        && checkdate($endMonth, $endDay, $endYear)
+                        && $startDate <= $endDate
+                        && (strtotime($endDate) - strtotime($startDate)) <= 366 * 86400;
+                }
+                if (
+                    !$validDates || $periodStart === false || $periodEnd === false
+                    || $periodStart < 1 || $periodEnd > 9 || $periodStart > $periodEnd
+                    || mb_strlen($reason, 'UTF-8') > 2000
+                    || !spCanAccessStudentProfile($db, $spUser, $spRole, $studentId)
+                ) {
+                    $errors[] = 'Bitte prüfe Schülerprofil, Datum und Stunden der Entschuldigung.';
+                } else {
+                    $excuseId = 'exc_' . bin2hex(random_bytes(8));
+                    $db->prepare(
+                        "INSERT INTO `stavo_excuses`
+                         (`id`, `student_id`, `start_date`, `end_date`, `all_day`, `period_start`, `period_end`,
+                          `reason`, `source`, `status`, `submitted_by`)
+                         VALUES (:id, :student_id, :start_date, :end_date, :all_day, :period_start, :period_end,
+                          :reason, 'online', 'pending', :submitted_by)"
+                    )->execute([
+                        ':id' => $excuseId,
+                        ':student_id' => $studentId,
+                        ':start_date' => $startDate,
+                        ':end_date' => $endDate,
+                        ':all_day' => $allDay ? 1 : 0,
+                        ':period_start' => $allDay ? 1 : $periodStart,
+                        ':period_end' => $allDay ? 9 : $periodEnd,
+                        ':reason' => $reason,
+                        ':submitted_by' => $spUser,
+                    ]);
+                    stavoWriteAuditLog($db, $spUser, 'excuse.submit', 'excuse', $excuseId, $studentId);
+                    header('Location: student_parent.php?excuse_submitted=1');
+                    exit;
+                }
+            }
+        }
+    }
+}
+if (($_GET['homework_submitted'] ?? '') === '1') {
+    $notices[] = 'Das Hausaufgabenfoto wurde eingereicht.';
+}
+if (($_GET['excuse_submitted'] ?? '') === '1') {
+    $notices[] = 'Die Entschuldigung wurde eingereicht und wartet auf Prüfung.';
+}
+
 $students = [];
 $classbookEntries = [];
 $homeworkEntries = [];
+$attendanceEntries = [];
+$excuseEntries = [];
+$submissionProfiles = [];
 $hasStudentParentAccess = false;
 $canViewHomework = false;
+$canViewAttendance = false;
 
 if ($spUser !== null) {
     $canViewAllStudents = stavoHasPermission($db, $spUser, 'students.view');
     $canViewClassbook = stavoHasPermission($db, $spUser, 'classbook.view');
     $canViewHomework = stavoHasPermission($db, $spUser, 'homework.view');
+    $canViewAttendance = stavoHasPermission($db, $spUser, 'attendance.view');
     $hasStudentParentAccess = $canViewAllStudents
         || $canViewClassbook
         || $canViewHomework
@@ -94,11 +281,16 @@ if ($spUser !== null) {
 
     if ($canViewHomework && $spRole === 'parent') {
         $homeworkStmt = $db->prepare(
-            "SELECT DISTINCT h.*
+            "SELECT DISTINCT h.*, s.`id` AS learner_id, s.`display_name` AS learner_name,
+                    sub.`submitted_at`, review.`status` AS review_status
              FROM `stavo_homework` h
              INNER JOIN `stavo_parent_students` ps ON LOWER(ps.parent_username) = :parent_username
              INNER JOIN `stavo_students` s ON s.id = ps.student_id
                  AND s.class_label = h.class_name
+             LEFT JOIN `stavo_homework_submissions` sub
+               ON sub.`homework_id` = h.`id` AND sub.`student_id` = s.`id`
+             LEFT JOIN `stavo_homework_reviews` review
+               ON review.`homework_id` = h.`id` AND review.`student_id` = s.`id`
              WHERE s.active = 1 AND s.share_with_parents = 1
              ORDER BY h.lesson_date DESC, h.period_number DESC
              LIMIT 100"
@@ -107,10 +299,15 @@ if ($spUser !== null) {
         $homeworkEntries = $homeworkStmt->fetchAll();
     } elseif ($canViewHomework && $spRole === 'student') {
         $homeworkStmt = $db->prepare(
-            "SELECT DISTINCT h.*
+            "SELECT DISTINCT h.*, s.`id` AS learner_id, s.`display_name` AS learner_name,
+                    sub.`submitted_at`, review.`status` AS review_status
              FROM `stavo_homework` h
              INNER JOIN `stavo_students` s ON LOWER(s.username) = :student_username
                  AND s.class_label = h.class_name
+             LEFT JOIN `stavo_homework_submissions` sub
+               ON sub.`homework_id` = h.`id` AND sub.`student_id` = s.`id`
+             LEFT JOIN `stavo_homework_reviews` review
+               ON review.`homework_id` = h.`id` AND review.`student_id` = s.`id`
              WHERE s.active = 1
              ORDER BY h.lesson_date DESC, h.period_number DESC
              LIMIT 100"
@@ -164,6 +361,49 @@ if ($spUser !== null) {
             $classbookEntries = $db->query("SELECT * FROM `stavo_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 30")->fetchAll();
         }
     }
+
+    if ($spRole === 'parent') {
+        $profileStmt = $db->prepare(
+            "SELECT s.*
+             FROM `stavo_parent_students` ps
+             INNER JOIN `stavo_students` s ON s.`id` = ps.`student_id`
+             WHERE LOWER(ps.`parent_username`) = :username
+               AND s.`active` = 1 AND s.`share_with_parents` = 1"
+        );
+        $profileStmt->execute([':username' => $spUser]);
+        $submissionProfiles = $profileStmt->fetchAll();
+    } elseif ($spRole === 'student') {
+        $profileStmt = $db->prepare(
+            "SELECT * FROM `stavo_students`
+             WHERE LOWER(`username`) = :username AND `active` = 1"
+        );
+        $profileStmt->execute([':username' => $spUser]);
+        $submissionProfiles = $profileStmt->fetchAll();
+    }
+    $profileIds = array_map(static fn(array $profile): string => (string) $profile['id'], $submissionProfiles);
+    if ($canViewAttendance && $profileIds !== [] && in_array($spRole, ['student', 'parent'], true)) {
+        $placeholders = implode(',', array_fill(0, count($profileIds), '?'));
+        $attendanceStmt = $db->prepare(
+            "SELECT a.*, s.`display_name`
+             FROM `stavo_attendance` a
+             INNER JOIN `stavo_students` s ON s.`id` = a.`student_id`
+             WHERE a.`student_id` IN ({$placeholders})
+               AND a.`attendance_date` >= DATE_SUB(CURDATE(), INTERVAL 180 DAY)
+             ORDER BY a.`attendance_date` DESC, a.`period_number` DESC
+             LIMIT 200"
+        );
+        $attendanceStmt->execute($profileIds);
+        $attendanceEntries = $attendanceStmt->fetchAll();
+        $excuseStmt = $db->prepare(
+            "SELECT * FROM `stavo_excuses`
+             WHERE `student_id` IN ({$placeholders})
+               AND `end_date` >= DATE_SUB(CURDATE(), INTERVAL 180 DAY)
+             ORDER BY `start_date` DESC, `created_at` DESC
+             LIMIT 100"
+        );
+        $excuseStmt->execute($profileIds);
+        $excuseEntries = $excuseStmt->fetchAll();
+    }
 }
 ?>
 <!doctype html>
@@ -213,6 +453,9 @@ if ($spUser !== null) {
 </header>
 
 <main class="container" style="padding-bottom:56px;">
+  <?php foreach ($notices as $notice): ?>
+    <div class="notice" style="margin-top:14px;"><?= sph($notice) ?></div>
+  <?php endforeach; ?>
   <?php foreach ($errors as $e): ?>
     <div class="sp-err"><?= sph($e) ?></div>
   <?php endforeach; ?>
@@ -319,6 +562,154 @@ if ($spUser !== null) {
               <?php if ((string) $homework['description'] !== ''): ?>
                 <p style="margin:8px 0 0;"><?= nl2br(sph((string) $homework['description'])) ?></p>
               <?php endif; ?>
+              <?php if ($homework['submitted_at'] !== null): ?>
+                <div style="font-size:.86rem;color:var(--stavo-muted);margin-top:8px;">
+                  Foto eingereicht am <?= sph((string) $homework['submitted_at']) ?>
+                  · <a href="homework_photo.php?homework_id=<?= rawurlencode((string) $homework['id']) ?>&amp;student_id=<?= rawurlencode((string) $homework['learner_id']) ?>" target="_blank" rel="noopener">Foto ansehen</a>
+                  <?php if ((string) ($homework['review_status'] ?? '') === 'present'): ?>
+                    · Lehrkraft: vorgelegt
+                  <?php elseif ((string) ($homework['review_status'] ?? '') === 'missing'): ?>
+                    · Lehrkraft: fehlt
+                  <?php else: ?>
+                    · wartet auf Kontrolle
+                  <?php endif; ?>
+                </div>
+              <?php elseif ((string) ($homework['review_status'] ?? '') === 'missing'): ?>
+                <div style="font-size:.86rem;color:var(--stavo-wine);margin-top:8px;">Lehrkraft: Hausaufgabe fehlt</div>
+              <?php endif; ?>
+              <?php if ($homeworkSubmit): ?>
+                <form method="post" enctype="multipart/form-data" style="margin-top:10px;">
+                  <input type="hidden" name="csrf_token" value="<?= sph(spCsrfToken()) ?>">
+                  <input type="hidden" name="action" value="submit_homework">
+                  <input type="hidden" name="homework_id" value="<?= sph((string) $homework['id']) ?>">
+                  <input type="hidden" name="student_id" value="<?= sph((string) $homework['learner_id']) ?>">
+                  <label for="homework_photo_<?= sph((string) $homework['id']) ?>_<?= sph((string) $homework['learner_id']) ?>" style="display:block;font-size:.86rem;font-weight:600;margin-bottom:4px;">
+                    <?= $homework['submitted_at'] !== null ? 'Foto ersetzen' : 'Foto einreichen' ?> · JPEG, PNG oder WebP, max. 5 MB
+                  </label>
+                  <input id="homework_photo_<?= sph((string) $homework['id']) ?>_<?= sph((string) $homework['learner_id']) ?>" name="homework_photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+                  <button class="btn" type="submit" style="margin-top:6px;">Hausaufgabe mit Foto einreichen</button>
+                </form>
+              <?php endif; ?>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </section>
+    <?php endif; ?>
+
+    <?php if ($canViewAttendance && in_array($spRole, ['student', 'parent'], true)): ?>
+      <section class="surface" style="margin-top:18px;">
+        <h2 style="margin:0 0 10px;font-size:1.2rem;color:var(--stavo-plum);">Anwesenheit und Entschuldigungen</h2>
+        <?php if ($attendanceEntries === []): ?>
+          <p style="color:var(--stavo-muted);">Für die letzten Monate wurden noch keine Anwesenheitsdaten eingetragen.</p>
+        <?php else: ?>
+          <?php foreach ($attendanceEntries as $attendance):
+              $matchingExcuse = null;
+              foreach ($excuseEntries as $excuse) {
+                  if (
+                      (string) $excuse['student_id'] === (string) $attendance['student_id']
+                      && (string) $excuse['start_date'] <= (string) $attendance['attendance_date']
+                      && (string) $excuse['end_date'] >= (string) $attendance['attendance_date']
+                      && (
+                          (int) $excuse['all_day'] === 1
+                          || ((int) $excuse['period_start'] <= (int) $attendance['period_number']
+                              && (int) $excuse['period_end'] >= (int) $attendance['period_number'])
+                      )
+                      && (string) $excuse['status'] !== 'rejected'
+                  ) {
+                      if ($matchingExcuse === null || (string) $excuse['status'] === 'accepted') {
+                          $matchingExcuse = $excuse;
+                      }
+                  }
+              }
+              $statusLabel = (string) $attendance['status'] === 'present'
+                  ? 'Da'
+                  : ((string) $attendance['status'] === 'late'
+                      ? 'Verspätet (' . (int) $attendance['late_minutes'] . ' Min.)'
+                      : 'Nicht da');
+              $needsExcuse = (int) $attendance['excuse_required'] === 1;
+          ?>
+            <article class="event-card">
+              <div class="event-top">
+                <strong><?= sph((string) $attendance['display_name']) ?> · <?= sph((string) $attendance['class_name']) ?></strong>
+                <small><?= sph((string) $attendance['attendance_date']) ?> · <?= (int) $attendance['period_number'] ?>. Stunde<?= (string) $attendance['subject'] !== '' ? ' · ' . sph((string) $attendance['subject']) : '' ?></small>
+              </div>
+              <div><?= sph($statusLabel) ?></div>
+              <?php if ($needsExcuse): ?>
+                <div style="font-size:.86rem;color:var(--stavo-wine);margin-top:4px;">
+                  <?php if ($matchingExcuse !== null && (string) $matchingExcuse['status'] === 'accepted'): ?>
+                    Entschuldigung anerkannt
+                  <?php elseif ($matchingExcuse !== null): ?>
+                    Entschuldigung eingereicht – Prüfung offen
+                  <?php else: ?>
+                    Entschuldigung erforderlich
+                  <?php endif; ?>
+                </div>
+              <?php endif; ?>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
+
+        <?php if ($excuseSubmit && $submissionProfiles !== []): ?>
+          <h3 style="margin:18px 0 8px;font-size:1rem;">Entschuldigung online einreichen</h3>
+          <p style="margin:0 0 10px;color:var(--stavo-muted);font-size:.88rem;">Für einen Stundenbereich oder einen ganzen Tag bzw. Zeitraum. Eine Diagnose ist nicht erforderlich.</p>
+          <form method="post" class="grid-3" style="align-items:end;">
+            <input type="hidden" name="csrf_token" value="<?= sph(spCsrfToken()) ?>">
+            <input type="hidden" name="action" value="submit_excuse">
+            <?php if ($spRole === 'parent'): ?>
+              <div class="sp-field">
+                <label for="excuse_student">Schüler:in</label>
+                <select id="excuse_student" name="student_id" required>
+                  <?php foreach ($submissionProfiles as $student): ?>
+                    <option value="<?= sph((string) $student['id']) ?>"><?= sph((string) $student['display_name']) ?> · <?= sph((string) $student['class_label']) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+            <?php else: ?>
+              <input type="hidden" name="student_id" value="<?= sph((string) $submissionProfiles[0]['id']) ?>">
+              <div class="sp-field"><label>Schüler:in</label><div><?= sph((string) $submissionProfiles[0]['display_name']) ?></div></div>
+            <?php endif; ?>
+            <div class="sp-field"><label for="excuse_start_date">Von Datum</label><input id="excuse_start_date" name="start_date" type="date" required></div>
+            <div class="sp-field"><label for="excuse_end_date">Bis Datum</label><input id="excuse_end_date" name="end_date" type="date" required></div>
+            <div class="sp-field">
+              <label for="excuse_period_start">Erste Stunde</label>
+              <select id="excuse_period_start" name="period_start"><?php for ($period = 1; $period <= 9; $period++): ?><option value="<?= $period ?>"><?= $period ?>. Stunde</option><?php endfor; ?></select>
+            </div>
+            <div class="sp-field">
+              <label for="excuse_period_end">Letzte Stunde</label>
+              <select id="excuse_period_end" name="period_end"><?php for ($period = 1; $period <= 9; $period++): ?><option value="<?= $period ?>" <?= $period === 9 ? 'selected' : '' ?>><?= $period ?>. Stunde</option><?php endfor; ?></select>
+            </div>
+            <label><input type="checkbox" name="all_day" value="1" id="excuse_all_day"> Ganzer Tag / ganzer Zeitraum</label>
+            <div class="sp-field" style="grid-column:1/-1;">
+              <label for="excuse_reason">Hinweis (optional, keine Diagnose nötig)</label>
+              <input id="excuse_reason" name="reason" type="text" maxlength="2000">
+            </div>
+            <button class="btn" type="submit">Entschuldigung einreichen</button>
+          </form>
+          <script>
+            (function () {
+              const toggle = document.getElementById('excuse_all_day');
+              const start = document.getElementById('excuse_period_start');
+              const end = document.getElementById('excuse_period_end');
+              if (!toggle || !start || !end) return;
+              function syncPeriods() {
+                start.disabled = toggle.checked;
+                end.disabled = toggle.checked;
+              }
+              toggle.addEventListener('change', syncPeriods);
+              syncPeriods();
+            })();
+          </script>
+        <?php endif; ?>
+        <?php if ($excuseEntries !== []): ?>
+          <h3 style="margin:18px 0 8px;font-size:1rem;">Eingereichte Entschuldigungen</h3>
+          <?php foreach ($excuseEntries as $excuse): ?>
+            <article class="event-card">
+              <div class="event-top">
+                <strong><?= sph((string) $excuse['start_date']) ?> bis <?= sph((string) $excuse['end_date']) ?></strong>
+                <small><?= (int) $excuse['all_day'] === 1 ? 'Ganzer Tag' : (int) $excuse['period_start'] . '.–' . (int) $excuse['period_end'] . '. Stunde' ?></small>
+              </div>
+              <div><?= (string) $excuse['status'] === 'accepted' ? 'Anerkannt' : ((string) $excuse['status'] === 'rejected' ? 'Abgelehnt' : 'Wartet auf Prüfung') ?></div>
+              <?php if ((string) $excuse['reason'] !== ''): ?><div style="font-size:.86rem;color:var(--stavo-muted);"><?= sph((string) $excuse['reason']) ?></div><?php endif; ?>
             </article>
           <?php endforeach; ?>
         <?php endif; ?>

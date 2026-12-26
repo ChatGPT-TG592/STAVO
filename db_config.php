@@ -4,7 +4,7 @@ declare(strict_types=1);
 const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
-const STAVO_LATEST_SCHEMA_VERSION = 17;
+const STAVO_LATEST_SCHEMA_VERSION = 18;
 const STAVO_APP_VERSION = '4.5.9';
 
 function stavoSendSecurityHeaders(): void
@@ -317,6 +317,10 @@ function stavoGetDataFingerprint(PDO $db): string
         'stavo_group_permissions' => ['group_id', 'perm_key'],
         'stavo_group_workspace_items' => ['id'],
         'stavo_homework' => ['id'],
+        'stavo_homework_reviews' => ['homework_id', 'student_id'],
+        'stavo_homework_submissions' => ['homework_id', 'student_id'],
+        'stavo_attendance' => ['id'],
+        'stavo_excuses' => ['id'],
         'stavo_messages' => ['id'],
         'stavo_meta' => ['meta_key'],
         'stavo_notifications' => ['id'],
@@ -350,7 +354,10 @@ function stavoGetDataFingerprint(PDO $db): string
             $keys
         ));
         $where = $table === 'stavo_meta' ? " WHERE `meta_key` != 'app_version'" : '';
-        $stmt = $db->query('SELECT * FROM `' . $table . '`' . $where . ' ORDER BY ' . $orderBy);
+        $columns = $table === 'stavo_homework_submissions'
+            ? '`id`, `homework_id`, `student_id`, `submitted_by`, `photo_mime`, `photo_sha256`, `submitted_at`'
+            : '*';
+        $stmt = $db->query('SELECT ' . $columns . ' FROM `' . $table . '`' . $where . ' ORDER BY ' . $orderBy);
         while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
             $encoded = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
             if ($encoded === false) {
@@ -1687,6 +1694,102 @@ function runStavoMigrations(PDO $db): void
 
         stavoSetSchemaVersion($db, 17);
         $current = 17;
+    }
+
+    if ($current < 18) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_homework_submissions` (
+              `id` VARCHAR(40) NOT NULL,
+              `homework_id` VARCHAR(40) NOT NULL,
+              `student_id` VARCHAR(40) NOT NULL,
+              `submitted_by` VARCHAR(64) NOT NULL,
+              `photo_mime` VARCHAR(32) NOT NULL,
+              `photo_data` MEDIUMBLOB NOT NULL,
+              `photo_sha256` CHAR(64) NOT NULL,
+              `submitted_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_homework_submission_student` (`homework_id`, `student_id`),
+              KEY `idx_homework_submission_student` (`student_id`, `submitted_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_homework_reviews` (
+              `homework_id` VARCHAR(40) NOT NULL,
+              `student_id` VARCHAR(40) NOT NULL,
+              `status` VARCHAR(16) NOT NULL,
+              `reviewed_by` VARCHAR(64) NOT NULL,
+              `reviewed_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`homework_id`, `student_id`),
+              KEY `idx_homework_review_status` (`status`, `reviewed_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_attendance` (
+              `id` VARCHAR(40) NOT NULL,
+              `attendance_date` DATE NOT NULL,
+              `class_name` VARCHAR(60) NOT NULL,
+              `period_number` TINYINT UNSIGNED NOT NULL,
+              `subject` VARCHAR(100) NOT NULL DEFAULT '',
+              `teacher_user` VARCHAR(64) NOT NULL,
+              `student_id` VARCHAR(40) NOT NULL,
+              `status` VARCHAR(16) NOT NULL,
+              `late_minutes` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+              `excuse_required` TINYINT(1) NOT NULL DEFAULT 0,
+              `marked_by` VARCHAR(64) NOT NULL,
+              `marked_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_attendance_student_slot` (`attendance_date`, `class_name`, `period_number`, `student_id`),
+              KEY `idx_attendance_student_date` (`student_id`, `attendance_date`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_excuses` (
+              `id` VARCHAR(40) NOT NULL,
+              `student_id` VARCHAR(40) NOT NULL,
+              `start_date` DATE NOT NULL,
+              `end_date` DATE NOT NULL,
+              `all_day` TINYINT(1) NOT NULL DEFAULT 0,
+              `period_start` TINYINT UNSIGNED NOT NULL DEFAULT 1,
+              `period_end` TINYINT UNSIGNED NOT NULL DEFAULT 9,
+              `reason` VARCHAR(2000) NOT NULL DEFAULT '',
+              `source` VARCHAR(16) NOT NULL DEFAULT 'online',
+              `status` VARCHAR(16) NOT NULL DEFAULT 'pending',
+              `submitted_by` VARCHAR(64) NOT NULL,
+              `reviewed_by` VARCHAR(64) NOT NULL DEFAULT '',
+              `reviewed_at` DATETIME DEFAULT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_excuse_student_dates` (`student_id`, `start_date`, `end_date`),
+              KEY `idx_excuse_status` (`status`, `start_date`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_permissions` (`perm_key`, `description`) VALUES
+             ('homework.submit', 'Hausaufgaben online einreichen'),
+             ('homework.review', 'Hausaufgabenabgaben kontrollieren'),
+             ('attendance.manage', 'Stundenweise Anwesenheit erfassen'),
+             ('attendance.view', 'Eigene oder freigegebene Anwesenheit einsehen'),
+             ('excuses.submit', 'Entschuldigungen einreichen'),
+             ('excuses.manage', 'Entschuldigungen verwalten und erfassen')"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_role_permissions` (`role`, `perm_key`) VALUES
+             ('teacher', 'homework.review'),
+             ('editor', 'homework.review'),
+             ('teacher', 'attendance.manage'),
+             ('editor', 'attendance.manage'),
+             ('student', 'attendance.view'),
+             ('parent', 'attendance.view'),
+             ('teacher', 'excuses.manage'),
+             ('editor', 'excuses.manage'),
+             ('student', 'excuses.submit'),
+             ('parent', 'excuses.submit'),
+             ('student', 'homework.submit'),
+             ('parent', 'homework.submit')"
+        );
+
+        stavoSetSchemaVersion($db, 18);
+        $current = 18;
     }
 
     stavoSyncAppVersion($db, STAVO_APP_VERSION);

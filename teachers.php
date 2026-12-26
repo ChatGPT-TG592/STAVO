@@ -21,13 +21,21 @@ function tCsrfToken(): string
     return $_SESSION['t_csrf_token'];
 }
 
+function teacherIntegerValue(mixed $value): int|false
+{
+    if (!is_string($value) && !is_int($value)) {
+        return false;
+    }
+    return filter_var($value, FILTER_VALIDATE_INT);
+}
+
 function verifyTCsrf(): bool
 {
     $token = $_POST['csrf_token'] ?? '';
     return is_string($token) && hash_equals(tCsrfToken(), $token);
 }
 
-function teacherHomeworkLessons(PDO $db, string $username, string $className, string $lessonDate): array
+function teacherHomeworkLessons(PDO $db, string $username, string $className, string $lessonDate, bool $includeEmptySubjects = false): array
 {
     $weekday = (int) date('N', strtotime($lessonDate));
     if ($weekday < 1 || $weekday > 5) {
@@ -35,7 +43,7 @@ function teacherHomeworkLessons(PDO $db, string $username, string $className, st
     }
 
     $scheduleStmt = $db->prepare(
-        "SELECT `class_name`, `period_number`, `period_count`, `subject`, `teacher`, `teacher_user`
+        "SELECT `id`, `class_name`, `period_number`, `period_count`, `subject`, `teacher`, `teacher_user`
          FROM `stavo_timetable_entries`
          WHERE `class_name` = :class_name AND `weekday` = :weekday
          ORDER BY `period_number`"
@@ -44,77 +52,150 @@ function teacherHomeworkLessons(PDO $db, string $username, string $className, st
     $schedule = $scheduleStmt->fetchAll();
 
     $substitutionStmt = $db->prepare(
-        "SELECT `period_number`, `period_count`, `status`, `subject`, `teacher`, `teacher_user`
+        "SELECT `id`, `period_number`, `period_count`, `status`, `subject`, `teacher`, `teacher_user`
          FROM `stavo_substitutions`
          WHERE `substitute_date` = :lesson_date AND `class_name` = :class_name
          ORDER BY `period_number`"
     );
     $substitutionStmt->execute([':lesson_date' => $lessonDate, ':class_name' => $className]);
-    $substitutions = [];
-    foreach ($substitutionStmt->fetchAll() as $substitution) {
-        $substitutions[(int) $substitution['period_number']] = $substitution;
+    $scheduleByPeriod = [];
+    foreach ($schedule as $lesson) {
+        $start = (int) $lesson['period_number'];
+        $count = max(1, min(2, (int) $lesson['period_count']));
+        for ($offset = 0; $offset < $count; $offset++) {
+            $scheduleByPeriod[$start + $offset] = $lesson;
+        }
     }
 
-    $lessons = [];
-    $schedulePeriods = [];
-    foreach ($schedule as $lesson) {
-        $period = (int) $lesson['period_number'];
-        $schedulePeriods[$period] = true;
-        $substitution = $substitutions[$period] ?? null;
-        if (is_array($substitution)) {
+    $substitutionsByPeriod = [];
+    foreach ($substitutionStmt->fetchAll() as $substitution) {
+        $start = (int) $substitution['period_number'];
+        $count = max(1, min(2, (int) $substitution['period_count']));
+        for ($offset = 0; $offset < $count; $offset++) {
+            $substitutionsByPeriod[$start + $offset] = $substitution;
+        }
+    }
+
+    $periodLessons = [];
+    for ($period = 1; $period <= 9; $period++) {
+        $lesson = $scheduleByPeriod[$period] ?? null;
+        $substitution = $substitutionsByPeriod[$period] ?? null;
+        if ($substitution !== null) {
             if ((string) $substitution['status'] === 'cancelled') {
                 continue;
             }
             $assignedUser = strtolower(trim((string) $substitution['teacher_user']));
             if (
                 ($assignedUser !== '' && $assignedUser !== $username)
-                || ($assignedUser === '' && strtolower(trim((string) $lesson['teacher_user'])) !== $username)
+                || ($assignedUser === '' && (
+                    $lesson === null
+                    || strtolower(trim((string) $lesson['teacher_user'])) !== $username
+                ))
                 || ($assignedUser === '' && trim((string) $substitution['teacher']) !== ''
+                    && $lesson !== null
                     && mb_strtolower(trim((string) $substitution['teacher']), 'UTF-8')
                         !== mb_strtolower(trim((string) $lesson['teacher']), 'UTF-8'))
             ) {
                 continue;
             }
-            $subject = trim((string) $substitution['subject']) ?: trim((string) $lesson['subject']);
-            $teacher = trim((string) $substitution['teacher']) ?: trim((string) $lesson['teacher']);
-            $periodCount = (int) $substitution['period_count'];
+            $subject = trim((string) $substitution['subject'])
+                ?: trim((string) ($lesson['subject'] ?? ''));
+            $teacher = trim((string) $substitution['teacher'])
+                ?: trim((string) ($lesson['teacher'] ?? ''));
+            $sourceId = 'sub:' . (string) $substitution['id'];
         } else {
-            if (strtolower(trim((string) $lesson['teacher_user'])) !== $username) {
+            if ($lesson === null || strtolower(trim((string) $lesson['teacher_user'])) !== $username) {
                 continue;
             }
             $subject = trim((string) $lesson['subject']);
             $teacher = trim((string) $lesson['teacher']);
-            $periodCount = (int) $lesson['period_count'];
+            $sourceId = 'schedule:' . (string) $lesson['id'];
         }
-
-        if ($subject !== '') {
-            $lessons[] = [
-                'period_number' => $period,
-                'period_count' => max(1, min(2, $periodCount)),
-                'subject' => $subject,
-                'teacher' => $teacher,
-            ];
+        if (!$includeEmptySubjects && $subject === '') {
+            continue;
         }
+        $periodLessons[] = [
+            'period_number' => $period,
+            'source_id' => $sourceId,
+            'subject' => $subject,
+            'teacher' => $teacher,
+        ];
     }
 
-    foreach ($substitutions as $period => $substitution) {
+    $lessons = [];
+    foreach ($periodLessons as $periodLesson) {
+        $lastIndex = count($lessons) - 1;
         if (
-            (string) $substitution['status'] === 'changed'
-            && strtolower(trim((string) $substitution['teacher_user'])) === $username
-            && !isset($schedulePeriods[$period])
-            && trim((string) $substitution['subject']) !== ''
+            $lastIndex >= 0
+            && $lessons[$lastIndex]['source_id'] === $periodLesson['source_id']
+            && $lessons[$lastIndex]['period_number'] + $lessons[$lastIndex]['period_count'] === $periodLesson['period_number']
+            && $lessons[$lastIndex]['period_count'] < 2
         ) {
+            $lessons[$lastIndex]['period_count']++;
+        } else {
             $lessons[] = [
-                'period_number' => $period,
-                'period_count' => max(1, min(2, (int) $substitution['period_count'])),
-                'subject' => trim((string) $substitution['subject']),
-                'teacher' => trim((string) $substitution['teacher']),
+                'period_number' => $periodLesson['period_number'],
+                'period_count' => 1,
+                'subject' => $periodLesson['subject'],
+                'teacher' => $periodLesson['teacher'],
+                'source_id' => $periodLesson['source_id'],
             ];
         }
     }
-
+    foreach ($lessons as &$lesson) {
+        unset($lesson['source_id']);
+    }
+    unset($lesson);
     usort($lessons, static fn(array $a, array $b): int => $a['period_number'] <=> $b['period_number']);
     return $lessons;
+}
+
+function teacherMayManageStudent(PDO $db, string $username, string $studentId): bool
+{
+    $stmt = $db->prepare(
+        "SELECT 1
+         FROM `stavo_students` s
+         WHERE s.`id` = :student_id AND s.`active` = 1
+           AND (
+             EXISTS (
+               SELECT 1 FROM `stavo_timetable_entries` t
+               WHERE t.`class_name` = s.`class_label` AND LOWER(t.`teacher_user`) = :teacher_schedule
+             )
+             OR EXISTS (
+               SELECT 1 FROM `stavo_substitutions` sub
+               WHERE sub.`class_name` = s.`class_label`
+                 AND LOWER(sub.`teacher_user`) = :teacher_substitution
+                 AND sub.`substitute_date` BETWEEN DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+                     AND DATE_ADD(CURDATE(), INTERVAL 180 DAY)
+                 AND sub.`status` = 'changed'
+             )
+           )
+         LIMIT 1"
+    );
+    $stmt->execute([
+        ':student_id' => $studentId,
+        ':teacher_schedule' => strtolower($username),
+        ':teacher_substitution' => strtolower($username),
+    ]);
+    return (bool) $stmt->fetchColumn();
+}
+
+function teacherAssignedLessonPeriods(array $lessons): array
+{
+    $periods = [];
+    foreach ($lessons as $lesson) {
+        $start = (int) $lesson['period_number'];
+        $count = max(1, min(2, (int) $lesson['period_count']));
+        for ($offset = 0; $offset < $count; $offset++) {
+            $period = $start + $offset;
+            $periods[$period] = [
+                'period_number' => $period,
+                'subject' => (string) $lesson['subject'],
+            ];
+        }
+    }
+    ksort($periods);
+    return array_values($periods);
 }
 
 $db = stavoDb();
@@ -401,6 +482,251 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
     }
 }
 
+$attendanceManage = $tUser !== null && stavoHasPermission($db, $tUser, 'attendance.manage');
+$excusesManage = $tUser !== null && stavoHasPermission($db, $tUser, 'excuses.manage');
+$homeworkReview = $tUser !== null && stavoHasPermission($db, $tUser, 'homework.review');
+
+if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+    if (in_array($action, ['save_attendance', 'review_homework', 'save_paper_excuse', 'review_excuse'], true)) {
+        if (!verifyTCsrf()) {
+            $errors[] = 'Sicherheitstoken abgelaufen. Bitte Seite neu laden.';
+        } elseif ($action === 'save_attendance') {
+            if (!$attendanceManage) {
+                $errors[] = 'Keine Berechtigung zum Erfassen der Anwesenheit.';
+            } else {
+                $date = is_string($_POST['attendance_date'] ?? null) ? trim($_POST['attendance_date']) : '';
+                $className = is_string($_POST['attendance_class'] ?? null) ? trim($_POST['attendance_class']) : '';
+                $period = teacherIntegerValue($_POST['attendance_period'] ?? null);
+                $attendanceRows = $_POST['attendance'] ?? null;
+                $validDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1;
+                if ($validDate) {
+                    [$year, $month, $day] = array_map('intval', explode('-', $date));
+                    $validDate = checkdate($month, $day, $year) && $date <= date('Y-m-d');
+                }
+                $eligiblePeriods = $validDate && $className !== ''
+                    ? teacherAssignedLessonPeriods(teacherHomeworkLessons($db, $tUser, $className, $date, true))
+                    : [];
+                $periodInfo = null;
+                foreach ($eligiblePeriods as $eligiblePeriod) {
+                    if ((int) $eligiblePeriod['period_number'] === $period) {
+                        $periodInfo = $eligiblePeriod;
+                        break;
+                    }
+                }
+                if (
+                    !$validDate || $className === '' || $period === false || $periodInfo === null
+                    || !is_array($attendanceRows)
+                ) {
+                    $errors[] = 'Bitte wähle ein gültiges vergangenes oder heutiges Unterrichtsdatum, eine dir zugewiesene Klasse und Stunde.';
+                } else {
+                    $rosterStmt = $db->prepare(
+                        "SELECT `id` FROM `stavo_students`
+                         WHERE `active` = 1 AND `class_label` = :class_name
+                         ORDER BY `id`"
+                    );
+                    $rosterStmt->execute([':class_name' => $className]);
+                    $rosterIds = array_map('strval', $rosterStmt->fetchAll(PDO::FETCH_COLUMN));
+                    $normalizedRows = [];
+                    foreach ($rosterIds as $studentId) {
+                        $row = $attendanceRows[$studentId] ?? null;
+                        $status = is_array($row) && is_string($row['status'] ?? null) ? $row['status'] : '';
+                        $lateRaw = is_array($row) ? ($row['late_minutes'] ?? '') : '';
+                        $lateMinutes = $lateRaw === '' ? 0 : teacherIntegerValue($lateRaw);
+                        if (
+                            !in_array($status, ['present', 'absent', 'late'], true)
+                            || $lateMinutes === false || $lateMinutes < 0 || $lateMinutes > 600
+                            || ($status === 'late' && $lateMinutes < 1)
+                        ) {
+                            $errors[] = 'Bitte für jede:n Schüler:in einen gültigen Anwesenheitsstatus eintragen; bei Verspätung auch die Minuten angeben.';
+                            break;
+                        }
+                        $normalizedRows[] = [
+                            'student_id' => $studentId,
+                            'status' => $status,
+                            'late_minutes' => $status === 'late' ? $lateMinutes : 0,
+                            'excuse_required' => $status === 'absent' || ($status === 'late' && $lateMinutes > 20),
+                        ];
+                    }
+                    if ($errors === [] && $rosterIds === []) {
+                        $errors[] = 'Für diese Klasse sind keine aktiven Schülerprofile hinterlegt.';
+                    }
+                    if ($errors === []) {
+                        $db->beginTransaction();
+                        $saveAttendanceStmt = $db->prepare(
+                            "INSERT INTO `stavo_attendance`
+                             (`id`, `attendance_date`, `class_name`, `period_number`, `subject`, `teacher_user`,
+                              `student_id`, `status`, `late_minutes`, `excuse_required`, `marked_by`)
+                             VALUES
+                             (:id, :attendance_date, :class_name, :period_number, :subject, :teacher_user,
+                              :student_id, :status, :late_minutes, :excuse_required, :marked_by)
+                             ON DUPLICATE KEY UPDATE
+                              `subject` = VALUES(`subject`), `teacher_user` = VALUES(`teacher_user`),
+                              `status` = VALUES(`status`), `late_minutes` = VALUES(`late_minutes`),
+                              `excuse_required` = VALUES(`excuse_required`), `marked_by` = VALUES(`marked_by`)"
+                        );
+                        foreach ($normalizedRows as $row) {
+                            $saveAttendanceStmt->execute([
+                                ':id' => 'att_' . bin2hex(random_bytes(8)),
+                                ':attendance_date' => $date,
+                                ':class_name' => $className,
+                                ':period_number' => $period,
+                                ':subject' => (string) $periodInfo['subject'],
+                                ':teacher_user' => $tUser,
+                                ':student_id' => $row['student_id'],
+                                ':status' => $row['status'],
+                                ':late_minutes' => $row['late_minutes'],
+                                ':excuse_required' => $row['excuse_required'] ? 1 : 0,
+                                ':marked_by' => $tUser,
+                            ]);
+                        }
+                        $db->commit();
+                        stavoWriteAuditLog($db, $tUser, 'attendance.save', 'attendance', $className . ':' . $date, 'Stunde ' . $period);
+                        header('Location: teachers.php?attendance_saved=1&attendance_date=' . rawurlencode($date) . '&attendance_class=' . rawurlencode($className) . '&attendance_period=' . $period);
+                        exit;
+                    }
+                }
+            }
+        } elseif ($action === 'review_homework') {
+            if (!$homeworkReview) {
+                $errors[] = 'Keine Berechtigung zum Kontrollieren von Hausaufgaben.';
+            } else {
+                $homeworkId = is_string($_POST['homework_id'] ?? null) ? trim($_POST['homework_id']) : '';
+                $studentId = is_string($_POST['student_id'] ?? null) ? trim($_POST['student_id']) : '';
+                $status = is_string($_POST['review_status'] ?? null) ? trim($_POST['review_status']) : '';
+                $homeworkStmt = $db->prepare(
+                    "SELECT `class_name`, `lesson_date` FROM `stavo_homework`
+                     WHERE `id` = :id AND LOWER(`teacher_user`) = :teacher_user LIMIT 1"
+                );
+                $homeworkStmt->execute([':id' => $homeworkId, ':teacher_user' => $tUser]);
+                $homework = $homeworkStmt->fetch();
+                $studentStmt = $db->prepare(
+                    "SELECT 1 FROM `stavo_students`
+                     WHERE `id` = :student_id AND `class_label` = :class_name AND `active` = 1 LIMIT 1"
+                );
+                if ($homework) {
+                    $studentStmt->execute([':student_id' => $studentId, ':class_name' => $homework['class_name']]);
+                }
+                if (
+                    !$homework || (string) $homework['lesson_date'] >= date('Y-m-d')
+                    || !in_array($status, ['present', 'missing'], true)
+                    || !$studentStmt->fetchColumn()
+                ) {
+                    $errors[] = 'Diese Hausaufgabe oder Schülerzuordnung kann nicht kontrolliert werden. Die Kontrolle ist am Folgetag möglich.';
+                } else {
+                    $db->prepare(
+                        "INSERT INTO `stavo_homework_reviews` (`homework_id`, `student_id`, `status`, `reviewed_by`)
+                         VALUES (:homework_id, :student_id, :status, :reviewed_by)
+                         ON DUPLICATE KEY UPDATE `status` = VALUES(`status`), `reviewed_by` = VALUES(`reviewed_by`), `reviewed_at` = CURRENT_TIMESTAMP"
+                    )->execute([
+                        ':homework_id' => $homeworkId,
+                        ':student_id' => $studentId,
+                        ':status' => $status,
+                        ':reviewed_by' => $tUser,
+                    ]);
+                    stavoWriteAuditLog($db, $tUser, 'homework.review', 'homework', $homeworkId, $studentId . ' · ' . $status);
+                    header('Location: teachers.php?homework_reviewed=1#homework-review');
+                    exit;
+                }
+            }
+        } elseif ($action === 'save_paper_excuse') {
+            if (!$excusesManage) {
+                $errors[] = 'Keine Berechtigung zum Erfassen einer Papierentschuldigung.';
+            } else {
+                $studentId = is_string($_POST['student_id'] ?? null) ? trim($_POST['student_id']) : '';
+                $startDate = is_string($_POST['start_date'] ?? null) ? trim($_POST['start_date']) : '';
+                $endDate = is_string($_POST['end_date'] ?? null) ? trim($_POST['end_date']) : '';
+                $allDay = ($_POST['all_day'] ?? '') === '1';
+                $periodStart = $allDay ? 1 : teacherIntegerValue($_POST['period_start'] ?? null);
+                $periodEnd = $allDay ? 9 : teacherIntegerValue($_POST['period_end'] ?? null);
+                $reason = is_string($_POST['reason'] ?? null) ? trim($_POST['reason']) : '';
+                $validDates = preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate) === 1
+                    && preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate) === 1;
+                if ($validDates) {
+                    [$startYear, $startMonth, $startDay] = array_map('intval', explode('-', $startDate));
+                    [$endYear, $endMonth, $endDay] = array_map('intval', explode('-', $endDate));
+                    $validDates = checkdate($startMonth, $startDay, $startYear)
+                        && checkdate($endMonth, $endDay, $endYear)
+                        && $startDate <= $endDate
+                        && (strtotime($endDate) - strtotime($startDate)) <= 366 * 86400;
+                }
+                if (
+                    !$validDates || $periodStart === false || $periodEnd === false
+                    || $periodStart < 1 || $periodEnd > 9 || $periodStart > $periodEnd
+                    || mb_strlen($reason, 'UTF-8') > 2000
+                    || !teacherMayManageStudent($db, $tUser, $studentId)
+                ) {
+                    $errors[] = 'Bitte prüfe Schülerzuordnung, Zeitraum und Stunden der Papierentschuldigung.';
+                } else {
+                    $excuseId = 'exc_' . bin2hex(random_bytes(8));
+                    $db->prepare(
+                        "INSERT INTO `stavo_excuses`
+                         (`id`, `student_id`, `start_date`, `end_date`, `all_day`, `period_start`, `period_end`,
+                          `reason`, `source`, `status`, `submitted_by`, `reviewed_by`, `reviewed_at`)
+                         VALUES (:id, :student_id, :start_date, :end_date, :all_day, :period_start, :period_end,
+                          :reason, 'paper', 'accepted', :submitted_by, :reviewed_by, CURRENT_TIMESTAMP)"
+                    )->execute([
+                        ':id' => $excuseId,
+                        ':student_id' => $studentId,
+                        ':start_date' => $startDate,
+                        ':end_date' => $endDate,
+                        ':all_day' => $allDay ? 1 : 0,
+                        ':period_start' => $allDay ? 1 : $periodStart,
+                        ':period_end' => $allDay ? 9 : $periodEnd,
+                        ':reason' => $reason,
+                        ':submitted_by' => $tUser,
+                        ':reviewed_by' => $tUser,
+                    ]);
+                    stavoWriteAuditLog($db, $tUser, 'excuse.paper_record', 'excuse', $excuseId, $studentId);
+                    header('Location: teachers.php?paper_excuse_saved=1#excuses');
+                    exit;
+                }
+            }
+        } elseif ($action === 'review_excuse') {
+            if (!$excusesManage) {
+                $errors[] = 'Keine Berechtigung zum Bearbeiten von Entschuldigungen.';
+            } else {
+                $excuseId = is_string($_POST['excuse_id'] ?? null) ? trim($_POST['excuse_id']) : '';
+                $status = is_string($_POST['excuse_status'] ?? null) ? trim($_POST['excuse_status']) : '';
+                $excuseStmt = $db->prepare(
+                    "SELECT `student_id` FROM `stavo_excuses` WHERE `id` = :id AND `status` = 'pending' LIMIT 1"
+                );
+                $excuseStmt->execute([':id' => $excuseId]);
+                $studentId = $excuseStmt->fetchColumn();
+                if (
+                    !is_string($studentId) || !in_array($status, ['accepted', 'rejected'], true)
+                    || !teacherMayManageStudent($db, $tUser, $studentId)
+                ) {
+                    $errors[] = 'Diese offene Entschuldigung kann von deinem Konto nicht bearbeitet werden.';
+                } else {
+                    $db->prepare(
+                        "UPDATE `stavo_excuses`
+                         SET `status` = :status, `reviewed_by` = :reviewed_by, `reviewed_at` = CURRENT_TIMESTAMP
+                         WHERE `id` = :id AND `status` = 'pending'"
+                    )->execute([':status' => $status, ':reviewed_by' => $tUser, ':id' => $excuseId]);
+                    stavoWriteAuditLog($db, $tUser, 'excuse.review', 'excuse', $excuseId, $status);
+                    header('Location: teachers.php?excuse_reviewed=1#excuses');
+                    exit;
+                }
+            }
+        }
+    }
+}
+
+$attendanceSaved = ($_GET['attendance_saved'] ?? '') === '1';
+if ($attendanceSaved) {
+    $notices[] = 'Die Anwesenheit wurde für alle Schüler:innen der Stunde gespeichert.';
+}
+if (($_GET['homework_reviewed'] ?? '') === '1') {
+    $notices[] = 'Die Hausaufgabenkontrolle wurde gespeichert.';
+}
+if (($_GET['paper_excuse_saved'] ?? '') === '1') {
+    $notices[] = 'Die Papierentschuldigung wurde als geprüft eingetragen.';
+}
+if (($_GET['excuse_reviewed'] ?? '') === '1') {
+    $notices[] = 'Die Entschuldigung wurde bearbeitet.';
+}
+
 $homeworkStatus = is_string($_GET['homework_status'] ?? null) ? $_GET['homework_status'] : '';
 if ($homeworkStatus === 'saved') {
     $notices[] = 'Hausaufgabe wurde der Stunde zugeordnet und für die Klasse veröffentlicht.';
@@ -408,6 +734,7 @@ if ($homeworkStatus === 'saved') {
 $homeworkClasses = [];
 $homeworkLessons = [];
 $myHomework = [];
+$homeworkReviewAssignments = [];
 $homeworkFilterDate = is_string($_POST['homework_date'] ?? null)
     ? trim($_POST['homework_date'])
     : (is_string($_GET['homework_date'] ?? null) ? trim($_GET['homework_date']) : date('Y-m-d'));
@@ -454,6 +781,195 @@ if ($homeworkManage) {
     );
     $myHomeworkStmt->execute([':teacher_user' => $tUser]);
     $myHomework = $myHomeworkStmt->fetchAll();
+}
+
+$attendanceDate = is_string($_POST['attendance_date'] ?? null)
+    ? trim($_POST['attendance_date'])
+    : (is_string($_GET['attendance_date'] ?? null) ? trim($_GET['attendance_date']) : date('Y-m-d'));
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $attendanceDate)) {
+    $attendanceDate = date('Y-m-d');
+}
+[$attendanceYear, $attendanceMonth, $attendanceDay] = array_map('intval', explode('-', $attendanceDate));
+if (!checkdate($attendanceMonth, $attendanceDay, $attendanceYear) || $attendanceDate > date('Y-m-d')) {
+    $attendanceDate = date('Y-m-d');
+}
+$attendanceClasses = [];
+$attendanceClass = is_string($_POST['attendance_class'] ?? null)
+    ? trim($_POST['attendance_class'])
+    : (is_string($_GET['attendance_class'] ?? null) ? trim($_GET['attendance_class']) : '');
+$attendancePeriods = [];
+$attendancePeriod = teacherIntegerValue($_POST['attendance_period'] ?? ($_GET['attendance_period'] ?? null));
+$attendanceRoster = [];
+$attendanceSavedRows = [];
+$attendanceExcuseStatus = [];
+$paperExcuseStudents = [];
+$pendingExcuses = [];
+$homeworkReviewAssignments = [];
+if ($tUser !== null && $attendanceManage) {
+    $attendanceClassStmt = $db->prepare(
+        "SELECT DISTINCT `class_name` FROM `stavo_timetable_entries`
+         WHERE LOWER(`teacher_user`) = :teacher_user
+         UNION
+         SELECT DISTINCT `class_name` FROM `stavo_substitutions`
+         WHERE LOWER(`teacher_user`) = :substitute_user
+           AND `substitute_date` = :substitute_date AND `status` = 'changed'
+         ORDER BY `class_name`"
+    );
+    $attendanceClassStmt->execute([
+        ':teacher_user' => $tUser,
+        ':substitute_user' => $tUser,
+        ':substitute_date' => $attendanceDate,
+    ]);
+    $classCandidates = array_map('strval', $attendanceClassStmt->fetchAll(PDO::FETCH_COLUMN));
+    $attendanceLessonsByClass = [];
+    foreach ($classCandidates as $classCandidate) {
+        $candidatePeriods = teacherAssignedLessonPeriods(
+            teacherHomeworkLessons($db, $tUser, $classCandidate, $attendanceDate, true)
+        );
+        if ($candidatePeriods !== []) {
+            $attendanceClasses[] = $classCandidate;
+            $attendanceLessonsByClass[$classCandidate] = $candidatePeriods;
+        }
+    }
+    if (!in_array($attendanceClass, $attendanceClasses, true)) {
+        $attendanceClass = (string) ($attendanceClasses[0] ?? '');
+    }
+    if ($attendanceClass !== '') {
+        $attendancePeriods = $attendanceLessonsByClass[$attendanceClass] ?? [];
+    }
+    if ($attendancePeriod === false || !in_array((int) $attendancePeriod, array_column($attendancePeriods, 'period_number'), true)) {
+        $attendancePeriod = isset($attendancePeriods[0]) ? (int) $attendancePeriods[0]['period_number'] : 0;
+    }
+    if ($attendanceClass !== '' && $attendancePeriod > 0) {
+        $rosterStmt = $db->prepare(
+            "SELECT `id`, `display_name` FROM `stavo_students`
+             WHERE `active` = 1 AND `class_label` = :class_name
+             ORDER BY `display_name`, `id`"
+        );
+        $rosterStmt->execute([':class_name' => $attendanceClass]);
+        $attendanceRoster = $rosterStmt->fetchAll();
+        $savedAttendanceStmt = $db->prepare(
+            "SELECT `student_id`, `status`, `late_minutes`, `excuse_required`
+             FROM `stavo_attendance`
+             WHERE `attendance_date` = :attendance_date
+               AND `class_name` = :class_name AND `period_number` = :period_number"
+        );
+        $savedAttendanceStmt->execute([
+            ':attendance_date' => $attendanceDate,
+            ':class_name' => $attendanceClass,
+            ':period_number' => $attendancePeriod,
+        ]);
+        foreach ($savedAttendanceStmt->fetchAll() as $row) {
+            $attendanceSavedRows[(string) $row['student_id']] = $row;
+        }
+        if ($attendanceRoster !== []) {
+            $studentIds = array_map(static fn(array $student): string => (string) $student['id'], $attendanceRoster);
+            $placeholders = implode(',', array_fill(0, count($studentIds), '?'));
+            $excuseStmt = $db->prepare(
+                "SELECT `student_id`, `start_date`, `end_date`, `all_day`, `period_start`, `period_end`, `status`
+                 FROM `stavo_excuses`
+                 WHERE `student_id` IN ({$placeholders})
+                   AND `start_date` <= ? AND `end_date` >= ? AND `status` IN ('pending', 'accepted', 'rejected')"
+            );
+            $excuseStmt->execute(array_merge($studentIds, [$attendanceDate, $attendanceDate]));
+            $priority = ['rejected' => 1, 'pending' => 2, 'accepted' => 3];
+            foreach ($excuseStmt->fetchAll() as $excuse) {
+                $coversPeriod = (int) $excuse['all_day'] === 1
+                    || ((int) $excuse['period_start'] <= $attendancePeriod && (int) $excuse['period_end'] >= $attendancePeriod);
+                $studentId = (string) $excuse['student_id'];
+                $status = (string) $excuse['status'];
+                if ($coversPeriod && (!isset($attendanceExcuseStatus[$studentId])
+                    || $priority[$status] > $priority[$attendanceExcuseStatus[$studentId]])) {
+                    $attendanceExcuseStatus[$studentId] = $status;
+                }
+            }
+        }
+    }
+}
+
+if ($tUser !== null && $excusesManage) {
+    $paperStudentsStmt = $db->prepare(
+        "SELECT DISTINCT s.`id`, s.`display_name`, s.`class_label`
+         FROM `stavo_students` s
+         WHERE s.`active` = 1 AND (
+           EXISTS (
+             SELECT 1 FROM `stavo_timetable_entries` t
+             WHERE t.`class_name` = s.`class_label` AND LOWER(t.`teacher_user`) = :teacher_schedule
+           )
+           OR EXISTS (
+             SELECT 1 FROM `stavo_substitutions` sub
+             WHERE sub.`class_name` = s.`class_label`
+               AND LOWER(sub.`teacher_user`) = :teacher_substitution
+               AND sub.`substitute_date` BETWEEN DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+                   AND DATE_ADD(CURDATE(), INTERVAL 180 DAY)
+               AND sub.`status` = 'changed'
+           )
+         )
+         ORDER BY s.`class_label`, s.`display_name`"
+    );
+    $paperStudentsStmt->execute([
+        ':teacher_schedule' => $tUser,
+        ':teacher_substitution' => $tUser,
+    ]);
+    $paperExcuseStudents = $paperStudentsStmt->fetchAll();
+
+    $pendingExcuseStmt = $db->prepare(
+        "SELECT e.*, s.`display_name`, s.`class_label`
+         FROM `stavo_excuses` e
+         INNER JOIN `stavo_students` s ON s.`id` = e.`student_id` AND s.`active` = 1
+         WHERE e.`status` = 'pending' AND (
+           EXISTS (
+             SELECT 1 FROM `stavo_timetable_entries` t
+             WHERE t.`class_name` = s.`class_label` AND LOWER(t.`teacher_user`) = :teacher_schedule
+           )
+           OR EXISTS (
+             SELECT 1 FROM `stavo_substitutions` sub
+             WHERE sub.`class_name` = s.`class_label`
+               AND LOWER(sub.`teacher_user`) = :teacher_substitution
+               AND sub.`substitute_date` BETWEEN DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+                   AND DATE_ADD(CURDATE(), INTERVAL 180 DAY)
+               AND sub.`status` = 'changed'
+           )
+         )
+         ORDER BY e.`start_date`, s.`class_label`, s.`display_name`
+         LIMIT 50"
+    );
+    $pendingExcuseStmt->execute([
+        ':teacher_schedule' => $tUser,
+        ':teacher_substitution' => $tUser,
+    ]);
+    $pendingExcuses = $pendingExcuseStmt->fetchAll();
+}
+
+if ($tUser !== null && $homeworkReview) {
+    $reviewAssignmentsStmt = $db->prepare(
+        "SELECT * FROM `stavo_homework`
+         WHERE LOWER(`teacher_user`) = :teacher_user AND `lesson_date` < CURDATE()
+         ORDER BY `lesson_date` DESC, `period_number` DESC
+         LIMIT 12"
+    );
+    $reviewAssignmentsStmt->execute([':teacher_user' => $tUser]);
+    $homeworkReviewAssignments = $reviewAssignmentsStmt->fetchAll();
+    foreach ($homeworkReviewAssignments as &$assignment) {
+        $reviewRowsStmt = $db->prepare(
+            "SELECT s.`id` AS student_id, s.`display_name`, sub.`submitted_at`,
+                    review.`status` AS review_status
+             FROM `stavo_students` s
+             LEFT JOIN `stavo_homework_submissions` sub
+               ON sub.`homework_id` = :submission_homework_id AND sub.`student_id` = s.`id`
+             LEFT JOIN `stavo_homework_reviews` review
+               ON review.`homework_id` = :review_homework_id AND review.`student_id` = s.`id`
+             WHERE s.`active` = 1 AND s.`class_label` = :class_name
+             ORDER BY s.`display_name`, s.`id`"
+        );
+        $reviewRowsStmt->execute([
+            ':submission_homework_id' => $assignment['id'],
+            ':review_homework_id' => $assignment['id'],
+            ':class_name' => $assignment['class_name'],
+        ]);
+        $assignment['students'] = $reviewRowsStmt->fetchAll();
+    }
+    unset($assignment);
 }
 
 $qForm = $disambiguationPrompt['form_data'] ?? [
@@ -531,6 +1047,16 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
       padding: 22px;
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
     }
+    .t-attendance-row {
+      display: grid;
+      grid-template-columns: minmax(140px, 1fr) minmax(160px, .8fr) minmax(120px, .5fr);
+      gap: 10px;
+      align-items: center;
+    }
+    @media (max-width: 680px) {
+      .t-attendance-row { grid-template-columns: 1fr 1fr; }
+      .t-attendance-row > strong { grid-column: 1 / -1; }
+    }
   </style>
 </head>
 <body>
@@ -540,7 +1066,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
       <span class="brand-mark" aria-hidden="true">S</span>
       <span>
         STAVO · Lehrkräfte
-        <span class="brand-sub">Pausenplan &amp; Klassenbuch</span>
+        <span class="brand-sub">Unterricht, Anwesenheit &amp; Hausaufgaben</span>
       </span>
     </a>
     <nav aria-label="Navigation">
@@ -833,6 +1359,199 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
         <?php endif; ?>
       </section>
     <?php endif; ?>
+
+    <?php if ($homeworkReview): ?>
+      <section id="homework-review" class="surface" style="margin-top:18px;">
+        <h2 style="margin:0 0 6px; font-size:1.2rem; color:var(--stavo-plum);">Hausaufgaben am Folgetag kontrollieren</h2>
+        <p style="margin:0 0 12px; color:var(--stavo-muted); font-size:0.9rem;">Markiere je Schüler:in, ob die Aufgabe vorgelegt wurde oder fehlt. Eingereichte Fotos kannst du hier öffnen.</p>
+        <?php if ($homeworkReviewAssignments === []): ?>
+          <p style="margin:0; color:var(--stavo-muted);">Es gibt keine älteren Hausaufgaben, die kontrolliert werden können.</p>
+        <?php else: ?>
+          <?php foreach ($homeworkReviewAssignments as $assignment): ?>
+            <article class="event-card">
+              <div class="event-top">
+                <strong><?= th((string) $assignment['class_name']) ?> · <?= th((string) $assignment['subject']) ?> · <?= th((string) $assignment['title']) ?></strong>
+                <small><?= th((string) $assignment['lesson_date']) ?> · <?= (int) $assignment['period_number'] ?>. Stunde</small>
+              </div>
+              <?php foreach ($assignment['students'] as $studentRow): ?>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid rgba(95,65,112,.14);">
+                  <div>
+                    <strong><?= th((string) $studentRow['display_name']) ?></strong>
+                    <?php if ($studentRow['submitted_at'] !== null): ?>
+                      <div style="font-size:.84rem;color:var(--stavo-muted);">
+                        Foto abgegeben: <?= th((string) $studentRow['submitted_at']) ?>
+                        · <a href="homework_photo.php?homework_id=<?= rawurlencode((string) $assignment['id']) ?>&amp;student_id=<?= rawurlencode((string) $studentRow['student_id']) ?>" target="_blank" rel="noopener">Foto ansehen</a>
+                      </div>
+                    <?php else: ?>
+                      <div style="font-size:.84rem;color:var(--stavo-muted);">Kein Foto eingereicht</div>
+                    <?php endif; ?>
+                  </div>
+                  <form method="post" style="display:flex;gap:6px;align-items:center;">
+                    <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
+                    <input type="hidden" name="action" value="review_homework">
+                    <input type="hidden" name="homework_id" value="<?= th((string) $assignment['id']) ?>">
+                    <input type="hidden" name="student_id" value="<?= th((string) $studentRow['student_id']) ?>">
+                    <select name="review_status" aria-label="Hausaufgabenstatus" required>
+                      <option value="" <?= $studentRow['review_status'] === null ? 'selected' : '' ?>>Status wählen</option>
+                      <option value="present" <?= $studentRow['review_status'] === 'present' ? 'selected' : '' ?>>Vorgelegt</option>
+                      <option value="missing" <?= $studentRow['review_status'] === 'missing' ? 'selected' : '' ?>>Fehlt</option>
+                    </select>
+                    <button class="btn" type="submit">Speichern</button>
+                  </form>
+                </div>
+              <?php endforeach; ?>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </section>
+    <?php endif; ?>
+
+    <?php if ($attendanceManage): ?>
+      <section id="attendance" class="surface" style="margin-top:18px;">
+        <h2 style="margin:0 0 6px; font-size:1.2rem; color:var(--stavo-plum);">Stundenweise Anwesenheit</h2>
+        <p style="margin:0 0 14px;color:var(--stavo-muted);font-size:.9rem;">Erfasse für jede Unterrichtsstunde den Status. Bei Abwesenheit oder mehr als 20 Minuten Verspätung wird eine Entschuldigung benötigt.</p>
+        <?php if ($attendanceClasses === []): ?>
+          <div class="notice">Deinem Konto ist für dieses Datum keine Klasse im Stunden- oder Vertretungsplan zugeteilt.</div>
+        <?php else: ?>
+          <form method="get" class="grid-3" style="align-items:end;margin-bottom:14px;">
+            <div class="t-field">
+              <label for="attendance_date_filter">Datum</label>
+              <input id="attendance_date_filter" name="attendance_date" type="date" max="<?= th(date('Y-m-d')) ?>" value="<?= th($attendanceDate) ?>" required>
+            </div>
+            <div class="t-field">
+              <label for="attendance_class_filter">Klasse</label>
+              <select id="attendance_class_filter" name="attendance_class">
+                <?php foreach ($attendanceClasses as $className): ?>
+                  <option value="<?= th($className) ?>" <?= $attendanceClass === $className ? 'selected' : '' ?>><?= th($className) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="t-field">
+              <label for="attendance_period_filter">Stunde</label>
+              <select id="attendance_period_filter" name="attendance_period">
+                <?php foreach ($attendancePeriods as $periodInfo): ?>
+                  <option value="<?= (int) $periodInfo['period_number'] ?>" <?= (int) $attendancePeriod === (int) $periodInfo['period_number'] ? 'selected' : '' ?>>
+                    <?= (int) $periodInfo['period_number'] ?>. Stunde<?= (string) $periodInfo['subject'] !== '' ? ' · ' . th((string) $periodInfo['subject']) : '' ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div><button class="btn" type="submit">Stunde laden</button></div>
+          </form>
+          <?php if ($attendanceRoster === []): ?>
+            <p style="color:var(--stavo-muted);">Für diese Klasse sind keine aktiven Schülerprofile hinterlegt.</p>
+          <?php else: ?>
+            <form method="post">
+              <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
+              <input type="hidden" name="action" value="save_attendance">
+              <input type="hidden" name="attendance_date" value="<?= th($attendanceDate) ?>">
+              <input type="hidden" name="attendance_class" value="<?= th($attendanceClass) ?>">
+              <input type="hidden" name="attendance_period" value="<?= (int) $attendancePeriod ?>">
+              <div style="display:grid;gap:8px;">
+                <?php foreach ($attendanceRoster as $studentRow):
+                    $studentId = (string) $studentRow['id'];
+                    $savedRow = $attendanceSavedRows[$studentId] ?? [];
+                    $postedRow = is_array($_POST['attendance'][$studentId] ?? null) ? $_POST['attendance'][$studentId] : [];
+                    $selectedStatus = is_string($postedRow['status'] ?? null)
+                        ? $postedRow['status']
+                        : (string) ($savedRow['status'] ?? '');
+                    $lateMinutesValue = is_string($postedRow['late_minutes'] ?? null)
+                        ? $postedRow['late_minutes']
+                        : (string) ($savedRow['late_minutes'] ?? '');
+                    $excuseState = $attendanceExcuseStatus[$studentId] ?? '';
+                    $needsExcuse = (int) ($savedRow['excuse_required'] ?? 0) === 1;
+                ?>
+                  <div class="event-card t-attendance-row">
+                    <strong><?= th((string) $studentRow['display_name']) ?></strong>
+                    <select name="attendance[<?= th($studentId) ?>][status]" required aria-label="Anwesenheit für <?= th((string) $studentRow['display_name']) ?>">
+                      <option value="">Status wählen</option>
+                      <option value="present" <?= $selectedStatus === 'present' ? 'selected' : '' ?>>Da</option>
+                      <option value="absent" <?= $selectedStatus === 'absent' ? 'selected' : '' ?>>Nicht da</option>
+                      <option value="late" <?= $selectedStatus === 'late' ? 'selected' : '' ?>>Verspätet</option>
+                    </select>
+                    <label style="font-size:.84rem;">Min. zu spät
+                      <input type="number" min="1" max="600" name="attendance[<?= th($studentId) ?>][late_minutes]" value="<?= th($lateMinutesValue) ?>" style="width:76px;">
+                    </label>
+                    <?php if ($needsExcuse || $excuseState !== ''): ?>
+                      <small style="grid-column:1/-1;color:var(--stavo-wine);">
+                        <?= $excuseState === 'accepted' ? 'Entschuldigung anerkannt' : ($excuseState === 'pending' ? 'Entschuldigung eingereicht – Prüfung offen' : ($excuseState === 'rejected' ? 'Entschuldigung abgelehnt – bitte klären' : 'Entschuldigung erforderlich')) ?>
+                      </small>
+                    <?php endif; ?>
+                  </div>
+                <?php endforeach; ?>
+              </div>
+              <button class="btn" style="margin-top:12px;background:var(--stavo-wine);color:#fff;" type="submit">Anwesenheit für diese Stunde speichern</button>
+            </form>
+          <?php endif; ?>
+        <?php endif; ?>
+      </section>
+    <?php endif; ?>
+
+    <?php if ($excusesManage): ?>
+      <section id="excuses" class="surface" style="margin-top:18px;">
+        <h2 style="margin:0 0 6px;font-size:1.2rem;color:var(--stavo-plum);">Entschuldigungen</h2>
+        <p style="margin:0 0 14px;color:var(--stavo-muted);font-size:.9rem;">Online eingereichte Entschuldigungen prüfen oder eine auf Papier abgegebene Entschuldigung direkt als geprüft eintragen.</p>
+        <h3 style="font-size:1rem;">Papierentschuldigung eintragen</h3>
+        <?php if ($paperExcuseStudents === []): ?>
+          <p style="color:var(--stavo-muted);">Deinem Konto sind keine Schüler:innen aus zugeordneten Klassen hinterlegt.</p>
+        <?php else: ?>
+          <form method="post" class="grid-3" style="align-items:end;">
+            <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
+            <input type="hidden" name="action" value="save_paper_excuse">
+            <div class="t-field">
+              <label for="paper_excuse_student">Schüler:in</label>
+              <select id="paper_excuse_student" name="student_id" required>
+                <?php foreach ($paperExcuseStudents as $studentRow): ?>
+                  <option value="<?= th((string) $studentRow['id']) ?>"><?= th((string) $studentRow['display_name']) ?> · <?= th((string) $studentRow['class_label']) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="t-field"><label for="paper_excuse_start">Von Datum</label><input id="paper_excuse_start" name="start_date" type="date" required></div>
+            <div class="t-field"><label for="paper_excuse_end">Bis Datum</label><input id="paper_excuse_end" name="end_date" type="date" required></div>
+            <div class="t-field"><label for="paper_period_start">Erste Stunde</label><select id="paper_period_start" name="period_start"><?php for ($period = 1; $period <= 9; $period++): ?><option value="<?= $period ?>"><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+            <div class="t-field"><label for="paper_period_end">Letzte Stunde</label><select id="paper_period_end" name="period_end"><?php for ($period = 1; $period <= 9; $period++): ?><option value="<?= $period ?>" <?= $period === 9 ? 'selected' : '' ?>><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+            <label><input type="checkbox" name="all_day" value="1" id="paper_all_day"> Ganzer Tag / ganzer Zeitraum</label>
+            <div class="t-field" style="grid-column:1/-1;"><label for="paper_excuse_reason">Hinweis (optional, keine Diagnose nötig)</label><input id="paper_excuse_reason" name="reason" type="text" maxlength="2000"></div>
+            <button class="btn" type="submit">Papierentschuldigung erfassen</button>
+          </form>
+        <?php endif; ?>
+        <h3 style="font-size:1rem;margin-top:22px;">Offene Online-Entschuldigungen</h3>
+        <?php if ($pendingExcuses === []): ?>
+          <p style="color:var(--stavo-muted);">Keine offenen Entschuldigungen für deine zugeordneten Klassen.</p>
+        <?php else: ?>
+          <?php foreach ($pendingExcuses as $excuse): ?>
+            <article class="event-card">
+              <div class="event-top"><strong><?= th((string) $excuse['display_name']) ?> · <?= th((string) $excuse['class_label']) ?></strong><small><?= th((string) $excuse['start_date']) ?> bis <?= th((string) $excuse['end_date']) ?></small></div>
+              <div><?= (int) $excuse['all_day'] === 1 ? 'Ganzer Tag' : (int) $excuse['period_start'] . '.–' . (int) $excuse['period_end'] . '. Stunde' ?></div>
+              <?php if ((string) $excuse['reason'] !== ''): ?><div style="margin-top:4px;"><?= th((string) $excuse['reason']) ?></div><?php endif; ?>
+              <div style="font-size:.84rem;color:var(--stavo-muted);">Eingereicht von <?= th((string) $excuse['submitted_by']) ?> · <?= th((string) $excuse['created_at']) ?></div>
+              <form method="post" style="display:flex;gap:8px;margin-top:8px;">
+                <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
+                <input type="hidden" name="action" value="review_excuse">
+                <input type="hidden" name="excuse_id" value="<?= th((string) $excuse['id']) ?>">
+                <button class="btn" name="excuse_status" value="accepted" type="submit">Anerkennen</button>
+                <button class="btn" name="excuse_status" value="rejected" type="submit">Ablehnen</button>
+              </form>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </section>
+      <script>
+        (function () {
+          const toggle = document.getElementById('paper_all_day');
+          const start = document.getElementById('paper_period_start');
+          const end = document.getElementById('paper_period_end');
+          if (!toggle || !start || !end) return;
+          function syncPeriods() {
+            start.disabled = toggle.checked;
+            end.disabled = toggle.checked;
+          }
+          toggle.addEventListener('change', syncPeriods);
+          syncPeriods();
+        })();
+      </script>
+    <?php endif; ?>
+
   <?php endif; ?>
 
   <?php if ($disambiguationPrompt !== null && $tUser !== null):

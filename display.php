@@ -94,20 +94,45 @@ $schoolLogoImg = resolveSafeDisplayImage((string) ($settings['school_logo_path']
 $showOwnLogo = ($logoMode === 'both' || $logoMode === 'own') && $ownLogoImg !== null;
 $showSchoolLogo = ($logoMode === 'both' || $logoMode === 'school') && $schoolLogoImg !== null;
 
-$announcement = array_merge([
-    'enabled' => false,
-    'level' => 'info',
-    'title' => '',
-    'text' => '',
-], $metaMap['announcement'] ?? []);
-
-$hasAnnouncement = !empty($announcement['enabled']) && (trim((string) $announcement['title']) !== '' || trim((string) $announcement['text']) !== '');
-$tickerText = '';
-if ($hasAnnouncement) {
-    $tTitle = trim((string) $announcement['title']);
-    $tBody = preg_replace('/\s+/', ' ', trim((string) $announcement['text'])) ?? '';
-    $tickerText = ($tTitle !== '' ? $tTitle . ': ' : '') . $tBody;
+$announcementData = $metaMap['announcement'] ?? [];
+$announcements = [];
+if (isset($announcementData['announcements']) && is_array($announcementData['announcements'])) {
+    foreach ($announcementData['announcements'] as $item) {
+        if (is_array($item)) {
+            $announcements[] = array_merge([
+                'enabled' => false,
+                'level' => 'info',
+                'title' => '',
+                'text' => '',
+            ], $item);
+        }
+    }
 }
+if ($announcements === []) {
+    $announcements[] = array_merge([
+        'enabled' => false,
+        'level' => 'info',
+        'title' => '',
+        'text' => '',
+    ], $announcementData);
+}
+
+$activeAnnouncements = [];
+$tickerTexts = [];
+foreach ($announcements as $announcement) {
+    $title = trim((string) ($announcement['title'] ?? ''));
+    $body = preg_replace('/\s+/', ' ', trim((string) ($announcement['text'] ?? ''))) ?? '';
+    if (!empty($announcement['enabled']) && ($title !== '' || $body !== '')) {
+        $level = in_array((string) ($announcement['level'] ?? 'info'), ['info', 'warning', 'urgent'], true)
+            ? (string) $announcement['level']
+            : 'info';
+        $activeAnnouncements[] = array_merge($announcement, ['level' => $level, 'title' => $title, 'text' => $body]);
+        $tickerTexts[] = ($title !== '' ? $title . ': ' : '') . $body;
+    }
+}
+
+$hasAnnouncement = count($activeAnnouncements) > 0;
+$tickerText = implode('  •  ', $tickerTexts);
 
 $tickerEnabled = !empty($displayConfig['ticker_enabled']);
 $tickerSpeedSec = max(6, min(120, (int) ($displayConfig['ticker_speed'] ?? 24)));
@@ -384,10 +409,15 @@ foreach ($slides as $sl) {
       border-top: 2px solid rgba(255,255,255,0.16);
       padding: 0;
       font-size: 0.95rem;
-      max-width: 100%;
+      width: 100vw;
+      max-width: none;
+      margin-left: calc(50% - 50vw);
+      margin-right: calc(50% - 50vw);
       overflow-x: clip;
     }
     .kiosk-ticker-bar {
+      width: 100vw;
+      max-width: none;
       display: flex;
       align-items: stretch;
       min-height: 48px;
@@ -584,9 +614,14 @@ foreach ($slides as $sl) {
 
 <footer class="kiosk-footer">
   <?php if ($hasAnnouncement && $tickerEnabled):
-      $annLevel = in_array($announcement['level'] ?? 'info', ['info', 'warning', 'urgent'], true)
-          ? (string) $announcement['level']
-          : 'info';
+      $annLevel = 'info';
+      foreach ($activeAnnouncements as $activeAnnouncement) {
+          if ($activeAnnouncement['level'] === 'urgent') {
+              $annLevel = 'urgent';
+          } elseif ($activeAnnouncement['level'] === 'warning' && $annLevel !== 'urgent') {
+              $annLevel = 'warning';
+          }
+      }
       $badgeLabel = $annLevel === 'urgent' ? 'WICHTIG' : ($annLevel === 'warning' ? 'HINWEIS' : 'INFO');
   ?>
     <div id="kioskTickerBar" class="kiosk-ticker-bar kiosk-ticker-bar--<?= dh($annLevel) ?>" role="marquee" aria-label="Ankündigung">

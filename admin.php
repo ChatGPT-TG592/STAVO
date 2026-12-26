@@ -227,16 +227,36 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!$canManageSystem) {
                     $errors[] = 'Keine Berechtigung zum Ändern der Sonderankündigung.';
                 } else {
-                    setMeta('announcement', [
-                        'enabled' => !empty($_POST['ann_enabled']),
-                        'level' => in_array($_POST['ann_level'] ?? '', ['info', 'warning', 'urgent'], true) ? $_POST['ann_level'] : 'info',
-                        'title' => trim((string) ($_POST['ann_title'] ?? '')),
-                        'text' => trim((string) ($_POST['ann_text'] ?? '')),
-                        'cta_label' => trim((string) ($_POST['ann_cta_label'] ?? '')),
-                        'cta_url' => trim((string) ($_POST['ann_cta_url'] ?? '')),
-                    ]);
+                    $announcementIds = is_array($_POST['ann_id'] ?? null) ? $_POST['ann_id'] : [];
+                    $announcementEnabled = is_array($_POST['ann_enabled'] ?? null) ? $_POST['ann_enabled'] : [];
+                    $announcementLevels = is_array($_POST['ann_level'] ?? null) ? $_POST['ann_level'] : [];
+                    $announcementTitles = is_array($_POST['ann_title'] ?? null) ? $_POST['ann_title'] : [];
+                    $announcementTexts = is_array($_POST['ann_text'] ?? null) ? $_POST['ann_text'] : [];
+                    $announcementCtaLabels = is_array($_POST['ann_cta_label'] ?? null) ? $_POST['ann_cta_label'] : [];
+                    $announcementCtaUrls = is_array($_POST['ann_cta_url'] ?? null) ? $_POST['ann_cta_url'] : [];
+                    $announcements = [];
+                    $count = max(count($announcementIds), count($announcementLevels), count($announcementTitles), count($announcementTexts), count($announcementCtaLabels), count($announcementCtaUrls));
+                    for ($i = 0; $i < $count; $i++) {
+                        $announcements[] = [
+                            'enabled' => !empty($announcementEnabled[$i]),
+                            'level' => in_array((string) ($announcementLevels[$i] ?? 'info'), ['info', 'warning', 'urgent'], true) ? (string) $announcementLevels[$i] : 'info',
+                            'title' => trim((string) ($announcementTitles[$i] ?? '')),
+                            'text' => trim((string) ($announcementTexts[$i] ?? '')),
+                            'cta_label' => trim((string) ($announcementCtaLabels[$i] ?? '')),
+                            'cta_url' => trim((string) ($announcementCtaUrls[$i] ?? '')),
+                        ];
+                    }
+                    $legacy = $announcements[0] ?? [
+                        'enabled' => false,
+                        'level' => 'info',
+                        'title' => '',
+                        'text' => '',
+                        'cta_label' => '',
+                        'cta_url' => '',
+                    ];
+                    setMeta('announcement', array_merge($legacy, ['announcements' => $announcements]));
                     mosaicWriteAuditLog($db, $currentUser, 'announcement.save', 'meta', 'announcement', 'Sonderankündigung gespeichert');
-                    $notices[] = 'Sonderankündigung gespeichert.';
+                    $notices[] = 'Sonderankündigungen gespeichert.';
                 }
             } elseif ($action === 'delete_announcement') {
                 if (!$canManageSystem) {
@@ -249,6 +269,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         'text' => '',
                         'cta_label' => '',
                         'cta_url' => '',
+                        'announcements' => [],
                     ]);
                     mosaicWriteAuditLog($db, $currentUser, 'announcement.delete', 'meta', 'announcement', 'Sonderankündigung gelöscht');
                     $notices[] = 'Sonderankündigung gelöscht.';
@@ -877,6 +898,31 @@ $announcement = getMeta('announcement', [
     'cta_label' => '',
     'cta_url' => '',
 ]);
+$announcements = [];
+if (isset($announcement['announcements']) && is_array($announcement['announcements'])) {
+    foreach ($announcement['announcements'] as $item) {
+        if (is_array($item)) {
+            $announcements[] = array_merge([
+                'enabled' => false,
+                'level' => 'info',
+                'title' => '',
+                'text' => '',
+                'cta_label' => '',
+                'cta_url' => '',
+            ], $item);
+        }
+    }
+}
+if ($announcements === []) {
+    $announcements[] = array_merge([
+        'enabled' => false,
+        'level' => 'info',
+        'title' => '',
+        'text' => '',
+        'cta_label' => '',
+        'cta_url' => '',
+    ], $announcement);
+}
 
 $events = $db->query("SELECT * FROM `mosaic_events` ORDER BY `event_date` ASC, `start_time` ASC")->fetchAll();
 $blocks = $db->query("SELECT * FROM `mosaic_blocks` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll();
@@ -1851,56 +1897,117 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     <?php elseif ($activeTab === 'announcement'): ?>
       <div class="surface">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
-          <h2 style="margin:0; font-size:1.2rem; color:var(--mosaic-plum);">Sonderankündigung</h2>
+          <h2 style="margin:0; font-size:1.2rem; color:var(--mosaic-plum);">Sonderankündigungen</h2>
           <form method="post" onsubmit="return confirm('Sonderankündigung wirklich löschen und deaktivieren?');">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="announcement">
             <input type="hidden" name="action" value="delete_announcement">
-            <button class="btn btn-sm btn-danger" type="submit">Ankündigung löschen</button>
+            <button class="btn btn-sm btn-danger" type="submit">Alle löschen</button>
           </form>
         </div>
-        <form method="post">
+        <form method="post" id="announcementForm">
           <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
           <input type="hidden" name="tab" value="announcement">
           <input type="hidden" name="action" value="save_announcement">
-
-          <div class="field">
-            <label style="display:inline-flex; align-items:center; gap:8px;">
-              <input type="checkbox" name="ann_enabled" <?= !empty($announcement['enabled']) ? 'checked' : '' ?>>
-              Banner auf der Startseite aktivieren
-            </label>
+          <div id="announcementItems">
+            <?php foreach ($announcements as $i => $item): ?>
+              <div class="surface announcement-item" style="margin:0 0 14px; box-shadow:none;" data-announcement-index="<?= $i ?>">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                  <strong>Ankündigung <?= $i + 1 ?></strong>
+                  <button class="btn btn-sm btn-danger remove-announcement" type="button">Entfernen</button>
+                </div>
+                <input type="hidden" name="ann_id[]" value="<?= $i ?>">
+                <div class="field">
+                  <label style="display:inline-flex; align-items:center; gap:8px;">
+                    <input type="hidden" name="ann_enabled[<?= $i ?>]" value="0">
+                    <input type="checkbox" name="ann_enabled[<?= $i ?>]" value="1" <?= !empty($item['enabled']) ? 'checked' : '' ?>>
+                    Ankündigung aktivieren
+                  </label>
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>Titel</label>
+                    <input name="ann_title[]" type="text" value="<?= h((string) ($item['title'] ?? '')) ?>">
+                  </div>
+                  <div class="field">
+                    <label>Stil</label>
+                    <?php $lvl = (string) ($item['level'] ?? 'info'); ?>
+                    <select name="ann_level[]">
+                      <option value="info" <?= $lvl === 'info' ? 'selected' : '' ?>>Info</option>
+                      <option value="warning" <?= $lvl === 'warning' ? 'selected' : '' ?>>Hinweis</option>
+                      <option value="urgent" <?= $lvl === 'urgent' ? 'selected' : '' ?>>Wichtig</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Text</label>
+                  <textarea name="ann_text[]"><?= h((string) ($item['text'] ?? '')) ?></textarea>
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>Button-Beschriftung (optional)</label>
+                    <input name="ann_cta_label[]" type="text" value="<?= h((string) ($item['cta_label'] ?? '')) ?>">
+                  </div>
+                  <div class="field">
+                    <label>Button-Ziel (optional)</label>
+                    <input name="ann_cta_url[]" type="text" value="<?= h((string) ($item['cta_url'] ?? '')) ?>">
+                  </div>
+                </div>
+              </div>
+            <?php endforeach; ?>
           </div>
-          <div class="grid-2">
-            <div class="field">
-              <label for="ann_title">Titel</label>
-              <input id="ann_title" name="ann_title" type="text" value="<?= h((string) ($announcement['title'] ?? '')) ?>">
-            </div>
-            <div class="field">
-              <label for="ann_level">Stil</label>
-              <?php $lvl = (string) ($announcement['level'] ?? 'info'); ?>
-              <select id="ann_level" name="ann_level">
-                <option value="info" <?= $lvl === 'info' ? 'selected' : '' ?>>Info</option>
-                <option value="warning" <?= $lvl === 'warning' ? 'selected' : '' ?>>Hinweis</option>
-                <option value="urgent" <?= $lvl === 'urgent' ? 'selected' : '' ?>>Wichtig</option>
-              </select>
-            </div>
-          </div>
-          <div class="field">
-            <label for="ann_text">Text</label>
-            <textarea id="ann_text" name="ann_text"><?= h((string) ($announcement['text'] ?? '')) ?></textarea>
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label for="ann_cta_label">Button-Beschriftung (optional)</label>
-              <input id="ann_cta_label" name="ann_cta_label" type="text" value="<?= h((string) ($announcement['cta_label'] ?? '')) ?>">
-            </div>
-            <div class="field">
-              <label for="ann_cta_url">Button-Ziel (optional)</label>
-              <input id="ann_cta_url" name="ann_cta_url" type="text" value="<?= h((string) ($announcement['cta_url'] ?? '')) ?>">
-            </div>
-          </div>
-          <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Ankündigung speichern</button>
+          <button id="addAnnouncement" class="btn" type="button" style="margin-right:8px;">Weitere Ankündigung hinzufügen</button>
+          <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Ankündigungen speichern</button>
         </form>
+        <template id="announcementTemplate">
+          <div class="surface announcement-item" style="margin:0 0 14px; box-shadow:none;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+              <strong class="announcement-number">Ankündigung</strong>
+              <button class="btn btn-sm btn-danger remove-announcement" type="button">Entfernen</button>
+            </div>
+            <input type="hidden" name="ann_id[]" value="">
+            <div class="field"><label style="display:inline-flex; align-items:center; gap:8px;"><input type="checkbox" name="ann_enabled[]" value="1" checked> Ankündigung aktivieren</label></div>
+            <div class="grid-2">
+              <div class="field"><label>Titel</label><input name="ann_title[]" type="text"></div>
+              <div class="field"><label>Stil</label><select name="ann_level[]"><option value="info">Info</option><option value="warning">Hinweis</option><option value="urgent">Wichtig</option></select></div>
+            </div>
+            <div class="field"><label>Text</label><textarea name="ann_text[]"></textarea></div>
+            <div class="grid-2">
+              <div class="field"><label>Button-Beschriftung (optional)</label><input name="ann_cta_label[]" type="text"></div>
+              <div class="field"><label>Button-Ziel (optional)</label><input name="ann_cta_url[]" type="text"></div>
+            </div>
+          </div>
+        </template>
+        <script>
+        (function () {
+          const items = document.getElementById('announcementItems');
+          const template = document.getElementById('announcementTemplate');
+          const addButton = document.getElementById('addAnnouncement');
+          function renumber() {
+            const cards = items.querySelectorAll('.announcement-item');
+            cards.forEach(function (card, i) {
+              const heading = card.querySelector('strong');
+              if (heading) heading.textContent = 'Ankündigung ' + (i + 1);
+              const enabled = card.querySelector('[name^="ann_enabled"]');
+              if (enabled && enabled.name.indexOf('[') === -1) enabled.name = 'ann_enabled[' + i + ']';
+            });
+          }
+          addButton.addEventListener('click', function () {
+            const card = template.content.firstElementChild.cloneNode(true);
+            card.querySelector('[name="ann_id[]"]').value = String(items.children.length);
+            const enabled = card.querySelector('[name="ann_enabled[]"]');
+            enabled.name = 'ann_enabled[' + items.children.length + ']';
+            items.appendChild(card);
+            renumber();
+          });
+          items.addEventListener('click', function (event) {
+            if (event.target.classList.contains('remove-announcement')) {
+              event.target.closest('.announcement-item').remove();
+              renumber();
+            }
+          });
+        })();
+        </script>
       </div>
 
     <?php elseif ($activeTab === 'builder'): ?>

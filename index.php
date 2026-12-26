@@ -128,14 +128,32 @@ $schoolLogoFile = resolveSafeAssetPath((string) ($settings['school_logo_path'] ?
 $showOwnLogo = ($logoMode === 'both' || $logoMode === 'own') && $ownLogoFile !== null;
 $showSchoolLogo = ($logoMode === 'both' || $logoMode === 'school') && $schoolLogoFile !== null;
 
-$announcement = array_merge([
-    'enabled' => false,
-    'level' => 'info',
-    'title' => '',
-    'text' => '',
-    'cta_label' => '',
-    'cta_url' => '',
-], $metaMap['announcement'] ?? []);
+$announcementData = $metaMap['announcement'] ?? [];
+$announcements = [];
+if (isset($announcementData['announcements']) && is_array($announcementData['announcements'])) {
+    foreach ($announcementData['announcements'] as $item) {
+        if (is_array($item)) {
+            $announcements[] = array_merge([
+                'enabled' => false,
+                'level' => 'info',
+                'title' => '',
+                'text' => '',
+                'cta_label' => '',
+                'cta_url' => '',
+            ], $item);
+        }
+    }
+}
+if ($announcements === []) {
+    $announcements[] = array_merge([
+        'enabled' => false,
+        'level' => 'info',
+        'title' => '',
+        'text' => '',
+        'cta_label' => '',
+        'cta_url' => '',
+    ], $announcementData);
+}
 
 $blocks = $db->query(
     "SELECT `id`, `block_type`, `title`, `subtitle`, `body`, `items_json`
@@ -169,7 +187,6 @@ foreach ($events as $ev) {
 
 $p1 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_primary']) ? (string) $settings['accent_primary'] : '#6e1d36';
 $p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) ? (string) $settings['accent_secondary'] : '#36163b';
-$ctaHref = safeUrl((string) ($announcement['cta_url'] ?? ''));
 $faviconPath = $ownLogoFile ?? $schoolLogoFile;
 $socialImage = resolveSocialImage();
 
@@ -266,8 +283,10 @@ if (!empty($a11y['reduced_motion'])) {
 </header>
 
 <main class="container">
-  <?php if (!empty($announcement['enabled']) && ((string) $announcement['title'] !== '' || (string) $announcement['text'] !== '')):
+  <?php foreach ($announcements as $announcement):
+      if (empty($announcement['enabled']) || ((string) $announcement['title'] === '' && (string) $announcement['text'] === '')) continue;
       $lvl = in_array($announcement['level'] ?? '', ['info', 'warning', 'urgent'], true) ? (string) $announcement['level'] : 'info';
+      $ctaHref = safeUrl((string) ($announcement['cta_url'] ?? ''));
   ?>
     <aside class="announcement announcement--<?= h($lvl) ?>" aria-label="Sonderankündigung">
       <div style="min-width:0;">
@@ -282,7 +301,7 @@ if (!empty($a11y['reduced_motion'])) {
         <a class="btn btn-light" href="<?= h($ctaHref) ?>"><?= h((string) $announcement['cta_label']) ?></a>
       <?php endif; ?>
     </aside>
-  <?php endif; ?>
+  <?php endforeach; ?>
 
   <section class="hero">
     <div class="hero-card">

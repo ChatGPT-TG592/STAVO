@@ -9,84 +9,15 @@ if (!ensureMosaicConfiguredOrRenderSetup()) {
 }
 
 $db = mosaicDb();
-mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
 
-function dh(string $v): string
-{
-    return htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-}
+$settings = mosaicGetMetaJson($db, 'settings', [
+    'site_title' => 'Mosaic – Safe Space',
+    'school_line' => 'Carl-Krämer-Realschule Hilchenbach',
+    'accent_primary' => '#6e1d36',
+    'accent_secondary' => '#36163b',
+]);
 
-function getDisplayMeta(PDO $db, string $key, array $default = []): array
-{
-    $stmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = :k LIMIT 1");
-    $stmt->execute([':k' => $key]);
-    $row = $stmt->fetch();
-    if (!$row) {
-        return $default;
-    }
-    $decoded = json_decode((string) $row['meta_value'], true);
-    return is_array($decoded) ? array_merge($default, $decoded) : $default;
-}
-
-function getDisplayActiveAnnouncements(PDO $db): array
-{
-    $rawMulti = getDisplayMeta($db, 'announcements', []);
-    $items = isset($rawMulti['items']) && is_array($rawMulti['items'])
-        ? $rawMulti['items']
-        : (array_is_list($rawMulti) ? $rawMulti : []);
-
-    $active = [];
-    foreach ($items as $row) {
-        if (!is_array($row) || empty($row['enabled'])) {
-            continue;
-        }
-        $title = trim((string) ($row['title'] ?? ''));
-        $text = trim((string) ($row['text'] ?? ''));
-        if ($title === '' && $text === '') {
-            continue;
-        }
-        $active[] = [
-            'level' => in_array((string) ($row['level'] ?? 'info'), ['info', 'warning', 'urgent'], true)
-                ? (string) $row['level'] : 'info',
-            'title' => $title,
-            'text' => $text,
-        ];
-    }
-
-    if (empty($active)) {
-        $legacy = getDisplayMeta($db, 'announcement', []);
-        if (!empty($legacy['enabled'])) {
-            $title = trim((string) ($legacy['title'] ?? ''));
-            $text = trim((string) ($legacy['text'] ?? ''));
-            if ($title !== '' || $text !== '') {
-                $active[] = [
-                    'level' => in_array((string) ($legacy['level'] ?? 'info'), ['info', 'warning', 'urgent'], true)
-                        ? (string) $legacy['level'] : 'info',
-                    'title' => $title,
-                    'text' => $text,
-                ];
-            }
-        }
-    }
-
-    return $active;
-}
-
-function buildDisplayTickerString(array $announcements): string
-{
-    $parts = [];
-    foreach ($announcements as $a) {
-        $t = trim((string) ($a['title'] ?? ''));
-        $b = preg_replace('/\s+/', ' ', trim((string) ($a['text'] ?? '')));
-        $line = ($t !== '' ? $t . ': ' : '') . $b;
-        if ($line !== '') {
-            $parts[] = $line;
-        }
-    }
-    return implode('   ///   ', $parts);
-}
-
-$displayConfig = getDisplayMeta($db, 'display_config', [
+$displayConfig = mosaicGetMetaJson($db, 'display_config', [
     'layout' => 'split',
     'audience' => 'all',
     'auto_rotate' => true,
@@ -94,346 +25,319 @@ $displayConfig = getDisplayMeta($db, 'display_config', [
     'ticker_speed' => 24,
 ]);
 
-$layout = in_array((string) ($displayConfig['layout'] ?? 'split'), ['split', 'full', 'cards'], true)
-    ? (string) $displayConfig['layout'] : 'split';
-$audience = in_array(strtolower((string) ($displayConfig['audience'] ?? 'all')), ['all', 'public', 'teachers'], true)
-    ? strtolower((string) $displayConfig['audience']) : 'all';
-$autoRotate = !empty($displayConfig['auto_rotate']);
-$tickerEnabled = !empty($displayConfig['ticker_enabled']);
-$tickerSpeed = max(8, min(90, (int) ($displayConfig['ticker_speed'] ?? 24)));
+$announcement = mosaicGetMetaJson($db, 'announcement', [
+    'enabled' => false,
+    'level' => 'info',
+    'title' => '',
+    'text' => '',
+    'cta_label' => '',
+    'cta_url' => '',
+]);
 
-$activeAnnouncements = getDisplayActiveAnnouncements($db);
-$tickerText = buildDisplayTickerString($activeAnnouncements);
-$topTickerLevel = !empty($activeAnnouncements) ? (string) $activeAnnouncements[0]['level'] : 'info';
+$requestedAudience = strtolower(trim((string) ($_GET['audience'] ?? '')));
+$allowedAudiences = ['all', 'students', 'parents', 'teachers'];
+$activeAudience = in_array($requestedAudience, $allowedAudiences, true)
+    ? $requestedAudience
+    : (in_array((string) ($displayConfig['audience'] ?? 'all'), $allowedAudiences, true) ? (string) $displayConfig['audience'] : 'all');
 
-$sql = "SELECT `id`, `title`, `badge`, `body`, `image_url`, `duration_sec`, `audience`
-        FROM `mosaic_slides` WHERE `visible` = 1";
-if ($audience === 'public') {
-    $sql .= " AND `audience` IN ('both', 'public')";
-} elseif ($audience === 'teachers') {
-    $sql .= " AND `audience` IN ('both', 'teachers')";
+$isTeamAuthenticated = false;
+$loggedInUser = strtolower(trim((string) ($_SESSION['mosaic_db_user'] ?? '')));
+if ($loggedInUser !== '') {
+    $uStmt = $db->prepare("SELECT `active` FROM `mosaic_users` WHERE LOWER(`username`) = :u LIMIT 1");
+    $uStmt->execute([':u' => $loggedInUser]);
+    if ((int) $uStmt->fetchColumn() === 1) {
+        $isTeamAuthenticated = true;
+    }
 }
-$sql .= " ORDER BY `sort_order` ASC, `id` ASC";
-$slides = $db->query($sql)->fetchAll();
+
+$slidesRaw = $db->query("SELECT * FROM `mosaic_slides` WHERE `visible` = 1 ORDER BY `sort_order` ASC, `id` ASC")->fetchAll();
+$slides = [];
+foreach ($slidesRaw as $sl) {
+    $aud = strtolower(trim((string) ($sl['audience'] ?? 'both')));
+    if ($aud === 'teachers' && !$isTeamAuthenticated && $activeAudience !== 'teachers') {
+        continue;
+    }
+    if ($activeAudience === 'students' && $aud === 'parents') {
+        continue;
+    }
+    if ($activeAudience === 'parents' && $aud === 'students') {
+        continue;
+    }
+    $slides[] = $sl;
+}
 
 if (empty($slides)) {
-    $slides = [[
-        'id' => 'default_slide',
-        'title' => 'Willkommen am Mosaic Monitor',
-        'badge' => 'Info',
-        'body' => 'Aktuelle Hinweise und Termine werden hier automatisch angezeigt.',
-        'image_url' => '',
+    $slides[] = [
+        'id' => 'sld_fallback',
+        'title' => (string) ($settings['site_title'] ?? 'Mosaic – Safe Space'),
+        'badge' => 'Safe Space',
+        'body' => 'Willkommen im Mosaic Safe Space an der Carl-Krämer-Realschule Hilchenbach.',
+        'image_url' => 'assets/mosaic-banner.png',
         'duration_sec' => 12,
         'audience' => 'both',
-    ]];
+    ];
 }
 
-$evStmt = $db->prepare(
-    "SELECT `id`, `title`, `event_date`, `start_time`, `end_time`, `location`, `category`
-     FROM `mosaic_events`
-     WHERE `event_date` >= :today
-     ORDER BY `event_date` ASC, `start_time` ASC
-     LIMIT 8"
-);
-$evStmt->execute([':today' => date('Y-m-d')]);
+$today = date('Y-m-d');
+$evStmt = $db->prepare("SELECT * FROM `mosaic_events` WHERE `event_date` >= :d ORDER BY `event_date` ASC, `start_time` ASC LIMIT 6");
+$evStmt->execute([':d' => $today]);
 $upcomingEvents = $evStmt->fetchAll();
+
+$dutyStmt = $db->prepare("SELECT * FROM `mosaic_break_duty` WHERE `duty_date` >= :d ORDER BY `duty_date` ASC, `break_slot` ASC LIMIT 8");
+$dutyStmt->execute([':d' => $today]);
+$breakDuties = $dutyStmt->fetchAll();
+
+$layout = in_array((string) ($displayConfig['layout'] ?? 'split'), ['split', 'showcase', 'compact'], true)
+    ? (string) $displayConfig['layout']
+    : 'split';
+$autoRotate = !empty($displayConfig['auto_rotate']) && count($slides) > 1;
+$tickerEnabled = !empty($displayConfig['ticker_enabled']);
+$tickerSpeed = max(10, min(90, (int) ($displayConfig['ticker_speed'] ?? 24)));
+
+$esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 ?>
-<!DOCTYPE html>
+<!doctype html>
 <html lang="de">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mosaic Monitor</title>
-<style>
-  :root {
-    --bg: #16101d;
-    --panel: #22192d;
-    --ink: #fdf9ff;
-    --muted: rgba(253, 249, 255, 0.72);
-    --accent: #d94b76;
-    --line: rgba(255, 255, 255, 0.12);
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    font-family: system-ui, -apple-system, sans-serif;
-    background: var(--bg);
-    color: var(--ink);
-    overflow-x: hidden;
-  }
-  .kiosk-ticker-bar {
-    display: flex; align-items: center; gap: 14px;
-    padding: 10px 18px;
-    background: #3b1d4a; color: #fff;
-    border-bottom: 1px solid var(--line);
-    overflow: hidden;
-  }
-  .kiosk-ticker-bar--warning { background: #7a4900; }
-  .kiosk-ticker-bar--urgent { background: #8e1e48; }
-  .kiosk-ticker-badge {
-    flex: 0 0 auto; padding: 4px 10px; border-radius: 999px;
-    background: rgba(255,255,255,0.18); font-weight: 700; font-size: 0.85rem;
-  }
-  .kiosk-ticker-viewport { flex: 1; overflow: hidden; white-space: nowrap; }
-  .kiosk-ticker-track {
-    display: inline-flex;
-    animation: kioskMarquee var(--ticker-dur, 24s) linear infinite;
-  }
-  .kiosk-ticker-group { display: inline-flex; padding-right: 48px; }
-  .kiosk-ticker-item { font-weight: 600; font-size: 1rem; }
-  @keyframes kioskMarquee {
-    0% { transform: translateX(0); }
-    100% { transform: translateX(-50%); }
-  }
-  .main-grid {
-    flex: 1;
-    display: grid;
-    grid-template-columns: 2fr 1fr;
-    gap: 20px;
-    padding: 20px;
-  }
-  body.layout-full .main-grid { grid-template-columns: 1fr; }
-  .slide-stage, .side-panel {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 18px;
-    padding: 24px;
-  }
-  .slide-badge {
-    display: inline-block; padding: 4px 12px; border-radius: 999px;
-    background: var(--accent); color: #fff; font-weight: 700; font-size: 0.85rem; margin-bottom: 12px;
-  }
-  .slide-title { margin: 0 0 12px; font-size: clamp(1.8rem, 3.4vw, 2.8rem); line-height: 1.15; }
-  .slide-body { font-size: clamp(1.05rem, 1.7vw, 1.35rem); line-height: 1.55; color: var(--muted); white-space: pre-line; }
-  .slide-img { max-width: 100%; max-height: 320px; border-radius: 12px; margin-top: 16px; object-fit: cover; }
-  .slide-footer {
-    margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line);
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  }
-  .btn-nav {
-    background: rgba(255,255,255,0.1); color: #fff; border: 1px solid var(--line);
-    border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer;
-  }
-  .kiosk-ev { padding: 12px 0; border-bottom: 1px solid var(--line); }
-  .kiosk-ev:last-child { border-bottom: 0; }
-  @media (max-width: 900px) {
-    .main-grid { grid-template-columns: 1fr; }
-  }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Display · <?= $esc((string) ($settings['site_title'] ?? 'Mosaic')) ?></title>
+  <link rel="stylesheet" href="assets/style.css">
+  <style>
+    :root {
+      --mosaic-wine: <?= $esc((string) ($settings['accent_primary'] ?? '#6e1d36')) ?>;
+      --mosaic-plum: <?= $esc((string) ($settings['accent_secondary'] ?? '#36163b')) ?>;
+    }
+    body.disp-body {
+      background: radial-gradient(circle at top left, rgba(110, 29, 54, 0.14), transparent 48%),
+                  radial-gradient(circle at bottom right, rgba(54, 22, 59, 0.14), transparent 52%),
+                  var(--mosaic-bg);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .disp-top {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; padding: 14px 22px; background: rgba(255,255,255,0.92);
+      border-bottom: 1px solid var(--mosaic-line); backdrop-filter: blur(8px);
+    }
+    .disp-main {
+      flex: 1; padding: 20px 22px; display: grid; gap: 20px;
+      grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
+      align-items: start;
+    }
+    .disp-main.layout-showcase { grid-template-columns: minmax(0, 1fr); }
+    .disp-main.layout-compact { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+    @media (max-width: 920px) { .disp-main { grid-template-columns: 1fr; } }
+    .slide-card {
+      background: #fff; border: 1px solid var(--mosaic-line); border-radius: 22px;
+      overflow: hidden; box-shadow: 0 12px 30px rgba(45, 18, 42, 0.08);
+    }
+    .slide-hero {
+      width: 100%; max-height: 360px; object-fit: cover; display: block;
+      background: linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
+    }
+    .slide-body-wrap { padding: 22px 24px; }
+    .slide-title { margin: 8px 0 10px; font-size: clamp(1.4rem, 2.6vw, 2.1rem); color: var(--mosaic-plum); line-height: 1.2; }
+    .slide-text { margin: 0; font-size: 1.05rem; line-height: 1.6; color: var(--mosaic-ink); white-space: pre-line; }
+    .slide-controls {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; padding: 12px 24px; background: #faf6f8; border-top: 1px solid var(--mosaic-line);
+    }
+    .ticker-bar {
+      background: var(--mosaic-plum); color: #fff; padding: 10px 20px;
+      font-size: 0.92rem; display: flex; gap: 18px; align-items: center; overflow: hidden;
+    }
+    .ticker-track { display: inline-flex; gap: 36px; white-space: nowrap; animation: mosaicTicker linear infinite; }
+    @keyframes mosaicTicker {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+  </style>
 </head>
-<body class="layout-<?= dh($layout) ?>">
-  <div
-    id="kioskTickerBar"
-    class="kiosk-ticker-bar kiosk-ticker-bar--<?= dh($topTickerLevel) ?>"
-    style="--ticker-dur: <?= (int) $tickerSpeed ?>s; <?= ($tickerEnabled && $tickerText !== '') ? '' : 'display:none;' ?>"
-  >
-    <span class="kiosk-ticker-badge">Aktuell</span>
-    <div class="kiosk-ticker-viewport">
-      <div id="kioskTickerTrack" class="kiosk-ticker-track">
-        <span class="kiosk-ticker-group"><span class="kiosk-ticker-item"><?= dh($tickerText) ?></span></span>
-        <span class="kiosk-ticker-group" aria-hidden="true"><span class="kiosk-ticker-item"><?= dh($tickerText) ?></span></span>
+<body class="disp-body">
+  <header class="disp-top">
+    <div style="display:flex; align-items:center; gap:12px;">
+      <img src="assets/mosaic-badge.png" alt="Mosaic Logo" style="width:42px; height:42px; border-radius:12px; object-fit:cover;">
+      <div>
+        <strong><?= $esc((string) ($settings['site_title'] ?? 'Mosaic – Safe Space')) ?></strong>
+        <div style="font-size:0.84rem; color:var(--mosaic-muted);"><?= $esc((string) ($settings['school_line'] ?? '')) ?> · Zielgruppe: <?= $esc($activeAudience) ?></div>
       </div>
     </div>
-  </div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+      <span id="dispClock" class="badge" style="font-weight:700;"></span>
+      <a class="btn" href="index.php">Startseite</a>
+      <a class="btn" href="mosaic_hub.php">Hub</a>
+      <a class="btn" href="admin.php">Admin</a>
+    </div>
+  </header>
 
-  <div class="main-grid">
-    <section class="slide-stage">
-      <span id="slideBadge" class="slide-badge"><?= dh((string) ($slides[0]['badge'] ?? 'Info')) ?></span>
-      <h1 id="slideTitle" class="slide-title"><?= dh((string) ($slides[0]['title'] ?? '')) ?></h1>
-      <div id="slideBody" class="slide-body"><?= dh((string) ($slides[0]['body'] ?? '')) ?></div>
-      <img id="slideImage" class="slide-img" src="<?= dh((string) ($slides[0]['image_url'] ?? '')) ?>" alt="" style="<?= empty($slides[0]['image_url']) ? 'display:none;' : '' ?>">
-      <div class="slide-footer">
-        <span id="slideCounter" style="color:var(--muted); font-size:0.95rem;">Folie 1 von <?= count($slides) ?></span>
-        <div style="display:flex; gap:8px;">
-          <button type="button" id="prevSlideBtn" class="btn-nav">Zurück</button>
-          <button type="button" id="nextSlideBtn" class="btn-nav">Weiter</button>
+  <?php if (!empty($announcement['enabled']) && trim((string) ($announcement['text'] ?? '')) !== ''): ?>
+    <div style="padding:12px 22px; background:#fff4d6; border-bottom:1px solid #f0d58c; color:#4d3800;">
+      <strong><?= $esc((string) ($announcement['title'] ?? 'Hinweis')) ?>:</strong>
+      <?= $esc((string) ($announcement['text'] ?? '')) ?>
+    </div>
+  <?php endif; ?>
+
+  <main class="disp-main layout-<?= $esc($layout) ?>">
+    <section class="slide-card" aria-live="polite">
+      <?php $firstSlide = $slides[0]; ?>
+      <?php $firstImg = trim((string) ($firstSlide['image_url'] ?? '')); ?>
+      <?php if ($firstImg !== ''): ?>
+        <img id="slideImg" class="slide-hero" src="<?= $esc($firstImg) ?>" alt="<?= $esc((string) ($firstSlide['title'] ?? 'Folie')) ?>">
+      <?php endif; ?>
+      <div class="slide-body-wrap">
+        <span id="slideBadge" class="tag"><?= $esc((string) ($firstSlide['badge'] ?? 'Info')) ?></span>
+        <h1 id="slideTitle" class="slide-title"><?= $esc((string) ($firstSlide['title'] ?? '')) ?></h1>
+        <p id="slideText" class="slide-text"><?= $esc((string) ($firstSlide['body'] ?? '')) ?></p>
+      </div>
+      <div class="slide-controls">
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button id="prevSlideBtn" class="btn" type="button">Zurück</button>
+          <button id="nextSlideBtn" class="btn" type="button">Weiter</button>
+          <button id="toggleAutoBtn" class="btn" type="button"><?= $autoRotate ? 'Auto: An' : 'Auto: Aus' ?></button>
         </div>
+        <span id="slideCounter" style="font-size:0.86rem; color:var(--mosaic-muted);">1 / <?= count($slides) ?></span>
       </div>
     </section>
 
-    <?php if ($layout !== 'full'): ?>
-    <aside class="side-panel">
-      <h2 style="margin:0 0 12px; font-size:1.3rem;">Nächste Termine</h2>
-      <div id="kioskEventsList">
+    <aside style="display:grid; gap:18px;">
+      <div class="surface">
+        <h2 style="margin:0 0 10px; font-size:1.1rem; color:var(--mosaic-plum);">Nächste Termine</h2>
         <?php if (empty($upcomingEvents)): ?>
-          <p style="margin:0; opacity:0.75; font-size:0.92rem;">Keine anstehenden Termine eingetragen.</p>
+          <p style="margin:0; color:var(--mosaic-muted); font-size:0.9rem;">Aktuell sind keine kommenden Termine eingetragen.</p>
         <?php else: ?>
-          <?php foreach ($upcomingEvents as $ev): ?>
-            <div class="kiosk-ev">
-              <div style="font-size:0.8rem; opacity:0.75;">
-                <?= dh((string) $ev['event_date']) ?>
-                <?= !empty($ev['start_time']) ? ' · ' . dh((string) $ev['start_time']) : '' ?>
-              </div>
-              <strong><?= dh((string) $ev['title']) ?></strong>
-              <?php if (!empty($ev['location'])): ?>
-                <div style="font-size:0.84rem; opacity:0.8;"><?= dh((string) $ev['location']) ?></div>
-              <?php endif; ?>
-            </div>
-          <?php endforeach; ?>
+          <ul style="list-style:none; padding:0; margin:0; display:grid; gap:10px;">
+            <?php foreach ($upcomingEvents as $ev): ?>
+              <li style="padding:10px 12px; border:1px solid var(--mosaic-line); border-radius:12px; background:#fcf9fb;">
+                <div style="font-weight:700; font-size:0.94rem;"><?= $esc((string) $ev['title']) ?></div>
+                <div style="font-size:0.82rem; color:var(--mosaic-muted); margin-top:2px;">
+                  <?= $esc((string) $ev['event_date']) ?>
+                  <?php if ((string) ($ev['start_time'] ?? '') !== ''): ?> · <?= $esc((string) $ev['start_time']) ?><?php endif; ?>
+                  <?php if ((string) ($ev['location'] ?? '') !== ''): ?> · <?= $esc((string) $ev['location']) ?><?php endif; ?>
+                </div>
+              </li>
+            <?php endforeach; ?>
+          </ul>
         <?php endif; ?>
       </div>
+
+      <?php if ($isTeamAuthenticated || $activeAudience === 'teachers'): ?>
+        <div class="surface">
+          <h2 style="margin:0 0 10px; font-size:1.1rem; color:var(--mosaic-plum);">Pausen- & Team-Übersicht</h2>
+          <?php if (empty($breakDuties)): ?>
+            <p style="margin:0; color:var(--mosaic-muted); font-size:0.9rem;">Keine aktuellen Pausenaufsichten hinterlegt.</p>
+          <?php else: ?>
+            <ul style="list-style:none; padding:0; margin:0; display:grid; gap:8px;">
+              <?php foreach ($breakDuties as $bd): ?>
+                <li style="padding:9px 12px; border:1px solid var(--mosaic-line); border-radius:10px; font-size:0.88rem;">
+                  <strong><?= $esc((string) $bd['duty_date']) ?> · <?= $esc((string) $bd['break_slot']) ?></strong>:
+                  <?= $esc((string) $bd['person_name']) ?> (<?= $esc((string) $bd['room_or_area']) ?>)
+                </li>
+              <?php endforeach; ?>
+            </ul>
+          <?php endif; ?>
+        </div>
+      <?php endif; ?>
     </aside>
-    <?php endif; ?>
-  </div>
+  </main>
 
-<script>
-(function () {
-  const CLIENT_VERSION = <?= json_encode(MOSAIC_APP_VERSION, JSON_UNESCAPED_SLASHES) ?>;
-  const AUTO_ROTATE = <?= $autoRotate ? 'true' : 'false' ?>;
-  const slides = <?= json_encode(array_map(static function (array $s): array {
-      return [
-          'id' => (string) ($s['id'] ?? ''),
-          'title' => (string) ($s['title'] ?? ''),
-          'badge' => (string) ($s['badge'] ?? 'Info'),
-          'body' => (string) ($s['body'] ?? ''),
-          'image' => !empty($s['image_url']) ? (string) $s['image_url'] : null,
-          'duration' => max(4, min(120, (int) ($s['duration_sec'] ?? 12))),
-          'audience' => (string) ($s['audience'] ?? 'both'),
-      ];
-  }, $slides), JSON_UNESCAPED_UNICODE) ?>;
-
-  let idx = 0;
-  let timerId = null;
-
-  const badgeEl = document.getElementById('slideBadge');
-  const titleEl = document.getElementById('slideTitle');
-  const bodyEl = document.getElementById('slideBody');
-  const imgEl = document.getElementById('slideImage');
-  const counterEl = document.getElementById('slideCounter');
-  const prevBtn = document.getElementById('prevSlideBtn');
-  const nextBtn = document.getElementById('nextSlideBtn');
-
-  function renderSlide(i) {
-    if (!slides.length) return;
-    idx = ((i % slides.length) + slides.length) % slides.length;
-    const s = slides[idx];
-    if (badgeEl) badgeEl.textContent = s.badge || 'Info';
-    if (titleEl) titleEl.textContent = s.title || '';
-    if (bodyEl) bodyEl.textContent = s.body || '';
-    if (imgEl) {
-      if (s.image) {
-        imgEl.src = s.image;
-        imgEl.style.display = '';
-      } else {
-        imgEl.removeAttribute('src');
-        imgEl.style.display = 'none';
-      }
+  <?php if ($tickerEnabled): ?>
+    <?php
+    $tickerItems = [];
+    foreach ($upcomingEvents as $ev) {
+        $tickerItems[] = (string) $ev['event_date'] . ': ' . (string) $ev['title'];
     }
-    if (counterEl) counterEl.textContent = 'Folie ' + (idx + 1) + ' von ' + slides.length;
-  }
+    if (empty($tickerItems)) {
+        $tickerItems[] = (string) ($settings['site_title'] ?? 'Mosaic – Safe Space') . ' · ' . (string) ($settings['school_line'] ?? '');
+    }
+    $tickerJoined = implode('  •  ', $tickerItems);
+    ?>
+    <div class="ticker-bar" aria-label="Lauftext">
+      <strong>INFO</strong>
+      <div style="overflow:hidden; flex:1;">
+        <div class="ticker-track" style="animation-duration: <?= $tickerSpeed ?>s;">
+          <span><?= $esc($tickerJoined) ?></span>
+          <span aria-hidden="true"><?= $esc($tickerJoined) ?></span>
+        </div>
+      </div>
+    </div>
+  <?php endif; ?>
 
-  function scheduleNext() {
-    if (timerId) clearTimeout(timerId);
-    if (!AUTO_ROTATE || slides.length <= 1) return;
-    const sec = slides[idx] && slides[idx].duration ? slides[idx].duration : 12;
-    timerId = setTimeout(function () {
-      renderSlide(idx + 1);
+  <script>
+  (function () {
+    const slides = <?= json_encode(array_map(static function (array $s): array {
+        return [
+            'title' => (string) ($s['title'] ?? ''),
+            'badge' => (string) ($s['badge'] ?? 'Info'),
+            'body' => (string) ($s['body'] ?? ''),
+            'image_url' => (string) ($s['image_url'] ?? ''),
+            'duration_sec' => max(4, min(120, (int) ($s['duration_sec'] ?? 12))),
+        ];
+    }, $slides), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>;
+
+    let idx = 0;
+    let autoRotate = <?= $autoRotate ? 'true' : 'false' ?>;
+    let timerId = null;
+
+    const titleEl = document.getElementById('slideTitle');
+    const badgeEl = document.getElementById('slideBadge');
+    const textEl = document.getElementById('slideText');
+    const imgEl = document.getElementById('slideImg');
+    const counterEl = document.getElementById('slideCounter');
+    const prevBtn = document.getElementById('prevSlideBtn');
+    const nextBtn = document.getElementById('nextSlideBtn');
+    const toggleBtn = document.getElementById('toggleAutoBtn');
+    const clockEl = document.getElementById('dispClock');
+
+    function updateClock() {
+      if (!clockEl) return;
+      const now = new Date();
+      clockEl.textContent = now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    function scheduleNext() {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (!autoRotate || slides.length <= 1) return;
+      const durMs = (slides[idx]?.duration_sec || 12) * 1000;
+      timerId = setTimeout(function () {
+        renderSlide((idx + 1) % slides.length);
+      }, durMs);
+    }
+
+    function renderSlide(nextIdx) {
+      if (!slides.length) return;
+      idx = ((nextIdx % slides.length) + slides.length) % slides.length;
+      const cur = slides[idx];
+      if (titleEl) titleEl.textContent = cur.title;
+      if (badgeEl) badgeEl.textContent = cur.badge;
+      if (textEl) textEl.textContent = cur.body;
+      if (imgEl && cur.image_url) {
+        imgEl.src = cur.image_url;
+        imgEl.alt = cur.title;
+      }
+      if (counterEl) counterEl.textContent = (idx + 1) + ' / ' + slides.length;
       scheduleNext();
-    }, sec * 1000);
-  }
-
-  if (prevBtn) prevBtn.addEventListener('click', function () { renderSlide(idx - 1); scheduleNext(); });
-  if (nextBtn) nextBtn.addEventListener('click', function () { renderSlide(idx + 1); scheduleNext(); });
-
-  renderSlide(0);
-  scheduleNext();
-
-  const tickerBarEl = document.getElementById('kioskTickerBar');
-  const tickerTrackEl = document.getElementById('kioskTickerTrack');
-  const eventsListEl = document.getElementById('kioskEventsList');
-
-  function escapeHtml(str) {
-    return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  function buildTickerString(announcements) {
-    if (!Array.isArray(announcements) || announcements.length === 0) return '';
-    return announcements
-      .map(function (a) {
-        const t = String(a.title || '').trim();
-        const b = String(a.text || '').replace(/\s+/g, ' ').trim();
-        return (t ? t + ': ' : '') + b;
-      })
-      .filter(Boolean)
-      .join('   ///   ');
-  }
-
-  window.addEventListener('mosaic:data-updated', function (ev) {
-    const payload = ev && ev.detail ? ev.detail : null;
-    if (!payload || !payload.ok) return;
-
-    if (payload.app_version && payload.app_version !== CLIENT_VERSION) {
-      window.location.reload();
-      return;
     }
 
-    const nextLayout = payload.display_config && payload.display_config.layout ? String(payload.display_config.layout) : 'split';
-    if (nextLayout !== <?= json_encode($layout, JSON_UNESCAPED_SLASHES) ?>) {
-      window.location.reload();
-      return;
-    }
-
-    const activeAnns = Array.isArray(payload.announcements) ? payload.announcements : [];
-    const tickerEnabledNow = payload.display_config ? Boolean(payload.display_config.ticker_enabled) : true;
-    const newTickerText = buildTickerString(activeAnns);
-    if (tickerBarEl && tickerTrackEl) {
-      if (!tickerEnabledNow || !newTickerText) {
-        tickerBarEl.style.display = 'none';
-      } else {
-        tickerBarEl.style.display = '';
-        const topLevel = activeAnns[0] && activeAnns[0].level ? activeAnns[0].level : 'info';
-        tickerBarEl.className = 'kiosk-ticker-bar kiosk-ticker-bar--' + topLevel;
-        const safeText = escapeHtml(newTickerText);
-        tickerTrackEl.innerHTML =
-          '<span class="kiosk-ticker-group"><span class="kiosk-ticker-item">' + safeText + '</span></span>' +
-          '<span class="kiosk-ticker-group" aria-hidden="true"><span class="kiosk-ticker-item">' + safeText + '</span></span>';
-      }
-    }
-
-    if (eventsListEl && Array.isArray(payload.upcoming_events)) {
-      if (payload.upcoming_events.length === 0) {
-        eventsListEl.innerHTML = '<p style="margin:0; opacity:0.75; font-size:0.92rem;">Keine anstehenden Termine eingetragen.</p>';
-      } else {
-        eventsListEl.innerHTML = payload.upcoming_events.map(function (e) {
-          const timePart = e.start_time ? ' · ' + escapeHtml(e.start_time) : '';
-          const locPart = e.location ? '<div style="font-size:0.84rem; opacity:0.8;">' + escapeHtml(e.location) + '</div>' : '';
-          return '<div class="kiosk-ev">' +
-            '<div style="font-size:0.8rem; opacity:0.75;">' + escapeHtml(e.event_date) + timePart + '</div>' +
-            '<strong>' + escapeHtml(e.title) + '</strong>' +
-            locPart +
-            '</div>';
-        }).join('');
-      }
-    }
-
-    if (Array.isArray(payload.slides) && payload.slides.length > 0) {
-      const mappedSlides = payload.slides.map(function (s) {
-        return {
-          id: String(s.id || ''),
-          title: String(s.title || ''),
-          badge: String(s.badge || 'Info'),
-          body: String(s.body || ''),
-          image: s.image_url ? String(s.image_url) : null,
-          duration: Math.max(4, Math.min(120, Number(s.duration_sec || 12))),
-          audience: String(s.audience || 'both')
-        };
+    if (prevBtn) prevBtn.addEventListener('click', function () { renderSlide(idx - 1); });
+    if (nextBtn) nextBtn.addEventListener('click', function () { renderSlide(idx + 1); });
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', function () {
+        autoRotate = !autoRotate;
+        toggleBtn.textContent = autoRotate ? 'Auto: An' : 'Auto: Aus';
+        scheduleNext();
       });
-      slides.length = 0;
-      mappedSlides.forEach(function (item) { slides.push(item); });
-      idx = idx % slides.length;
-      renderSlide(idx);
-      scheduleNext();
     }
-  });
-})();
-</script>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 5000, false) ?>
+
+    updateClock();
+    setInterval(updateClock, 1000);
+    scheduleNext();
+  })();
+  </script>
+  <?= mosaicRenderAutoSyncScript('api_sync.php', 15000, true) ?>
 </body>
 </html>

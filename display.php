@@ -198,7 +198,8 @@ foreach ($slides as $sl) {
       min-height: 100vh;
       display: flex;
       flex-direction: column;
-      overflow-x: hidden;
+      max-width: 100%;
+      overflow-x: clip;
     }
     .kiosk-ambient {
       position: fixed;
@@ -246,6 +247,8 @@ foreach ($slides as $sl) {
       padding: 14px 0;
       border-bottom: 1px solid rgba(255,255,255,0.16);
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+      max-width: 100%;
+      overflow-x: clip;
     }
     .kiosk-logos {
       display: inline-flex;
@@ -381,12 +384,15 @@ foreach ($slides as $sl) {
       border-top: 2px solid rgba(255,255,255,0.16);
       padding: 0;
       font-size: 0.95rem;
+      max-width: 100%;
+      overflow-x: clip;
     }
     .kiosk-ticker-bar {
       display: flex;
       align-items: stretch;
       min-height: 48px;
       overflow: hidden;
+      max-width: 100%;
       background: #142240;
       border-top: 1px solid rgba(255,255,255,0.18);
     }
@@ -408,6 +414,7 @@ foreach ($slides as $sl) {
     }
     .kiosk-ticker-viewport {
       flex: 1;
+      min-width: 0;
       overflow: hidden;
       display: flex;
       align-items: center;
@@ -416,16 +423,24 @@ foreach ($slides as $sl) {
     .kiosk-ticker-track {
       display: inline-flex;
       align-items: center;
-      gap: 48px;
-      padding-left: 100%;
+      width: max-content;
+      will-change: transform;
+      animation: dbTickerSeamless var(--ticker-duration, 24s) linear infinite;
+    }
+    .kiosk-ticker-item {
+      display: inline-block;
+      padding-right: 4rem;
       font-size: 1.08rem;
       font-weight: 600;
       color: #ffffff;
-      animation: dbTickerScroll var(--ticker-duration, 24s) linear infinite;
     }
-    @keyframes dbTickerScroll {
-      0% { transform: translateX(0); }
-      100% { transform: translateX(-100%); }
+    @keyframes dbTickerSeamless {
+      0% {
+        transform: translate3d(0, 0, 0);
+      }
+      100% {
+        transform: translate3d(-50%, 0, 0);
+      }
     }
     .kiosk-footer-meta {
       padding: 10px 0;
@@ -437,8 +452,11 @@ foreach ($slides as $sl) {
       }
       .kiosk-ticker-track {
         animation: none !important;
-        padding-left: 16px;
+        width: auto;
         white-space: normal;
+      }
+      .kiosk-ticker-item:nth-child(2) {
+        display: none;
       }
     }
   </style>
@@ -570,8 +588,8 @@ foreach ($slides as $sl) {
       <span class="kiosk-ticker-label">+++ <?= dh($badgeLabel) ?> +++</span>
       <div class="kiosk-ticker-viewport">
         <div id="kioskTickerTrack" class="kiosk-ticker-track">
-          <span><?= dh($tickerText) ?></span>
-          <span>+++ <?= dh($tickerText) ?></span>
+          <span class="kiosk-ticker-item"><?= dh($tickerText) ?></span>
+          <span class="kiosk-ticker-item" aria-hidden="true"><?= dh($tickerText) ?></span>
         </div>
       </div>
     </div>
@@ -612,6 +630,19 @@ foreach ($slides as $sl) {
   }
   tickClock();
   setInterval(tickClock, 1000);
+
+  const tickerTrack = document.getElementById('kioskTickerTrack');
+  if (tickerTrack) {
+    const firstItem = tickerTrack.querySelector('.kiosk-ticker-item');
+    if (firstItem) {
+      const pxPerSec = 75;
+      const distance = firstItem.getBoundingClientRect().width;
+      if (distance > 0) {
+        const durationSec = Math.max(12, Math.min(180, distance / pxPerSec));
+        tickerTrack.style.animationDuration = durationSec.toFixed(1) + 's';
+      }
+    }
+  }
 
   const slides = <?= json_encode($slidesPayload, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>;
   const isSplit = <?= $layout === 'split' ? 'true' : 'false' ?>;

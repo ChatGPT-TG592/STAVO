@@ -21,6 +21,8 @@
 html {
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 body {
@@ -32,7 +34,8 @@ body {
     var(--mosaic-bg);
   color: var(--mosaic-ink);
   line-height: 1.55;
-  overflow-x: hidden;
+  max-width: 100%;
+  overflow-x: clip;
   text-rendering: optimizeSpeed;
 }
 
@@ -48,6 +51,7 @@ video {
   max-width: 1140px;
   margin: 0 auto;
   padding: 0 16px;
+  min-width: 0;
 }
 
 @media (min-width: 640px) {
@@ -64,6 +68,8 @@ video {
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--mosaic-line);
   box-shadow: 0 4px 18px rgba(54, 22, 59, 0.04);
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .header-inner {
@@ -74,6 +80,12 @@ video {
   min-height: 66px;
   padding: 8px 0;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.header-inner > nav {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .brand-cluster {
@@ -81,6 +93,7 @@ video {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
 }
 
@@ -93,6 +106,7 @@ video {
   font-weight: 700;
   font-size: 1.02rem;
   min-width: 0;
+  max-width: 100%;
 }
 
 .brand-img {
@@ -147,6 +161,18 @@ video {
   color: var(--mosaic-muted);
 }
 
+.version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #f4e8f0;
+  color: var(--mosaic-wine);
+  border: 1px solid rgba(110, 29, 54, 0.16);
+}
+
 .nav-list {
   display: flex;
   align-items: center;
@@ -156,7 +182,13 @@ video {
   padding: 0;
   overflow-x: auto;
   max-width: 100%;
+  min-width: 0;
+  overscroll-behavior-x: contain;
   scrollbar-width: thin;
+}
+
+.nav-list li {
+  flex: 0 0 auto;
 }
 
 .nav-list a {
@@ -494,6 +526,8 @@ video {
   padding: 20px 0;
   color: var(--mosaic-muted);
   font-size: 0.88rem;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .footer-inner {

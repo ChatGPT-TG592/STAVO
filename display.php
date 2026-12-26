@@ -641,19 +641,14 @@ foreach ($slides as $sl) {
   setInterval(tickClock, 1000);
 
   const tickerTrack = document.getElementById('kioskTickerTrack');
+  const configuredTickerSec = <?= (int) $tickerSpeedSec ?>;
   if (tickerTrack) {
-    const updateTickerSpeed = function () {
-      const firstGroup = tickerTrack.querySelector('.kiosk-ticker-group');
-      if (!firstGroup) return;
-      const distance = firstGroup.getBoundingClientRect().width;
-      if (distance > 0) {
-        const pxPerSec = 75;
-        const durationSec = Math.max(12, Math.min(180, distance / pxPerSec));
-        tickerTrack.style.animationDuration = durationSec.toFixed(1) + 's';
-      }
+    const applyConfiguredSpeed = function () {
+      const clampedSec = Math.max(6, Math.min(120, Number(configuredTickerSec) || 24));
+      tickerTrack.style.setProperty('--ticker-duration', clampedSec + 's');
+      tickerTrack.style.animationDuration = clampedSec + 's';
     };
-    updateTickerSpeed();
-    window.addEventListener('resize', updateTickerSpeed);
+    applyConfiguredSpeed();
   }
 
   const slides = <?= json_encode($slidesPayload, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>;

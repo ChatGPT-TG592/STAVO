@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
+
 http_response_code(404);
+header('Content-Type: text/html; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
 ?>
 <!doctype html>
 <html lang="de">
@@ -18,7 +21,7 @@ http_response_code(404);
     <p style="color:var(--mosaic-muted); margin:0 0 22px;">
       Der aufgerufene Link ist veraltet oder falsch geschrieben. Zurück zum Mosaic Safe Space kommst du über die Startseite.
     </p>
-    <a class="btn btn-primary" style="background:var(--mosaic-wine); color:#fff;" href="index.php">Zur Startseite</a>
+    <a class="btn btn-primary" href="index.php">Zur Startseite</a>
   </div>
 </main>
 </body>

@@ -79,14 +79,45 @@ if ($spUser !== null) {
 
 $students = [];
 $classbookEntries = [];
+$homeworkEntries = [];
 $hasStudentParentAccess = false;
+$canViewHomework = false;
 
 if ($spUser !== null) {
     $canViewAllStudents = stavoHasPermission($db, $spUser, 'students.view');
     $canViewClassbook = stavoHasPermission($db, $spUser, 'classbook.view');
+    $canViewHomework = stavoHasPermission($db, $spUser, 'homework.view');
     $hasStudentParentAccess = $canViewAllStudents
         || $canViewClassbook
+        || $canViewHomework
         || in_array($spRole, ['student', 'parent'], true);
+
+    if ($canViewHomework && $spRole === 'parent') {
+        $homeworkStmt = $db->prepare(
+            "SELECT DISTINCT h.*
+             FROM `stavo_homework` h
+             INNER JOIN `stavo_parent_students` ps ON LOWER(ps.parent_username) = :parent_username
+             INNER JOIN `stavo_students` s ON s.id = ps.student_id
+                 AND s.class_label = h.class_name
+             WHERE s.active = 1 AND s.share_with_parents = 1
+             ORDER BY h.lesson_date DESC, h.period_number DESC
+             LIMIT 100"
+        );
+        $homeworkStmt->execute([':parent_username' => $spUser]);
+        $homeworkEntries = $homeworkStmt->fetchAll();
+    } elseif ($canViewHomework && $spRole === 'student') {
+        $homeworkStmt = $db->prepare(
+            "SELECT DISTINCT h.*
+             FROM `stavo_homework` h
+             INNER JOIN `stavo_students` s ON LOWER(s.username) = :student_username
+                 AND s.class_label = h.class_name
+             WHERE s.active = 1
+             ORDER BY h.lesson_date DESC, h.period_number DESC
+             LIMIT 100"
+        );
+        $homeworkStmt->execute([':student_username' => $spUser]);
+        $homeworkEntries = $homeworkStmt->fetchAll();
+    }
 
     if ($spRole === 'parent' && !$canViewAllStudents) {
         $stStmt = $db->prepare(
@@ -264,6 +295,35 @@ if ($spUser !== null) {
         <?php endif; ?>
       </section>
     </div>
+    <?php if ($canViewHomework && in_array($spRole, ['student', 'parent'], true)): ?>
+      <section class="surface" style="margin-top:18px;">
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Hausaufgaben deiner Klasse</h2>
+        <?php if ($homeworkEntries === []): ?>
+          <p style="margin:0; color:var(--stavo-muted);">Für deine freigegebenen Klassen sind noch keine Hausaufgaben eingetragen.</p>
+        <?php else: ?>
+          <?php foreach ($homeworkEntries as $homework): ?>
+            <article class="event-card">
+              <div class="event-top">
+                <span class="tag">Klasse <?= sph((string) $homework['class_name']) ?> · <?= sph((string) $homework['subject']) ?></span>
+                <small style="color:var(--stavo-muted); font-weight:600;">
+                  <?= sph((string) $homework['lesson_date']) ?> · <?= (int) $homework['period_number'] ?><?= (int) $homework['period_count'] === 2 ? '.–' . ((int) $homework['period_number'] + 1) . '. Stunde' : '. Stunde' ?>
+                </small>
+              </div>
+              <h3 style="margin:0 0 4px; font-size:1.05rem;"><?= sph((string) $homework['title']) ?></h3>
+              <?php if ((string) $homework['teacher_label'] !== ''): ?>
+                <div style="font-size:0.84rem; color:var(--stavo-muted);">Lehrkraft: <?= sph((string) $homework['teacher_label']) ?></div>
+              <?php endif; ?>
+              <?php if ($homework['due_date'] !== null): ?>
+                <div style="font-size:0.84rem; color:var(--stavo-wine); font-weight:600;">Fällig am <?= sph((string) $homework['due_date']) ?></div>
+              <?php endif; ?>
+              <?php if ((string) $homework['description'] !== ''): ?>
+                <p style="margin:8px 0 0;"><?= nl2br(sph((string) $homework['description'])) ?></p>
+              <?php endif; ?>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </section>
+    <?php endif; ?>
     <?php endif; ?>
   <?php endif; ?>
 </main>

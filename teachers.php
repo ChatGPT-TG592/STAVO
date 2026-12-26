@@ -27,6 +27,96 @@ function verifyTCsrf(): bool
     return is_string($token) && hash_equals(tCsrfToken(), $token);
 }
 
+function teacherHomeworkLessons(PDO $db, string $username, string $className, string $lessonDate): array
+{
+    $weekday = (int) date('N', strtotime($lessonDate));
+    if ($weekday < 1 || $weekday > 5) {
+        return [];
+    }
+
+    $scheduleStmt = $db->prepare(
+        "SELECT `class_name`, `period_number`, `period_count`, `subject`, `teacher`, `teacher_user`
+         FROM `stavo_timetable_entries`
+         WHERE `class_name` = :class_name AND `weekday` = :weekday
+         ORDER BY `period_number`"
+    );
+    $scheduleStmt->execute([':class_name' => $className, ':weekday' => $weekday]);
+    $schedule = $scheduleStmt->fetchAll();
+
+    $substitutionStmt = $db->prepare(
+        "SELECT `period_number`, `period_count`, `status`, `subject`, `teacher`, `teacher_user`
+         FROM `stavo_substitutions`
+         WHERE `substitute_date` = :lesson_date AND `class_name` = :class_name
+         ORDER BY `period_number`"
+    );
+    $substitutionStmt->execute([':lesson_date' => $lessonDate, ':class_name' => $className]);
+    $substitutions = [];
+    foreach ($substitutionStmt->fetchAll() as $substitution) {
+        $substitutions[(int) $substitution['period_number']] = $substitution;
+    }
+
+    $lessons = [];
+    $schedulePeriods = [];
+    foreach ($schedule as $lesson) {
+        $period = (int) $lesson['period_number'];
+        $schedulePeriods[$period] = true;
+        $substitution = $substitutions[$period] ?? null;
+        if (is_array($substitution)) {
+            if ((string) $substitution['status'] === 'cancelled') {
+                continue;
+            }
+            $assignedUser = strtolower(trim((string) $substitution['teacher_user']));
+            if (
+                ($assignedUser !== '' && $assignedUser !== $username)
+                || ($assignedUser === '' && strtolower(trim((string) $lesson['teacher_user'])) !== $username)
+                || ($assignedUser === '' && trim((string) $substitution['teacher']) !== ''
+                    && mb_strtolower(trim((string) $substitution['teacher']), 'UTF-8')
+                        !== mb_strtolower(trim((string) $lesson['teacher']), 'UTF-8'))
+            ) {
+                continue;
+            }
+            $subject = trim((string) $substitution['subject']) ?: trim((string) $lesson['subject']);
+            $teacher = trim((string) $substitution['teacher']) ?: trim((string) $lesson['teacher']);
+            $periodCount = (int) $substitution['period_count'];
+        } else {
+            if (strtolower(trim((string) $lesson['teacher_user'])) !== $username) {
+                continue;
+            }
+            $subject = trim((string) $lesson['subject']);
+            $teacher = trim((string) $lesson['teacher']);
+            $periodCount = (int) $lesson['period_count'];
+        }
+
+        if ($subject !== '') {
+            $lessons[] = [
+                'period_number' => $period,
+                'period_count' => max(1, min(2, $periodCount)),
+                'subject' => $subject,
+                'teacher' => $teacher,
+            ];
+        }
+    }
+
+    foreach ($substitutions as $period => $substitution) {
+        if (
+            (string) $substitution['status'] === 'changed'
+            && strtolower(trim((string) $substitution['teacher_user'])) === $username
+            && !isset($schedulePeriods[$period])
+            && trim((string) $substitution['subject']) !== ''
+        ) {
+            $lessons[] = [
+                'period_number' => $period,
+                'period_count' => max(1, min(2, (int) $substitution['period_count'])),
+                'subject' => trim((string) $substitution['subject']),
+                'teacher' => trim((string) $substitution['teacher']),
+            ];
+        }
+    }
+
+    usort($lessons, static fn(array $a, array $b): int => $a['period_number'] <=> $b['period_number']);
+    return $lessons;
+}
+
 $db = stavoDb();
 $notices = [];
 $errors = [];
@@ -229,6 +319,142 @@ $recentClassbook = $tUser !== null
     && (stavoHasPermission($db, $tUser, 'classbook.view_all') || stavoHasPermission($db, $tUser, 'classbook.edit'))
     ? $db->query("SELECT * FROM `stavo_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 20")->fetchAll()
     : [];
+
+$homeworkManage = $tUser !== null && stavoHasPermission($db, $tUser, 'homework.manage');
+if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'create_homework') {
+    if (!verifyTCsrf()) {
+        $errors[] = 'Sicherheitstoken abgelaufen.';
+    } elseif (!$homeworkManage) {
+        $errors[] = 'Keine Berechtigung zum Erstellen von Hausaufgaben.';
+    } else {
+        $homeworkClass = is_string($_POST['homework_class'] ?? null) ? trim($_POST['homework_class']) : '';
+        $lessonDate = is_string($_POST['homework_date'] ?? null) ? trim($_POST['homework_date']) : '';
+        $lessonPeriod = filter_var($_POST['lesson_period'] ?? null, FILTER_VALIDATE_INT);
+        $titleRaw = $_POST['homework_title'] ?? null;
+        $descriptionRaw = $_POST['homework_description'] ?? '';
+        $dueDateRaw = $_POST['due_date'] ?? '';
+        $validHomeworkText = is_string($titleRaw) && is_string($descriptionRaw) && is_string($dueDateRaw);
+        $homeworkTitle = is_string($titleRaw) ? trim($titleRaw) : '';
+        $homeworkDescription = is_string($descriptionRaw) ? trim($descriptionRaw) : '';
+        $dueDate = is_string($dueDateRaw) ? trim($dueDateRaw) : '';
+        $validLessonDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $lessonDate) === 1;
+        if ($validLessonDate) {
+            [$lessonYear, $lessonMonth, $lessonDay] = array_map('intval', explode('-', $lessonDate));
+            $validLessonDate = checkdate($lessonMonth, $lessonDay, $lessonYear);
+        }
+        $validDueDate = $dueDate === '' || preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueDate) === 1;
+        if ($validDueDate && $dueDate !== '') {
+            [$dueYear, $dueMonth, $dueDay] = array_map('intval', explode('-', $dueDate));
+            $validDueDate = checkdate($dueMonth, $dueDay, $dueYear);
+        }
+        if (
+            $homeworkClass === ''
+            || !$validHomeworkText
+            || !$validLessonDate
+            || !$validDueDate
+            || $lessonPeriod === false
+            || $lessonPeriod < 1
+            || $lessonPeriod > 9
+            || $homeworkTitle === ''
+            || mb_strlen($homeworkTitle, 'UTF-8') > 180
+            || mb_strlen($homeworkDescription, 'UTF-8') > 10000
+            || ($dueDate !== '' && $dueDate < $lessonDate)
+        ) {
+            $errors[] = 'Bitte Klasse, gültige Stunde und Datum sowie einen Hausaufgabentitel angeben. Das Fälligkeitsdatum darf nicht vor der Unterrichtsstunde liegen.';
+        } else {
+            $eligibleLessons = teacherHomeworkLessons($db, $tUser, $homeworkClass, $lessonDate);
+            $lesson = null;
+            foreach ($eligibleLessons as $eligibleLesson) {
+                if ((int) $eligibleLesson['period_number'] === $lessonPeriod) {
+                    $lesson = $eligibleLesson;
+                    break;
+                }
+            }
+            if ($lesson === null) {
+                $errors[] = 'Für diese Klasse und Stunde bist du an diesem Datum nicht im Stunden- oder Vertretungsplan zugeteilt.';
+            } else {
+                $homeworkId = 'hw_' . bin2hex(random_bytes(6));
+                $teacherLabel = trim((string) $lesson['teacher']) ?: $tUser;
+                $db->prepare(
+                    "INSERT INTO `stavo_homework`
+                     (`id`, `class_name`, `lesson_date`, `period_number`, `period_count`, `subject`, `teacher_user`, `teacher_label`, `title`, `description`, `due_date`, `created_by`)
+                     VALUES (:id, :class_name, :lesson_date, :period_number, :period_count, :subject, :teacher_user, :teacher_label, :title, :description, :due_date, :created_by)"
+                )->execute([
+                    ':id' => $homeworkId,
+                    ':class_name' => $homeworkClass,
+                    ':lesson_date' => $lessonDate,
+                    ':period_number' => $lessonPeriod,
+                    ':period_count' => max(1, min(2, (int) $lesson['period_count'])),
+                    ':subject' => (string) $lesson['subject'],
+                    ':teacher_user' => $tUser,
+                    ':teacher_label' => $teacherLabel,
+                    ':title' => $homeworkTitle,
+                    ':description' => $homeworkDescription,
+                    ':due_date' => $dueDate !== '' ? $dueDate : null,
+                    ':created_by' => $tUser,
+                ]);
+                stavoWriteAuditLog($db, $tUser, 'homework.create', 'homework', $homeworkId, $homeworkClass . ' · ' . (string) $lesson['subject']);
+                header('Location: teachers.php?homework_class=' . rawurlencode($homeworkClass) . '&homework_date=' . rawurlencode($lessonDate) . '&homework_status=saved');
+                exit;
+            }
+        }
+    }
+}
+
+$homeworkStatus = is_string($_GET['homework_status'] ?? null) ? $_GET['homework_status'] : '';
+if ($homeworkStatus === 'saved') {
+    $notices[] = 'Hausaufgabe wurde der Stunde zugeordnet und für die Klasse veröffentlicht.';
+}
+$homeworkClasses = [];
+$homeworkLessons = [];
+$myHomework = [];
+$homeworkFilterDate = is_string($_POST['homework_date'] ?? null)
+    ? trim($_POST['homework_date'])
+    : (is_string($_GET['homework_date'] ?? null) ? trim($_GET['homework_date']) : date('Y-m-d'));
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $homeworkFilterDate)) {
+    $homeworkFilterDate = date('Y-m-d');
+}
+[$filterYear, $filterMonth, $filterDay] = array_map('intval', explode('-', $homeworkFilterDate));
+if (!checkdate($filterMonth, $filterDay, $filterYear)) {
+    $homeworkFilterDate = date('Y-m-d');
+}
+
+$homeworkFilterClass = is_string($_POST['homework_class'] ?? null)
+    ? trim($_POST['homework_class'])
+    : (is_string($_GET['homework_class'] ?? null) ? trim($_GET['homework_class']) : '');
+$homeworkTitleValue = is_string($_POST['homework_title'] ?? null) ? trim($_POST['homework_title']) : '';
+$homeworkDescriptionValue = is_string($_POST['homework_description'] ?? null) ? trim($_POST['homework_description']) : '';
+$homeworkDueDateValue = is_string($_POST['due_date'] ?? null) ? trim($_POST['due_date']) : '';
+if ($homeworkManage) {
+    $classStmt = $db->prepare(
+        "SELECT DISTINCT `class_name` FROM `stavo_timetable_entries`
+         WHERE `teacher_user` = :teacher_user
+         UNION
+         SELECT DISTINCT `class_name` FROM `stavo_substitutions`
+         WHERE `teacher_user` = :substitute_user AND `substitute_date` = :substitute_date AND `status` = 'changed'
+         ORDER BY `class_name`"
+    );
+    $classStmt->execute([
+        ':teacher_user' => $tUser,
+        ':substitute_user' => $tUser,
+        ':substitute_date' => $homeworkFilterDate,
+    ]);
+    $homeworkClasses = $classStmt->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array($homeworkFilterClass, $homeworkClasses, true)) {
+        $homeworkFilterClass = (string) ($homeworkClasses[0] ?? '');
+    }
+    if ($homeworkFilterClass !== '') {
+        $homeworkLessons = teacherHomeworkLessons($db, $tUser, $homeworkFilterClass, $homeworkFilterDate);
+    }
+    $myHomeworkStmt = $db->prepare(
+        "SELECT * FROM `stavo_homework`
+         WHERE `teacher_user` = :teacher_user
+         ORDER BY `lesson_date` DESC, `period_number` DESC, `created_at` DESC
+         LIMIT 30"
+    );
+    $myHomeworkStmt->execute([':teacher_user' => $tUser]);
+    $myHomework = $myHomeworkStmt->fetchAll();
+}
 
 $qForm = $disambiguationPrompt['form_data'] ?? [
     'entry_date' => date('Y-m-d'),
@@ -518,6 +744,95 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
         <?php endif; ?>
       </section>
     </div>
+    <?php if ($homeworkManage): ?>
+      <section class="surface" style="margin-top:18px;">
+        <h2 style="margin:0 0 6px; font-size:1.2rem; color:var(--stavo-plum);">Hausaufgaben zu einer Unterrichtsstunde</h2>
+        <p style="margin:0 0 14px; color:var(--stavo-muted); font-size:0.9rem;">
+          Es werden nur Klassen und Stunden angezeigt, in denen dein Lehrkraftkonto im Stundenplan zugeordnet ist.
+        </p>
+        <?php if ($homeworkClasses === []): ?>
+          <div class="notice">Dein Konto ist noch keiner Stunde im Wochenplan zugeordnet. Bitte wende dich an die für den Stundenplan zuständige Person.</div>
+        <?php else: ?>
+          <form method="get" class="grid-3" style="align-items:end; margin-bottom:16px;">
+            <div class="t-field">
+              <label for="homework_class_filter">Klasse</label>
+              <select id="homework_class_filter" name="homework_class">
+                <?php foreach ($homeworkClasses as $className): ?>
+                  <option value="<?= th((string) $className) ?>" <?= $homeworkFilterClass === $className ? 'selected' : '' ?>><?= th((string) $className) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="t-field">
+              <label for="homework_date_filter">Unterrichtsdatum</label>
+              <input id="homework_date_filter" name="homework_date" type="date" value="<?= th($homeworkFilterDate) ?>" required>
+            </div>
+            <div><button class="btn" type="submit">Stunden laden</button></div>
+          </form>
+
+          <?php if ($homeworkLessons === []): ?>
+            <p style="margin:0 0 16px; color:var(--stavo-muted);">Für diese Klasse ist an diesem Wochentag keine dir zugeordnete Stunde eingetragen.</p>
+          <?php else: ?>
+            <form method="post">
+              <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
+              <input type="hidden" name="action" value="create_homework">
+              <input type="hidden" name="homework_class" value="<?= th($homeworkFilterClass) ?>">
+              <input type="hidden" name="homework_date" value="<?= th($homeworkFilterDate) ?>">
+              <div class="grid-2">
+                <div class="t-field">
+                  <label for="homework_lesson_period">Stunde / Fach</label>
+                  <select id="homework_lesson_period" name="lesson_period" required>
+                    <?php foreach ($homeworkLessons as $lesson):
+                        $periodStart = (int) $lesson['period_number'];
+                        $periodEnd = $periodStart + (int) $lesson['period_count'] - 1;
+                        $periodLabel = $periodEnd > $periodStart
+                            ? $periodStart . '.–' . $periodEnd . '. Stunde'
+                            : $periodStart . '. Stunde';
+                    ?>
+                      <option value="<?= $periodStart ?>"><?= th($periodLabel . ' · ' . (string) $lesson['subject']) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div class="t-field">
+                  <label for="homework_due_date">Fällig am (optional)</label>
+                  <input id="homework_due_date" name="due_date" type="date" min="<?= th($homeworkFilterDate) ?>" value="<?= th($homeworkDueDateValue) ?>">
+                </div>
+              </div>
+              <div class="t-field">
+                <label for="homework_title">Titel *</label>
+                <input id="homework_title" name="homework_title" type="text" maxlength="180" required value="<?= th($homeworkTitleValue) ?>">
+              </div>
+              <div class="t-field">
+                <label for="homework_description">Aufgabe / Hinweise</label>
+                <textarea id="homework_description" name="homework_description" rows="4" maxlength="10000"><?= th($homeworkDescriptionValue) ?></textarea>
+              </div>
+              <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Hausaufgabe der Klasse zuweisen</button>
+            </form>
+          <?php endif; ?>
+        <?php endif; ?>
+      </section>
+
+      <section class="surface" style="margin-top:18px;">
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Zuletzt zugewiesene Hausaufgaben</h2>
+        <?php if ($myHomework === []): ?>
+          <p style="margin:0; color:var(--stavo-muted);">Du hast noch keine Hausaufgaben zugewiesen.</p>
+        <?php else: ?>
+          <?php foreach ($myHomework as $homework): ?>
+            <article class="event-card">
+              <div class="event-top">
+                <span class="tag"><?= th((string) $homework['class_name']) ?> · <?= th((string) $homework['subject']) ?></span>
+                <small style="color:var(--stavo-muted); font-weight:600;">
+                  <?= th((string) $homework['lesson_date']) ?> · <?= (int) $homework['period_number'] ?><?= (int) $homework['period_count'] === 2 ? '.–' . ((int) $homework['period_number'] + 1) . '. Stunde' : '. Stunde' ?>
+                </small>
+              </div>
+              <strong><?= th((string) $homework['title']) ?></strong>
+              <?php if ($homework['due_date'] !== null): ?>
+                <div style="font-size:0.84rem; color:var(--stavo-muted); margin-top:4px;">Fällig am <?= th((string) $homework['due_date']) ?></div>
+              <?php endif; ?>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </section>
+    <?php endif; ?>
   <?php endif; ?>
 
   <?php if ($disambiguationPrompt !== null && $tUser !== null):

@@ -4,7 +4,7 @@ declare(strict_types=1);
 const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
-const STAVO_LATEST_SCHEMA_VERSION = 16;
+const STAVO_LATEST_SCHEMA_VERSION = 17;
 const STAVO_APP_VERSION = '4.5.9';
 
 function stavoSendSecurityHeaders(): void
@@ -316,6 +316,7 @@ function stavoGetDataFingerprint(PDO $db): string
         'stavo_group_members' => ['group_id', 'user_id'],
         'stavo_group_permissions' => ['group_id', 'perm_key'],
         'stavo_group_workspace_items' => ['id'],
+        'stavo_homework' => ['id'],
         'stavo_messages' => ['id'],
         'stavo_meta' => ['meta_key'],
         'stavo_notifications' => ['id'],
@@ -1009,6 +1010,7 @@ function runStavoMigrations(PDO $db): void
               `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1,
               `subject` VARCHAR(100) NOT NULL DEFAULT '',
               `teacher` VARCHAR(120) NOT NULL DEFAULT '',
+              `teacher_user` VARCHAR(64) NOT NULL DEFAULT '',
               `room` VARCHAR(80) NOT NULL DEFAULT '',
               PRIMARY KEY (`id`),
               UNIQUE KEY `uniq_timetable_class_slot` (`class_name`, `weekday`, `period_number`),
@@ -1025,6 +1027,7 @@ function runStavoMigrations(PDO $db): void
               `status` VARCHAR(20) NOT NULL DEFAULT 'changed',
               `subject` VARCHAR(100) NOT NULL DEFAULT '',
               `teacher` VARCHAR(120) NOT NULL DEFAULT '',
+              `teacher_user` VARCHAR(64) NOT NULL DEFAULT '',
               `room` VARCHAR(80) NOT NULL DEFAULT '',
               `notes` VARCHAR(255) NOT NULL DEFAULT '',
               `updated_by` VARCHAR(64) NOT NULL DEFAULT '',
@@ -1444,6 +1447,7 @@ function runStavoMigrations(PDO $db): void
               `id` VARCHAR(40) NOT NULL,
               `absence_date` DATE NOT NULL,
               `teacher` VARCHAR(120) NOT NULL,
+              `teacher_user` VARCHAR(64) NOT NULL DEFAULT '',
               `period_start` TINYINT UNSIGNED NOT NULL,
               `period_end` TINYINT UNSIGNED NOT NULL,
               `updated_by` VARCHAR(64) NOT NULL DEFAULT '',
@@ -1634,6 +1638,55 @@ function runStavoMigrations(PDO $db): void
         }
         stavoSetSchemaVersion($db, 16);
         $current = 16;
+    }
+
+    if ($current < 17) {
+        foreach ([
+            ['stavo_timetable_entries', 'teacher_user', 'VARCHAR(64) NOT NULL DEFAULT \'\' AFTER `teacher`'],
+            ['stavo_substitutions', 'teacher_user', 'VARCHAR(64) NOT NULL DEFAULT \'\' AFTER `teacher`'],
+            ['stavo_teacher_absences', 'teacher_user', 'VARCHAR(64) NOT NULL DEFAULT \'\' AFTER `teacher`'],
+        ] as [$table, $column, $definition]) {
+            if (!stavoHasColumn($db, $table, $column)) {
+                $db->exec("ALTER TABLE `{$table}` ADD COLUMN `{$column}` {$definition}");
+            }
+        }
+
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_homework` (
+              `id` VARCHAR(40) NOT NULL,
+              `class_name` VARCHAR(60) NOT NULL,
+              `lesson_date` DATE NOT NULL,
+              `period_number` TINYINT UNSIGNED NOT NULL,
+              `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1,
+              `subject` VARCHAR(100) NOT NULL,
+              `teacher_user` VARCHAR(64) NOT NULL,
+              `teacher_label` VARCHAR(120) NOT NULL DEFAULT '',
+              `title` VARCHAR(180) NOT NULL,
+              `description` TEXT NOT NULL,
+              `due_date` DATE DEFAULT NULL,
+              `created_by` VARCHAR(64) NOT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_homework_class_lesson` (`class_name`, `lesson_date`, `period_number`),
+              KEY `idx_homework_teacher` (`teacher_user`, `lesson_date`),
+              KEY `idx_homework_due_date` (`due_date`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_permissions` (`perm_key`, `description`) VALUES
+             ('homework.manage', 'Hausaufgaben für zugewiesene Unterrichtsstunden erstellen'),
+             ('homework.view', 'Hausaufgaben der eigenen Klasse einsehen')"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_role_permissions` (`role`, `perm_key`) VALUES
+             ('editor', 'homework.manage'),
+             ('teacher', 'homework.manage'),
+             ('student', 'homework.view'),
+             ('parent', 'homework.view')"
+        );
+
+        stavoSetSchemaVersion($db, 17);
+        $current = 17;
     }
 
     stavoSyncAppVersion($db, STAVO_APP_VERSION);

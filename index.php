@@ -57,43 +57,6 @@ function resolveSafeAssetPath(string $rawPath): ?string
     return $clean;
 }
 
-function resolveBrandIcon(): ?string
-{
-    $candidates = [
-        'assets/mosaic-icon.png',
-        'assets/mosaic-badge.png',
-        'assets/mosaic-banner.png',
-        'assets/mosaic-og.png',
-    ];
-    foreach ($candidates as $rel) {
-        if (is_file(__DIR__ . '/' . $rel)) {
-            return $rel;
-        }
-    }
-    return null;
-}
-
-function resolveSchoolLogo(): ?string
-{
-    return is_file(__DIR__ . '/assets/ckr-logo.jpg') ? 'assets/ckr-logo.jpg' : null;
-}
-
-function resolveSocialImage(): ?string
-{
-    $candidates = [
-        'assets/mosaic-og.png',
-        'assets/mosaic-banner.png',
-        'assets/mosaic-badge.png',
-        'assets/mosaic-icon.png',
-    ];
-    foreach ($candidates as $rel) {
-        if (is_file(__DIR__ . '/' . $rel)) {
-            return $rel;
-        }
-    }
-    return null;
-}
-
 $db = mosaicDb();
 $savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
 
@@ -105,26 +68,26 @@ foreach ($metaRows as $r) {
 }
 
 $settings = array_merge([
-    'site_title' => 'Mosaic – Safe Space',
-    'school_line' => 'Carl-Krämer-Realschule Hilchenbach',
-    'hero_eyebrow' => 'Safe Space · Schule · Gemeinschaft',
-    'hero_title' => 'Ein geschützter Raum für dich im Schulalltag',
-    'hero_lead' => 'Im Mosaic findest du Ruhe, offene Ohren und gemeinsame Aktionen.',
+    'site_title' => 'Schulportal',
+    'school_line' => 'Schulname im Team-Studio eintragen',
+    'hero_eyebrow' => 'Schulportal · Information · Organisation',
+    'hero_title' => 'Das digitale Schulportal',
+    'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
     'accent_primary' => '#6e1d36',
     'accent_secondary' => '#36163b',
-    'legal_note' => 'Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).',
-    'logo_mode' => 'both',
-    'own_logo_path' => resolveBrandIcon() ?? '',
-    'own_logo_label' => 'Mosaic',
-    'school_logo_path' => resolveSchoolLogo() ?? '',
+    'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
+    'logo_mode' => 'none',
+    'own_logo_path' => '',
+    'own_logo_label' => 'Schulportal',
+    'school_logo_path' => '',
     'school_logo_label' => 'Schule',
 ], $metaMap['settings'] ?? []);
 
-$logoMode = in_array((string) ($settings['logo_mode'] ?? 'both'), ['both', 'own', 'school', 'none'], true)
+$logoMode = in_array((string) ($settings['logo_mode'] ?? 'none'), ['both', 'own', 'school', 'none'], true)
     ? (string) $settings['logo_mode']
-    : 'both';
-$ownLogoFile = resolveSafeAssetPath((string) ($settings['own_logo_path'] ?? '')) ?? resolveBrandIcon();
-$schoolLogoFile = resolveSafeAssetPath((string) ($settings['school_logo_path'] ?? '')) ?? resolveSchoolLogo();
+    : 'none';
+$ownLogoFile = resolveSafeAssetPath((string) ($settings['own_logo_path'] ?? ''));
+$schoolLogoFile = resolveSafeAssetPath((string) ($settings['school_logo_path'] ?? ''));
 $showOwnLogo = ($logoMode === 'both' || $logoMode === 'own') && $ownLogoFile !== null;
 $showSchoolLogo = ($logoMode === 'both' || $logoMode === 'school') && $schoolLogoFile !== null;
 
@@ -188,7 +151,7 @@ foreach ($events as $ev) {
 $p1 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_primary']) ? (string) $settings['accent_primary'] : '#6e1d36';
 $p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) ? (string) $settings['accent_secondary'] : '#36163b';
 $faviconPath = $ownLogoFile ?? $schoolLogoFile;
-$socialImage = resolveSocialImage();
+$socialImage = $ownLogoFile ?? $schoolLogoFile;
 
 $a11y = $_SESSION['mosaic_a11y'] ?? [];
 $bodyClasses = [];
@@ -252,7 +215,7 @@ if (!empty($a11y['reduced_motion'])) {
         <?php if ($showOwnLogo): ?>
           <img class="brand-img" src="<?= h($ownLogoFile) ?>" alt="<?= h((string) $settings['own_logo_label']) ?>" width="42" height="42">
         <?php elseif ($logoMode === 'none' || (!$showOwnLogo && !$showSchoolLogo)): ?>
-          <span class="brand-mark" aria-hidden="true">M</span>
+          <span class="brand-mark" aria-hidden="true">S</span>
         <?php endif; ?>
         <span>
           <?= h((string) $settings['site_title']) ?> <span class="version-pill">v<?= h($savedAppVersion) ?></span>
@@ -310,7 +273,8 @@ if (!empty($a11y['reduced_motion'])) {
       <h1><?= h((string) $settings['hero_title']) ?></h1>
       <p><?= h((string) $settings['hero_lead']) ?></p>
       <div style="display:flex; gap:10px; flex-wrap:wrap;">
-        <a class="btn btn-light" href="#kalender">Termine ansehen</a>
+        <a class="btn btn-light" href="plan.php">Stunden- &amp; Vertretungsplan</a>
+        <a class="btn btn-outline-light" href="#kalender">Termine ansehen</a>
         <a class="btn btn-outline-light" href="mosaic_hub.php">Hilfe &amp; Gesprächsanfrage</a>
         <a class="btn btn-outline-light" href="student_parent.php">Schüler- &amp; Elternbereich</a>
       </div>
@@ -320,7 +284,7 @@ if (!empty($a11y['reduced_motion'])) {
   <section id="kalender" class="section">
     <div class="section-head">
       <h2>Kalender &amp; Termine</h2>
-      <p>Kommende Treffen und Aktionen im Safe Space (automatisch aktuell).</p>
+      <p>Kommende schulweite Termine und Angebote (automatisch aktuell).</p>
     </div>
 
     <div class="calendar-layout">

@@ -85,7 +85,7 @@ if (!empty($a11y['reduced_motion'])) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mosaic (v<?= ph($savedAppVersion) ?>) – Barrierefreiheit, Kennzahlen &amp; Audit-Log</title>
+  <title>Schulportal (v<?= ph($savedAppVersion) ?>) – Barrierefreiheit, Kennzahlen &amp; Audit-Log</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     body.a11y-large-text { font-size: 1.12rem; }
@@ -110,16 +110,16 @@ if (!empty($a11y['reduced_motion'])) {
 <header class="site-header">
   <div class="container header-inner">
     <a class="brand-link" href="index.php">
-      <span class="brand-mark" aria-hidden="true">M</span>
+      <span class="brand-mark" aria-hidden="true">S</span>
       <span>
-        Mosaic Kennzahlen &amp; A11y <span class="version-pill">v<?= ph($savedAppVersion) ?></span>
+        Schulportal-Kennzahlen &amp; A11y <span class="version-pill">v<?= ph($savedAppVersion) ?></span>
         <span class="brand-sub">Barrierefreiheit, Auswertungen &amp; Protokoll</span>
       </span>
     </a>
     <nav aria-label="Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
-        <li><a href="mosaic_hub.php">Mosaic Hub</a></li>
+        <li><a href="mosaic_hub.php">Team &amp; Hilfe</a></li>
         <li><a href="student_parent.php">Schüler &amp; Eltern</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
@@ -162,7 +162,7 @@ if (!empty($a11y['reduced_motion'])) {
     </section>
 
     <section class="surface">
-      <h2 style="margin:0 0 8px; font-size:1.25rem; color:var(--mosaic-plum);">Kennzahlen (Safe Space · v<?= ph($savedAppVersion) ?>)</h2>
+      <h2 style="margin:0 0 8px; font-size:1.25rem; color:var(--mosaic-plum);">Schulweite Kennzahlen (v<?= ph($savedAppVersion) ?>)</h2>
       <?php if (!$canInsights): ?>
         <p style="margin:0; color:var(--mosaic-muted); font-size:0.92rem;">
           Detaillierte Kennzahlen sind für angemeldete Team- oder Lehrkraft-Accounts mit der Berechtigung <code>dashboard.view</code> freigeschaltet.

@@ -34,28 +34,6 @@ function resolveSafeDisplayImage(string $rawPath): ?string
     return $clean;
 }
 
-function resolveDefaultOwnLogo(): ?string
-{
-    foreach (['assets/mosaic-icon.png', 'assets/mosaic-badge.png', 'assets/mosaic-banner.png'] as $cand) {
-        $safe = resolveSafeDisplayImage($cand);
-        if ($safe !== null) {
-            return $safe;
-        }
-    }
-    return null;
-}
-
-function resolveDefaultSchoolLogo(): ?string
-{
-    foreach (['assets/ckr-logo.jpg'] as $cand) {
-        $safe = resolveSafeDisplayImage($cand);
-        if ($safe !== null) {
-            return $safe;
-        }
-    }
-    return null;
-}
-
 $db = mosaicDb();
 $savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
 
@@ -67,14 +45,14 @@ foreach ($metaRows as $r) {
 }
 
 $settings = array_merge([
-    'site_title' => 'Mosaic – Safe Space',
-    'school_line' => 'Carl-Krämer-Realschule Hilchenbach',
+    'site_title' => 'Schulportal',
+    'school_line' => 'Schulname im Team-Studio eintragen',
     'accent_primary' => '#6e1d36',
     'accent_secondary' => '#36163b',
-    'logo_mode' => 'both',
-    'own_logo_path' => resolveDefaultOwnLogo() ?? '',
-    'own_logo_label' => 'Mosaic',
-    'school_logo_path' => resolveDefaultSchoolLogo() ?? '',
+    'logo_mode' => 'none',
+    'own_logo_path' => '',
+    'own_logo_label' => 'Schulportal',
+    'school_logo_path' => '',
     'school_logo_label' => 'Schule',
 ], $metaMap['settings'] ?? []);
 
@@ -86,11 +64,11 @@ $displayConfig = array_merge([
     'ticker_speed' => 24,
 ], $metaMap['display_config'] ?? []);
 
-$logoMode = in_array((string) ($settings['logo_mode'] ?? 'both'), ['both', 'own', 'school', 'none'], true)
+$logoMode = in_array((string) ($settings['logo_mode'] ?? 'none'), ['both', 'own', 'school', 'none'], true)
     ? (string) $settings['logo_mode']
-    : 'both';
-$ownLogoImg = resolveSafeDisplayImage((string) ($settings['own_logo_path'] ?? '')) ?? resolveDefaultOwnLogo();
-$schoolLogoImg = resolveSafeDisplayImage((string) ($settings['school_logo_path'] ?? '')) ?? resolveDefaultSchoolLogo();
+    : 'none';
+$ownLogoImg = resolveSafeDisplayImage((string) ($settings['own_logo_path'] ?? ''));
+$schoolLogoImg = resolveSafeDisplayImage((string) ($settings['school_logo_path'] ?? ''));
 $showOwnLogo = ($logoMode === 'both' || $logoMode === 'own') && $ownLogoImg !== null;
 $showSchoolLogo = ($logoMode === 'both' || $logoMode === 'school') && $schoolLogoImg !== null;
 

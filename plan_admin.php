@@ -297,11 +297,30 @@ $today = date('Y-m-d');
   <title>Stunden- &amp; Vertretungsplan verwalten (v<?= planAdminEscape($savedAppVersion) ?>)</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
-    .plan-admin-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
-    .plan-admin-table-wrap { overflow-x:auto; }
+    .plan-admin-page { display:grid; gap:18px; padding-top:24px; padding-bottom:64px; }
+    .plan-admin-hero { padding:0; }
+    .plan-admin-hero .hero-card { margin:0; }
+    .plan-admin-section { min-width:0; }
+    .plan-admin-section h2 { margin:0 0 14px; color:var(--mosaic-plum); font-size:1.2rem; }
+    .plan-admin-intro { margin:0; color:var(--mosaic-muted); }
+    .plan-admin-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; }
+    .plan-time-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
+    .plan-time-card { margin:0; padding:14px; box-shadow:none; }
+    .plan-time-card strong { display:block; margin-bottom:8px; color:var(--mosaic-plum); }
+    .plan-time-card .grid-2 { gap:8px; }
+    .plan-admin-form .field { margin-bottom:0; }
+    .plan-admin-form-actions { margin-top:14px; }
+    .plan-admin-help { margin:0 0 14px; color:var(--mosaic-muted); font-size:.9rem; }
+    .plan-admin-warning { padding:10px 12px; border-left:4px solid #d59a2a; border-radius:8px; background:#fff7e6; color:#5c3b00; }
+    .plan-admin-table-wrap { overflow-x:auto; border:1px solid var(--mosaic-line); border-radius:12px; }
     .plan-admin-table { width:100%; border-collapse:collapse; min-width:720px; }
-    .plan-admin-table th,.plan-admin-table td { border-bottom:1px solid var(--mosaic-line); padding:9px; text-align:left; vertical-align:top; }
-    .plan-admin-table th { color:var(--mosaic-plum); }
+    .plan-admin-table th,.plan-admin-table td { border-bottom:1px solid var(--mosaic-line); padding:10px 12px; text-align:left; vertical-align:top; }
+    .plan-admin-table thead th { background:#f6effa; color:var(--mosaic-plum); font-size:.85rem; white-space:nowrap; }
+    .plan-admin-table tbody tr:nth-child(even) { background:#fcfafc; }
+    .plan-admin-table tbody tr:last-child > * { border-bottom:0; }
+    .plan-admin-table td:last-child { white-space:nowrap; }
+    .plan-admin-status { display:inline-block; padding:3px 8px; border-radius:999px; background:#f4e8f0; color:var(--mosaic-wine); font-size:.78rem; font-weight:700; white-space:nowrap; }
+    .plan-admin-status--cancelled { background:#fff0f3; color:#7d152b; }
   </style>
 </head>
 <body>
@@ -317,17 +336,23 @@ $today = date('Y-m-d');
     </nav>
   </div>
 </header>
-<main class="container" style="padding-top:24px; padding-bottom:64px;">
-  <h1>Stunden- &amp; Vertretungsplan</h1>
-  <p>Öffentliche Leseansicht ohne Schülerdaten: <a href="plan.php">plan.php</a>. Stundenplanänderungen gelten pro Klasse, Wochentag und Stunde; Vertretungen überschreiben den Wochenplan nur am angegebenen Datum. Speichern eines bereits belegten Klassen-/Tages-/Stundenfelds aktualisiert den Eintrag.</p>
+<main class="container plan-admin-page">
+  <section class="hero plan-admin-hero">
+    <div class="hero-card">
+      <span class="hero-eyebrow">Team-Studio · Verwaltung</span>
+      <h1>Stunden- &amp; Vertretungsplan</h1>
+      <p>Pflege den Wochenplan und veröffentliche tagesbezogene Änderungen für alle Klassen. Ein bereits belegtes Klassen-/Tages-/Stundenfeld wird beim Speichern aktualisiert.</p>
+      <a class="btn btn-light" href="plan.php">Öffentliche Anzeige öffnen</a>
+    </div>
+  </section>
   <?php foreach ($notices as $notice): ?><div class="notice notice--ok"><?= planAdminEscape($notice) ?></div><?php endforeach; ?>
   <?php foreach ($errors as $error): ?><div class="notice notice--err"><?= planAdminEscape($error) ?></div><?php endforeach; ?>
 
-  <section class="surface" style="margin:18px 0;">
+  <section class="surface plan-admin-section">
     <h2>Stundenzeiten</h2>
-    <div class="plan-admin-grid">
+    <div class="plan-time-grid">
       <?php foreach ($periodTimes as $period): ?>
-        <form method="post" class="surface" style="margin:0; box-shadow:none;">
+        <form method="post" class="surface plan-time-card">
           <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
           <input type="hidden" name="action" value="save_period_time">
           <input type="hidden" name="period_number" value="<?= (int) $period['period_number'] ?>">
@@ -342,9 +367,9 @@ $today = date('Y-m-d');
     </div>
   </section>
 
-  <section class="surface" style="margin:18px 0;">
+  <section class="surface plan-admin-section">
     <h2>Wöchentlichen Stundenplan eintragen</h2>
-    <form method="post">
+    <form method="post" class="plan-admin-form">
       <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
       <input type="hidden" name="action" value="save_timetable_entry">
       <div class="plan-admin-grid">
@@ -356,14 +381,14 @@ $today = date('Y-m-d');
         <div class="field"><label for="schedule_teacher">Lehrkraft</label><input id="schedule_teacher" name="teacher" maxlength="120"></div>
         <div class="field"><label for="schedule_room">Raum</label><input id="schedule_room" name="room" maxlength="80"></div>
       </div>
-      <button class="btn" type="submit">Stundenplaneintrag speichern</button>
+      <div class="plan-admin-form-actions"><button class="btn" type="submit">Stundenplaneintrag speichern</button></div>
     </form>
   </section>
 
-  <section class="surface" style="margin:18px 0;">
+  <section class="surface plan-admin-section">
     <h2>Vertretung / Änderung für ein Datum</h2>
-    <p>Alle Angaben in diesem Bereich werden öffentlich angezeigt. Keine personenbezogenen oder vertraulichen Angaben eintragen.</p>
-    <form method="post">
+    <p class="plan-admin-help plan-admin-warning">Alle Angaben werden öffentlich angezeigt. Bitte keine personenbezogenen oder vertraulichen Informationen eintragen.</p>
+    <form method="post" class="plan-admin-form">
       <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
       <input type="hidden" name="action" value="save_substitution">
       <div class="plan-admin-grid">
@@ -377,13 +402,13 @@ $today = date('Y-m-d');
         <div class="field"><label for="sub_room">Raum</label><input id="sub_room" name="room" maxlength="80"></div>
         <div class="field"><label for="sub_notes">Hinweis</label><input id="sub_notes" name="notes" maxlength="255"></div>
       </div>
-      <button class="btn" type="submit">Änderung veröffentlichen</button>
+      <div class="plan-admin-form-actions"><button class="btn" type="submit">Änderung veröffentlichen</button></div>
     </form>
   </section>
 
   <datalist id="schoolClasses"><?php foreach ($classes as $class): ?><option value="<?= planAdminEscape((string) $class) ?>"><?php endforeach; ?></datalist>
 
-  <section class="surface" style="margin:18px 0;">
+  <section class="surface plan-admin-section">
     <h2>Eingetragener Wochenplan</h2>
     <?php if ($schedule === []): ?>
       <p>Noch keine Stundenplaneinträge erfasst.</p>
@@ -412,7 +437,7 @@ $today = date('Y-m-d');
     <?php endif; ?>
   </section>
 
-  <section class="surface" style="margin:18px 0;">
+  <section class="surface plan-admin-section">
     <h2>Vertretungen und Änderungen</h2>
     <?php if ($substitutions === []): ?>
       <p>Keine Vertretungen im Zeitraum der letzten sieben Tage und der Zukunft eingetragen.</p>
@@ -425,7 +450,7 @@ $today = date('Y-m-d');
             <td><?= planAdminEscape((string) $substitution['substitute_date']) ?></td>
             <td><?= planAdminEscape((string) $substitution['class_name']) ?></td>
             <td><?= (int) $substitution['period_number'] ?><?= (int) $substitution['period_count'] === 2 ? '.–' . ((int) $substitution['period_number'] + 1) . '. Stunde' : '. Stunde' ?></td>
-            <td><?= $substitution['status'] === 'cancelled' ? 'Entfällt' : 'Geändert' ?></td>
+            <td><span class="plan-admin-status <?= $substitution['status'] === 'cancelled' ? 'plan-admin-status--cancelled' : '' ?>"><?= $substitution['status'] === 'cancelled' ? 'Entfällt' : 'Geändert' ?></span></td>
             <td><?= planAdminEscape((string) $substitution['subject']) ?></td>
             <td><?= planAdminEscape((string) $substitution['teacher']) ?></td>
             <td><?= planAdminEscape((string) $substitution['room']) ?></td>

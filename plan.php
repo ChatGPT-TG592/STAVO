@@ -93,20 +93,36 @@ function planEscape(string $value): string
   <meta name="description" content="Öffentlicher Stunden- und Vertretungsplan der Schule.">
   <link rel="stylesheet" href="assets/style.css">
   <style>
-    .public-plan { overflow-x:auto; }
-    .public-plan table { width:100%; min-width:720px; border-collapse:collapse; }
-    .public-plan th,.public-plan td { border:1px solid var(--mosaic-line); padding:10px; text-align:left; vertical-align:top; }
-    .public-plan th { background:#f6effa; color:var(--mosaic-plum); }
-    .public-plan .selected-day { background:#fff7e6; }
-    .public-plan-time { display:block; color:var(--mosaic-muted); font-size:.82rem; white-space:nowrap; }
-    .public-plan-change { display:inline-block; margin-bottom:4px; padding:2px 7px; border-radius:999px; background:#fff0f3; color:#7d152b; font-size:.76rem; font-weight:800; }
-    .public-plan-empty { color:var(--mosaic-muted); }
+    .plan-page { display:grid; gap:18px; padding-top:24px; padding-bottom:64px; }
+    .plan-hero { padding:0; }
+    .plan-hero .hero-card { margin:0; }
+    .plan-filter { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); align-items:end; gap:14px; }
+    .plan-filter .field { margin:0; }
+    .plan-filter .btn { margin-bottom:0; }
+    .plan-section-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin:0 0 14px; }
+    .plan-section-heading h2 { margin:0; color:var(--mosaic-plum); font-size:1.2rem; }
+    .plan-section-heading p { margin:4px 0 0; color:var(--mosaic-muted); font-size:.9rem; }
+    .plan-table-wrap { overflow-x:auto; border:1px solid var(--mosaic-line); border-radius:12px; }
+    .plan-table { width:100%; min-width:720px; border-collapse:collapse; }
+    .plan-table th,.plan-table td { border-bottom:1px solid var(--mosaic-line); padding:11px 12px; text-align:left; vertical-align:top; }
+    .plan-table thead th { background:#f6effa; color:var(--mosaic-plum); font-size:.85rem; }
+    .plan-table tbody tr:last-child > * { border-bottom:0; }
+    .plan-table tbody tr:nth-child(even) { background:#fcfafc; }
+    .plan-table .selected-day { background:#fff7e6; }
+    .plan-table-time { display:block; margin-top:3px; color:var(--mosaic-muted); font-size:.82rem; white-space:nowrap; }
+    .plan-change-badge { display:inline-block; margin-bottom:5px; padding:3px 8px; border:1px solid #f3b6c2; border-radius:999px; background:#fff0f3; color:#7d152b; font-size:.72rem; font-weight:800; letter-spacing:.03em; }
+    .plan-empty-state { margin:0; padding:14px 16px; border-radius:12px; background:#f8f3f8; color:var(--mosaic-muted); }
+    .plan-disclaimer { margin:0; color:var(--mosaic-muted); font-size:.84rem; }
+    @media (max-width:639px) {
+      .plan-table th,.plan-table td { padding:9px; }
+      .plan-section-heading h2 { font-size:1.08rem; }
+    }
   </style>
 </head>
 <body>
 <header class="site-header">
   <div class="container header-inner">
-    <a class="brand-link" href="index.php">Mosaic · Stunden- &amp; Vertretungsplan · v<?= planEscape($savedAppVersion) ?></a>
+    <a class="brand-link" href="index.php">Schulportal · Stunden- &amp; Vertretungsplan · v<?= planEscape($savedAppVersion) ?></a>
     <nav aria-label="Plan-Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
@@ -115,14 +131,17 @@ function planEscape(string $value): string
     </nav>
   </div>
 </header>
-<main class="container" style="padding-top:24px; padding-bottom:64px;">
-  <section class="hero">
-    <h1>Stunden- &amp; Vertretungsplan</h1>
-    <p>Die Vertretungsübersicht zeigt alle Klassen für das ausgewählte Datum. Darunter kannst du zusätzlich den Wochenplan einer Klasse ansehen.</p>
+<main class="container plan-page">
+  <section class="hero plan-hero">
+    <div class="hero-card">
+      <span class="hero-eyebrow">Öffentlicher Schulplan</span>
+      <h1>Stunden- &amp; Vertretungsplan</h1>
+      <p>Alle Vertretungen für den gewählten Tag und der Wochenplan der ausgewählten Klasse auf einen Blick.</p>
+    </div>
   </section>
 
-  <section class="surface" style="margin-bottom:18px;">
-    <form method="get" class="grid-2">
+  <section class="surface">
+    <form method="get" class="plan-filter">
       <div class="field">
         <label for="class">Klasse</label>
         <select id="class" name="class" required>
@@ -139,13 +158,19 @@ function planEscape(string $value): string
     </form>
   </section>
 
-  <section class="surface" style="margin-bottom:18px;">
-    <h2>Alle Vertretungen · <?= planEscape($dateLabel) ?></h2>
+  <section class="surface">
+    <div class="plan-section-heading">
+      <div>
+        <h2>Alle Vertretungen</h2>
+        <p><?= planEscape($dateLabel) ?> · alle Klassen</p>
+      </div>
+      <span class="tag"><?= count($allSubstitutions) ?> <?= count($allSubstitutions) === 1 ? 'Änderung' : 'Änderungen' ?></span>
+    </div>
     <?php if ($allSubstitutions === []): ?>
-      <p class="public-plan-empty">Für dieses Datum sind keine Vertretungen oder Änderungen eingetragen.</p>
+      <p class="plan-empty-state">Für dieses Datum sind keine Vertretungen oder Änderungen eingetragen.</p>
     <?php else: ?>
-      <div class="public-plan">
-        <table>
+      <div class="plan-table-wrap">
+        <table class="plan-table">
           <thead><tr><th>Klasse</th><th>Stunde</th><th>Status</th><th>Fach</th><th>Lehrkraft</th><th>Raum</th><th>Hinweis</th></tr></thead>
           <tbody>
           <?php foreach ($allSubstitutions as $substitution):
@@ -175,9 +200,14 @@ function planEscape(string $value): string
     <div class="notice">Derzeit sind noch keine Klassen oder Stundenplaneinträge vorhanden.</div>
   <?php else: ?>
     <section class="surface">
-      <h2><?= planEscape($className) ?> · Wochenübersicht</h2>
-      <div class="public-plan">
-        <table>
+      <div class="plan-section-heading">
+        <div>
+          <h2><?= planEscape($className) ?> · Wochenübersicht</h2>
+          <p>Die markierte Spalte entspricht dem gewählten Datum.</p>
+        </div>
+      </div>
+      <div class="plan-table-wrap">
+        <table class="plan-table">
           <thead>
             <tr>
               <th>Stunde</th>
@@ -186,7 +216,7 @@ function planEscape(string $value): string
               ?>
                 <th class="<?= $weekday === $selectedWeekday ? 'selected-day' : '' ?>">
                   <?= planEscape($name) ?>
-                  <span class="public-plan-time"><?= planEscape($columnDate->format('d.m.')) ?></span>
+                  <span class="plan-table-time"><?= planEscape($columnDate->format('d.m.')) ?></span>
                 </th>
               <?php endforeach; ?>
             </tr>
@@ -199,7 +229,7 @@ function planEscape(string $value): string
                   : '';
           ?>
             <tr>
-              <th><?= $period ?>. Stunde<?= $timeLabel !== '' ? '<span class="public-plan-time">' . planEscape($timeLabel) . '</span>' : '' ?></th>
+              <th><?= $period ?>. Stunde<?= $timeLabel !== '' ? '<span class="plan-table-time">' . planEscape($timeLabel) . '</span>' : '' ?></th>
               <?php foreach ($weekdays as $weekday => $name):
                   $entry = $schedule[$weekday][$period] ?? null;
                   $change = $weekday === $selectedWeekday ? ($substitutions[$period] ?? null) : null;
@@ -219,21 +249,21 @@ function planEscape(string $value): string
               ?>
                 <td class="<?= $weekday === $selectedWeekday ? 'selected-day' : '' ?>">
                   <?php if ($change !== null && $change['status'] === 'cancelled'): ?>
-                    <span class="public-plan-change">ENTFÄLLT<?= (int) $change['period_count'] === 2 ? ' · Doppelstunde ' . ((int) $change['period_offset'] + 1) . '/2' : '' ?></span>
+                    <span class="plan-change-badge">ENTFÄLLT<?= (int) $change['period_count'] === 2 ? ' · Doppelstunde ' . ((int) $change['period_offset'] + 1) . '/2' : '' ?></span>
                     <?php if ((string) $change['notes'] !== ''): ?><div><?= planEscape((string) $change['notes']) ?></div><?php endif; ?>
                   <?php elseif ($change !== null): ?>
-                    <span class="public-plan-change">ÄNDERUNG<?= (int) $change['period_count'] === 2 ? ' · Doppelstunde ' . ((int) $change['period_offset'] + 1) . '/2' : '' ?></span>
+                    <span class="plan-change-badge">ÄNDERUNG<?= (int) $change['period_count'] === 2 ? ' · Doppelstunde ' . ((int) $change['period_offset'] + 1) . '/2' : '' ?></span>
                     <strong><?= planEscape($changeSubject) ?></strong>
                     <?php if ($teacher !== ''): ?><div><?= planEscape($teacher) ?></div><?php endif; ?>
                     <?php if ($room !== ''): ?><div>Raum <?= planEscape($room) ?></div><?php endif; ?>
                     <?php if ((string) $change['notes'] !== ''): ?><div><?= planEscape((string) $change['notes']) ?></div><?php endif; ?>
                   <?php elseif ($entry !== null): ?>
                     <strong><?= planEscape((string) $entry['subject']) ?></strong>
-                    <?php if ((int) $entry['period_count'] === 2): ?><span class="public-plan-time">Doppelstunde <?= (int) $entry['period_offset'] + 1 ?>/2</span><?php endif; ?>
+                    <?php if ((int) $entry['period_count'] === 2): ?><span class="plan-table-time">Doppelstunde <?= (int) $entry['period_offset'] + 1 ?>/2</span><?php endif; ?>
                     <?php if ((string) $entry['teacher'] !== ''): ?><div><?= planEscape((string) $entry['teacher']) ?></div><?php endif; ?>
                     <?php if ((string) $entry['room'] !== ''): ?><div>Raum <?= planEscape((string) $entry['room']) ?></div><?php endif; ?>
                   <?php else: ?>
-                    <span class="public-plan-empty">–</span>
+                    <span class="plan-empty-state">–</span>
                   <?php endif; ?>
                 </td>
               <?php endforeach; ?>
@@ -244,7 +274,7 @@ function planEscape(string $value): string
       </div>
     </section>
   <?php endif; ?>
-  <p style="margin-top:14px; color:var(--mosaic-muted); font-size:.85rem;">Öffentliche Anzeige. Bitte keine personenbezogenen oder vertraulichen Angaben in Vertretungshinweisen eintragen.</p>
+  <p class="plan-disclaimer">Öffentliche Anzeige. Bitte keine personenbezogenen oder vertraulichen Angaben in Vertretungshinweisen eintragen.</p>
 </main>
 <?= mosaicRenderAutoSyncScript('api_sync.php', 60000, true) ?>
 </body>

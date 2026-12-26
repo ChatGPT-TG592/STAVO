@@ -133,8 +133,8 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
                     'form_data' => [
                         'entry_date' => $eDate,
                         'slot_label' => trim((string) ($_POST['slot_label'] ?? '1. Pause')) ?: '1. Pause',
-                        'group_or_class' => trim((string) ($_POST['group_or_class'] ?? 'Safe Space')) ?: 'Safe Space',
-                        'room_label' => trim((string) ($_POST['room_label'] ?? 'Mosaic-Raum')) ?: 'Mosaic-Raum',
+                        'group_or_class' => trim((string) ($_POST['group_or_class'] ?? 'Allgemein')) ?: 'Allgemein',
+                        'room_label' => trim((string) ($_POST['room_label'] ?? 'Schulbereich')) ?: 'Schulbereich',
                         'mood_tag' => trim((string) ($_POST['mood_tag'] ?? 'Ruhig & offen')) ?: 'Ruhig & offen',
                         'topic_summary' => $topic,
                         'notes' => trim((string) ($_POST['notes'] ?? '')),
@@ -164,7 +164,7 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
                 }
 
                 $groupOrClass = trim((string) ($_POST['group_or_class'] ?? ''));
-                if ($groupOrClass === '' || $groupOrClass === 'Safe Space') {
+                if ($groupOrClass === '' || $groupOrClass === 'Allgemein') {
                     if (!empty($selectedClasses)) {
                         $groupOrClass = implode(', ', array_values($selectedClasses));
                     } elseif (!empty($selectedStudentIds)) {
@@ -175,9 +175,9 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
                                 $clsSet[$cL] = $cL;
                             }
                         }
-                        $groupOrClass = !empty($clsSet) ? implode(', ', array_keys($clsSet)) : 'Safe Space';
+                        $groupOrClass = !empty($clsSet) ? implode(', ', array_keys($clsSet)) : 'Allgemein';
                     } else {
-                        $groupOrClass = 'Safe Space';
+                        $groupOrClass = 'Allgemein';
                     }
                 }
 
@@ -192,7 +192,7 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
                     ':d' => $eDate,
                     ':slot' => trim((string) ($_POST['slot_label'] ?? '1. Pause')) ?: '1. Pause',
                     ':grp' => $groupOrClass,
-                    ':room' => trim((string) ($_POST['room_label'] ?? 'Mosaic-Raum')) ?: 'Mosaic-Raum',
+                    ':room' => trim((string) ($_POST['room_label'] ?? 'Schulbereich')) ?: 'Schulbereich',
                     ':auth' => $tUser,
                     ':mood' => trim((string) ($_POST['mood_tag'] ?? 'Ruhig & offen')) ?: 'Ruhig & offen',
                     ':topic' => $topic,
@@ -220,8 +220,8 @@ $recentClassbook = $tUser !== null
 $qForm = $disambiguationPrompt['form_data'] ?? [
     'entry_date' => date('Y-m-d'),
     'slot_label' => '1. Pause',
-    'group_or_class' => 'Safe Space',
-    'room_label' => 'Mosaic-Raum',
+    'group_or_class' => 'Allgemein',
+    'room_label' => 'Schulbereich',
     'mood_tag' => 'Ruhig & offen',
     'topic_summary' => '',
     'notes' => '',
@@ -238,7 +238,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mosaic – Lehrer-Portal</title>
+  <title>Schulportal – Lehrkräfte</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .t-field { margin-bottom: 12px; }
@@ -298,17 +298,18 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
 <header class="site-header">
   <div class="container header-inner">
     <a class="brand-link" href="index.php">
-      <span class="brand-mark" aria-hidden="true">M</span>
+      <span class="brand-mark" aria-hidden="true">S</span>
       <span>
-        Mosaic Lehrer-Portal
-        <span class="brand-sub">Pausenplan &amp; Safe-Space-Klassenbuch</span>
+        Schulportal · Lehrkräfte
+        <span class="brand-sub">Pausenplan &amp; Klassenbuch</span>
       </span>
     </a>
     <nav aria-label="Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
-        <li><a href="mosaic_hub.php">Mosaic Hub</a></li>
+        <li><a href="mosaic_hub.php">Team &amp; Hilfe</a></li>
         <li><a href="display.php?audience=teachers">Lehrer-Monitor</a></li>
+        <?php if ($tUser !== null && mosaicHasPermission($db, $tUser, 'emergency.view')): ?><li><a href="emergency_display.php">Mitarbeiter-Lagebild</a></li><?php endif; ?>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
         <?php if ($tUser !== null): ?>
           <li><a href="teachers.php?logout=1">Logout (<?= th($tUser) ?>)</a></li>

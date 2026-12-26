@@ -4,7 +4,7 @@ declare(strict_types=1);
 const MOSAIC_DATA_DIR = __DIR__ . '/data';
 const MOSAIC_CONFIG_FILE = MOSAIC_DATA_DIR . '/config.php';
 const MOSAIC_LEGACY_CONTENT_FILE = MOSAIC_DATA_DIR . '/content.json';
-const MOSAIC_LATEST_SCHEMA_VERSION = 7;
+const MOSAIC_LATEST_SCHEMA_VERSION = 9;
 const MOSAIC_APP_VERSION = '2.3.7';
 
 function mosaicSendSecurityHeaders(): void
@@ -263,6 +263,9 @@ function mosaicGetDataFingerprint(PDO $db): string
         'mosaic_classes' => ['id'],
         'mosaic_event_registrations' => ['id'],
         'mosaic_events' => ['id'],
+        'mosaic_emergency_incidents' => ['id'],
+        'mosaic_emergency_plans' => ['id'],
+        'mosaic_emergency_updates' => ['id'],
         'mosaic_messages' => ['id'],
         'mosaic_meta' => ['meta_key'],
         'mosaic_notifications' => ['id'],
@@ -454,7 +457,7 @@ function runMosaicMigrations(PDO $db): void
               `break_slot` VARCHAR(60) NOT NULL DEFAULT '1. Pause',
               `person_name` VARCHAR(120) NOT NULL,
               `person_role` VARCHAR(60) NOT NULL DEFAULT 'Lehrkraft',
-              `room_or_area` VARCHAR(120) NOT NULL DEFAULT 'Mosaic-Raum',
+              `room_or_area` VARCHAR(120) NOT NULL DEFAULT 'Schulbereich',
               `notes` TEXT NOT NULL,
               PRIMARY KEY (`id`),
               KEY `idx_duty_date_slot` (`duty_date`, `break_slot`)
@@ -486,20 +489,20 @@ function runMosaicMigrations(PDO $db): void
             $sStmt->execute([
                 ':id' => 'sld_welcome',
                 ':ord' => 1,
-                ':title' => 'Willkommen im Mosaic Safe Space',
-                ':badge' => 'Safe Space',
-                ':body' => 'Ruhe, offene Ohren und gemeinsame Aktionen an der Carl-Krämer-Realschule Hilchenbach.',
-                ':img' => 'assets/mosaic-banner.png',
+                ':title' => 'Willkommen im Schulportal',
+                ':badge' => 'Schule',
+                ':body' => 'Aktuelle Informationen und Angebote für den Schulalltag.',
+                ':img' => '',
                 ':dur' => 12,
                 ':aud' => 'both',
             ]);
             $sStmt->execute([
                 ':id' => 'sld_team',
                 ':ord' => 2,
-                ':title' => 'Pausen- & Team-Infos',
-                ':badge' => 'Pausen',
-                ':body' => 'Aktuelle Pausenbesetzung und Hinweise für Lehrkräfte und Team im geschützten Bereich.',
-                ':img' => 'assets/mosaic-badge.png',
+                ':title' => 'Hinweise für Mitarbeitende',
+                ':badge' => 'Team',
+                ':body' => 'Freigegebene schulinterne Hinweise für Lehrkräfte und Mitarbeitende.',
+                ':img' => '',
                 ':dur' => 12,
                 ':aud' => 'teachers',
             ]);
@@ -545,8 +548,8 @@ function runMosaicMigrations(PDO $db): void
               `id` VARCHAR(40) NOT NULL,
               `entry_date` DATE NOT NULL,
               `slot_label` VARCHAR(60) NOT NULL DEFAULT '1. Pause',
-              `group_or_class` VARCHAR(100) NOT NULL DEFAULT 'Safe Space',
-              `room_label` VARCHAR(100) NOT NULL DEFAULT 'Mosaic-Raum',
+              `group_or_class` VARCHAR(100) NOT NULL DEFAULT 'Allgemein',
+              `room_label` VARCHAR(100) NOT NULL DEFAULT 'Schulbereich',
               `author_user` VARCHAR(64) NOT NULL DEFAULT '',
               `mood_tag` VARCHAR(60) NOT NULL DEFAULT 'Ruhig & offen',
               `topic_summary` VARCHAR(220) NOT NULL,
@@ -639,7 +642,7 @@ function runMosaicMigrations(PDO $db): void
             "CREATE TABLE IF NOT EXISTS `mosaic_tasks` (
               `id` VARCHAR(40) NOT NULL,
               `title` VARCHAR(200) NOT NULL,
-              `project_area` VARCHAR(80) NOT NULL DEFAULT 'Safe Space',
+              `project_area` VARCHAR(80) NOT NULL DEFAULT 'Schule',
               `priority` VARCHAR(20) NOT NULL DEFAULT 'normal',
               `status` VARCHAR(24) NOT NULL DEFAULT 'open',
               `assignee_user` VARCHAR(64) NOT NULL DEFAULT '',
@@ -930,6 +933,214 @@ function runMosaicMigrations(PDO $db): void
         $current = 7;
     }
 
+    if ($current < 8) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_emergency_incidents` (
+              `id` VARCHAR(40) NOT NULL,
+              `title` VARCHAR(160) NOT NULL,
+              `status` VARCHAR(16) NOT NULL DEFAULT 'prepared',
+              `severity` VARCHAR(16) NOT NULL DEFAULT 'warning',
+              `affected_area` VARCHAR(160) NOT NULL DEFAULT '',
+              `summary` TEXT NOT NULL,
+              `coordinator` VARCHAR(120) NOT NULL DEFAULT '',
+              `created_by` VARCHAR(64) NOT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              `resolved_at` TIMESTAMP NULL DEFAULT NULL,
+              PRIMARY KEY (`id`),
+              KEY `idx_emergency_status_updated` (`status`, `updated_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_emergency_updates` (
+              `id` VARCHAR(40) NOT NULL,
+              `incident_id` VARCHAR(40) NOT NULL,
+              `status` VARCHAR(16) NOT NULL,
+              `severity` VARCHAR(16) NOT NULL,
+              `message` TEXT NOT NULL,
+              `created_by` VARCHAR(64) NOT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_emergency_update_incident` (`incident_id`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        mosaicSetSchemaVersion($db, 8);
+        $current = 8;
+    }
+
+    if ($current < 9) {
+        $db->exec("ALTER TABLE `mosaic_break_duty` ALTER COLUMN `room_or_area` SET DEFAULT 'Schulbereich'");
+        $db->exec("ALTER TABLE `mosaic_classbook_entries` ALTER COLUMN `group_or_class` SET DEFAULT 'Allgemein'");
+        $db->exec("ALTER TABLE `mosaic_classbook_entries` ALTER COLUMN `room_label` SET DEFAULT 'Schulbereich'");
+        $db->exec("ALTER TABLE `mosaic_tasks` ALTER COLUMN `project_area` SET DEFAULT 'Schule'");
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `mosaic_emergency_plans` (
+              `id` VARCHAR(40) NOT NULL,
+              `situation` VARCHAR(120) NOT NULL,
+              `title` VARCHAR(160) NOT NULL,
+              `official_source` VARCHAR(255) NOT NULL DEFAULT '',
+              `purpose` TEXT NOT NULL,
+              `procedure_text` LONGTEXT NOT NULL,
+              `communication` TEXT NOT NULL,
+              `status` VARCHAR(16) NOT NULL DEFAULT 'draft',
+              `created_by` VARCHAR(64) NOT NULL,
+              `updated_by` VARCHAR(64) NOT NULL,
+              `approved_by` VARCHAR(64) DEFAULT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              `approved_at` TIMESTAMP NULL DEFAULT NULL,
+              PRIMARY KEY (`id`),
+              KEY `idx_emergency_plan_status` (`status`, `situation`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        if (!mosaicHasColumn($db, 'mosaic_emergency_incidents', 'plan_id')) {
+            $db->exec("ALTER TABLE `mosaic_emergency_incidents` ADD COLUMN `plan_id` VARCHAR(40) DEFAULT NULL AFTER `coordinator`");
+            $db->exec("ALTER TABLE `mosaic_emergency_incidents` ADD KEY `idx_emergency_incident_plan` (`plan_id`)");
+        }
+
+        $db->exec(
+            "INSERT IGNORE INTO `mosaic_permissions` (`perm_key`, `description`)
+             VALUES ('emergency.view', 'Freigegebene Notfallpläne und aktuelle Lageinformationen einsehen')"
+        );
+        $rolePermissionStmt = $db->prepare(
+            "INSERT IGNORE INTO `mosaic_role_permissions` (`role`, `perm_key`) VALUES (:role, 'emergency.view')"
+        );
+        foreach (['editor', 'teacher'] as $role) {
+            $rolePermissionStmt->execute([':role' => $role]);
+        }
+
+        $slideMigrations = [
+            [
+                'id' => 'sld_welcome',
+                'old_title' => 'Willkommen im Mosaic Safe Space',
+                'old_badge' => 'Safe Space',
+                'old_body' => 'Ruhe, offene Ohren und gemeinsame Aktionen an der Carl-Krämer-Realschule Hilchenbach.',
+                'old_image' => 'assets/mosaic-banner.png',
+                'title' => 'Willkommen im Schulportal',
+                'badge' => 'Schule',
+                'body' => 'Aktuelle Informationen und Angebote für den Schulalltag.',
+            ],
+            [
+                'id' => 'sld_team',
+                'old_title' => 'Pausen- & Team-Infos',
+                'old_badge' => 'Pausen',
+                'old_body' => 'Aktuelle Pausenbesetzung und Hinweise für Lehrkräfte und Team im geschützten Bereich.',
+                'old_image' => 'assets/mosaic-badge.png',
+                'title' => 'Hinweise für Mitarbeitende',
+                'badge' => 'Team',
+                'body' => 'Freigegebene schulinterne Hinweise für Lehrkräfte und Mitarbeitende.',
+            ],
+        ];
+        $updateSlide = $db->prepare(
+            "UPDATE `mosaic_slides`
+             SET `title` = :title, `badge` = :badge, `body` = :body, `image_url` = ''
+             WHERE `id` = :id AND `title` = :old_title AND `badge` = :old_badge
+               AND `body` = :old_body AND `image_url` = :old_image"
+        );
+        foreach ($slideMigrations as $slide) {
+            $updateSlide->execute([
+                ':id' => $slide['id'],
+                ':title' => $slide['title'],
+                ':badge' => $slide['badge'],
+                ':body' => $slide['body'],
+                ':old_title' => $slide['old_title'],
+                ':old_badge' => $slide['old_badge'],
+                ':old_body' => $slide['old_body'],
+                ':old_image' => $slide['old_image'],
+            ]);
+        }
+
+        $updateWelcomeBlock = $db->prepare(
+            "UPDATE `mosaic_blocks`
+             SET `title` = :title, `subtitle` = :subtitle, `body` = :body
+             WHERE `id` = 'blk_welcome' AND `title` = :old_title
+               AND `subtitle` = :old_subtitle AND `body` = :old_body"
+        );
+        $updateWelcomeBlock->execute([
+            ':title' => 'Willkommen im Schulportal',
+            ':subtitle' => 'Informationen rund um den Schulalltag',
+            ':body' => "Hier bündelt die Schule aktuelle Informationen, Termine und digitale Angebote.\nSeitentitel, Inhalte und schulische Angaben lassen sich standortbezogen konfigurieren.",
+            ':old_title' => 'Willkommen im Mosaic',
+            ':old_subtitle' => 'Unser Safe Space an der Carl-Krämer-Realschule Hilchenbach',
+            ':old_body' => "Ein geschützter Ort zum Durchatmen, Reden, Zuhören und Gemeinschaft erleben.\nAlle Gespräche bleiben vertraulich, respektvoll und wertschätzend.",
+        ]);
+        $legacyOfferItems = json_encode([
+            ['title' => 'Offener Raum', 'meta' => 'Ruhe & Ankommen', 'text' => 'Ein sicherer Rückzugsort mit entspannter Atmosphäre im Schulalltag.'],
+            ['title' => 'Gespräche & Ideen', 'meta' => 'Vertraulich & offen', 'text' => 'Raum für Fragen, Themenrunden und gemeinsame Projekte aus der Schülerschaft.'],
+        ], JSON_UNESCAPED_UNICODE);
+        $schoolOfferItems = json_encode([
+            ['title' => 'Stunden- und Vertretungsplan', 'meta' => 'Schulweit', 'text' => 'Klassenstundenpläne und datumsbezogene Vertretungen an einer Stelle.'],
+            ['title' => 'Team & Hilfe', 'meta' => 'Interne Werkzeuge', 'text' => 'Ressourcen, Aufgaben und schulinterne Kommunikation für berechtigte Nutzer.'],
+        ], JSON_UNESCAPED_UNICODE);
+        if ($legacyOfferItems !== false && $schoolOfferItems !== false) {
+            $updateOffersBlock = $db->prepare(
+                "UPDATE `mosaic_blocks`
+                 SET `title` = :title, `subtitle` = :subtitle, `items_json` = :items
+                 WHERE `id` = 'blk_offers' AND `title` = :old_title
+                   AND `subtitle` = :old_subtitle AND `items_json` = :old_items"
+            );
+            $updateOffersBlock->execute([
+                ':title' => 'Bereiche im Schulportal',
+                ':subtitle' => 'Informationen und Werkzeuge für den Schulalltag',
+                ':items' => $schoolOfferItems,
+                ':old_title' => 'Was dich im Mosaic erwartet',
+                ':old_subtitle' => 'Angebote für Austausch, Ruhe und Miteinander',
+                ':old_items' => $legacyOfferItems,
+            ]);
+        }
+
+        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+        $settingsStmt->execute();
+        $rawSettings = $settingsStmt->fetchColumn();
+        if (is_string($rawSettings)) {
+            $settings = json_decode($rawSettings, true);
+            if (is_array($settings)) {
+                $legacyText = [
+                    'site_title' => [
+                        'Mosaic – Safe Space',
+                        'Schulportal',
+                    ],
+                    'hero_eyebrow' => [
+                        'Safe Space · Schule · Gemeinschaft',
+                        'Schulportal · Information · Organisation',
+                    ],
+                    'hero_title' => [
+                        'Ein geschützter Raum für dich im Schulalltag',
+                        'Das digitale Schulportal',
+                    ],
+                    'hero_lead' => [
+                        'Im Mosaic findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.',
+                        'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
+                    ],
+                    'own_logo_label' => [
+                        'Mosaic',
+                        'Schulportal',
+                    ],
+                    'legal_note' => [
+                        'Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).',
+                        'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
+                    ],
+                ];
+                $settingsChanged = false;
+                foreach ($legacyText as $key => [$legacyValue, $newValue]) {
+                    if (($settings[$key] ?? null) === $legacyValue) {
+                        $settings[$key] = $newValue;
+                        $settingsChanged = true;
+                    }
+                }
+                if ($settingsChanged) {
+                    $saveSettings = $db->prepare("UPDATE `mosaic_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'");
+                    $saveSettings->execute([
+                        ':value' => json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+                    ]);
+                }
+            }
+        }
+
+        mosaicSetSchemaVersion($db, 9);
+        $current = 9;
+    }
+
     mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
 }
 
@@ -1166,15 +1377,20 @@ function ensureMosaicSchema(): void
                 'ticker_speed' => 24,
             ], JSON_UNESCAPED_UNICODE),
             'settings' => json_encode([
-                'site_title' => 'Mosaic – Safe Space',
-                'school_line' => 'Carl-Krämer-Realschule Hilchenbach',
-                'hero_eyebrow' => 'Safe Space · Schule · Gemeinschaft',
-                'hero_title' => 'Ein geschützter Raum für dich im Schulalltag',
-                'hero_lead' => 'Im Mosaic findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.',
+                'site_title' => 'Schulportal',
+                'school_line' => 'Schulname im Team-Studio eintragen',
+                'hero_eyebrow' => 'Schulportal · Information · Organisation',
+                'hero_title' => 'Das digitale Schulportal',
+                'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
                 'accent_primary' => '#6e1d36',
                 'accent_secondary' => '#36163b',
+                'logo_mode' => 'none',
+                'own_logo_path' => '',
+                'own_logo_label' => 'Schulportal',
+                'school_logo_path' => '',
+                'school_logo_label' => 'Schule',
                 'app_version' => MOSAIC_APP_VERSION,
-                'legal_note' => 'Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).',
+                'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
             ], JSON_UNESCAPED_UNICODE),
         ];
         $stmt = $db->prepare("INSERT IGNORE INTO `mosaic_meta` (`meta_key`, `meta_value`) VALUES (:k, :v)");
@@ -1230,9 +1446,9 @@ function ensureMosaicSchema(): void
             ':id' => 'blk_welcome',
             ':ord' => 1,
             ':type' => 'text',
-            ':title' => 'Willkommen im Mosaic',
-            ':sub' => 'Unser Safe Space an der Carl-Krämer-Realschule Hilchenbach',
-            ':body' => "Ein geschützter Ort zum Durchatmen, Reden, Zuhören und Gemeinschaft erleben.\nAlle Gespräche bleiben vertraulich, respektvoll und wertschätzend.",
+            ':title' => 'Willkommen im Schulportal',
+            ':sub' => 'Informationen rund um den Schulalltag',
+            ':body' => "Hier bündelt die Schule aktuelle Informationen, Termine und digitale Angebote.\nSeitentitel, Inhalte und schulische Angaben lassen sich standortbezogen konfigurieren.",
             ':items' => '[]',
             ':vis' => 1,
         ]);
@@ -1240,12 +1456,12 @@ function ensureMosaicSchema(): void
             ':id' => 'blk_offers',
             ':ord' => 2,
             ':type' => 'cards',
-            ':title' => 'Was dich im Mosaic erwartet',
-            ':sub' => 'Angebote für Austausch, Ruhe und Miteinander',
+            ':title' => 'Bereiche im Schulportal',
+            ':sub' => 'Informationen und Werkzeuge für den Schulalltag',
             ':body' => '',
             ':items' => json_encode([
-                ['title' => 'Offener Raum', 'meta' => 'Ruhe & Ankommen', 'text' => 'Ein sicherer Rückzugsort mit entspannter Atmosphäre im Schulalltag.'],
-                ['title' => 'Gespräche & Ideen', 'meta' => 'Vertraulich & offen', 'text' => 'Raum für Fragen, Themenrunden und gemeinsame Projekte aus der Schülerschaft.'],
+                ['title' => 'Stunden- und Vertretungsplan', 'meta' => 'Schulweit', 'text' => 'Klassenstundenpläne und datumsbezogene Vertretungen an einer Stelle.'],
+                ['title' => 'Team & Hilfe', 'meta' => 'Interne Werkzeuge', 'text' => 'Ressourcen, Aufgaben und schulinterne Kommunikation für berechtigte Nutzer.'],
             ], JSON_UNESCAPED_UNICODE),
             ':vis' => 1,
         ]);
@@ -1397,7 +1613,7 @@ function renderMosaicSetupPage(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mosaic v<?= $esc(MOSAIC_APP_VERSION) ?> – Automatische Ersteinrichtung</title>
+  <title>Schulportal v<?= $esc(MOSAIC_APP_VERSION) ?> – Automatische Ersteinrichtung</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .setup-wrap { max-width: 560px; margin: 48px auto; }
@@ -1417,7 +1633,7 @@ function renderMosaicSetupPage(
 <main class="container setup-wrap">
   <div class="surface">
     <span class="tag">Erststart · v<?= $esc(MOSAIC_APP_VERSION) ?></span>
-    <h1 style="margin:10px 0 6px; color:var(--mosaic-plum); font-size:1.5rem;">Mosaic automatisch einrichten</h1>
+    <h1 style="margin:10px 0 6px; color:var(--mosaic-plum); font-size:1.5rem;">Schulportal automatisch einrichten</h1>
     <p style="margin:0 0 18px; color:var(--mosaic-muted); font-size:0.94rem;">
       Beim ersten Start legt PHP die Konfiguration, Tabellen und Standardinhalte automatisch an.
     </p>

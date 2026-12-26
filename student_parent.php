@@ -114,7 +114,7 @@ if ($spUser !== null) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mosaic – Schüler- &amp; Elternbereich</title>
+  <title>Schulportal – Schüler- &amp; Elternbereich</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .sp-field { margin-bottom: 12px; }
@@ -135,10 +135,10 @@ if ($spUser !== null) {
 <header class="site-header">
   <div class="container header-inner">
     <a class="brand-link" href="index.php">
-      <span class="brand-mark" aria-hidden="true">M</span>
+      <span class="brand-mark" aria-hidden="true">S</span>
       <span>
-        Mosaic Schüler &amp; Eltern
-        <span class="brand-sub">Freigegebene Safe-Space-Infos</span>
+        Schulportal · Schüler &amp; Eltern
+        <span class="brand-sub">Freigegebene Klassen- und Schulinfos</span>
       </span>
     </a>
     <nav aria-label="Navigation">

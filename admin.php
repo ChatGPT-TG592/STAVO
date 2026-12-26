@@ -166,6 +166,9 @@ if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
             'period_times' => "SELECT * FROM `mosaic_period_times`",
             'timetable_entries' => "SELECT * FROM `mosaic_timetable_entries`",
             'substitutions' => "SELECT * FROM `mosaic_substitutions`",
+            'emergency_incidents' => "SELECT * FROM `mosaic_emergency_incidents`",
+            'emergency_plans' => "SELECT * FROM `mosaic_emergency_plans`",
+            'emergency_updates' => "SELECT * FROM `mosaic_emergency_updates`",
         ];
         $snapshot = [
             'exported_at' => date('c'),
@@ -349,7 +352,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':slot' => trim((string) ($_POST['break_slot'] ?? '1. Pause')) ?: '1. Pause',
                         ':name' => $person,
                         ':role' => trim((string) ($_POST['person_role'] ?? 'Lehrkraft')) ?: 'Lehrkraft',
-                        ':room' => trim((string) ($_POST['room_or_area'] ?? 'Mosaic-Raum')) ?: 'Mosaic-Raum',
+                        ':room' => trim((string) ($_POST['room_or_area'] ?? 'Schulbereich')) ?: 'Schulbereich',
                         ':notes' => trim((string) ($_POST['notes'] ?? '')),
                     ]);
                     mosaicWriteAuditLog($db, $currentUser, 'duty.create', 'break_duty', $did, $person);
@@ -543,8 +546,8 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             'form_data' => [
                                 'entry_date' => $entryDate,
                                 'slot_label' => trim((string) ($_POST['slot_label'] ?? '1. Pause')) ?: '1. Pause',
-                                'group_or_class' => trim((string) ($_POST['group_or_class'] ?? 'Safe Space')) ?: 'Safe Space',
-                                'room_label' => trim((string) ($_POST['room_label'] ?? 'Mosaic-Raum')) ?: 'Mosaic-Raum',
+                                'group_or_class' => trim((string) ($_POST['group_or_class'] ?? 'Allgemein')) ?: 'Allgemein',
+                                'room_label' => trim((string) ($_POST['room_label'] ?? 'Schulbereich')) ?: 'Schulbereich',
                                 'mood_tag' => trim((string) ($_POST['mood_tag'] ?? 'Ruhig & offen')) ?: 'Ruhig & offen',
                                 'topic_summary' => $topic,
                                 'notes' => trim((string) ($_POST['notes'] ?? '')),
@@ -574,7 +577,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         }
 
                         $groupOrClass = trim((string) ($_POST['group_or_class'] ?? ''));
-                        if ($groupOrClass === '' || $groupOrClass === 'Safe Space') {
+                        if ($groupOrClass === '' || $groupOrClass === 'Allgemein') {
                             if (!empty($selectedClasses)) {
                                 $groupOrClass = implode(', ', array_values($selectedClasses));
                             } elseif (!empty($selectedStudentIds)) {
@@ -585,9 +588,9 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                                         $clsSet[$cL] = $cL;
                                     }
                                 }
-                                $groupOrClass = !empty($clsSet) ? implode(', ', array_keys($clsSet)) : 'Safe Space';
+                                $groupOrClass = !empty($clsSet) ? implode(', ', array_keys($clsSet)) : 'Allgemein';
                             } else {
-                                $groupOrClass = 'Safe Space';
+                                $groupOrClass = 'Allgemein';
                             }
                         }
 
@@ -603,7 +606,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':d' => $entryDate,
                             ':slot' => trim((string) ($_POST['slot_label'] ?? '1. Pause')) ?: '1. Pause',
                             ':grp' => $groupOrClass,
-                            ':room' => trim((string) ($_POST['room_label'] ?? 'Mosaic-Raum')) ?: 'Mosaic-Raum',
+                            ':room' => trim((string) ($_POST['room_label'] ?? 'Schulbereich')) ?: 'Schulbereich',
                             ':auth' => $currentUser,
                             ':mood' => trim((string) ($_POST['mood_tag'] ?? 'Ruhig & offen')) ?: 'Ruhig & offen',
                             ':topic' => $topic,
@@ -615,7 +618,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':vis_p' => !empty($_POST['visible_to_parents']) ? 1 : 0,
                         ]);
                         mosaicWriteAuditLog($db, $currentUser, 'classbook.create', 'classbook', $cbId, $topic);
-                        $notices[] = 'Safe-Space-Klassenbuch-Eintrag gespeichert & zugeordnet.';
+                        $notices[] = 'Klassenbucheintrag gespeichert und zugeordnet.';
                     }
                 }
             } elseif ($action === 'delete_classbook') {
@@ -785,10 +788,10 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $curSettings = getMeta('settings', []);
                     $p1 = trim((string) ($_POST['accent_primary'] ?? '#6e1d36'));
                     $p2 = trim((string) ($_POST['accent_secondary'] ?? '#36163b'));
-                    $logoMode = in_array($_POST['logo_mode'] ?? 'both', ['both', 'own', 'school', 'none'], true)
+                    $logoMode = in_array($_POST['logo_mode'] ?? 'none', ['both', 'own', 'school', 'none'], true)
                         ? (string) $_POST['logo_mode']
-                        : 'both';
-                    $curSettings['site_title'] = trim((string) ($_POST['site_title'] ?? 'Mosaic – Safe Space'));
+                        : 'none';
+                    $curSettings['site_title'] = trim((string) ($_POST['site_title'] ?? 'Schulportal'));
                     $curSettings['school_line'] = trim((string) ($_POST['school_line'] ?? ''));
                     $curSettings['hero_eyebrow'] = trim((string) ($_POST['hero_eyebrow'] ?? ''));
                     $curSettings['hero_title'] = trim((string) ($_POST['hero_title'] ?? ''));
@@ -796,9 +799,9 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $curSettings['accent_primary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p1) ? $p1 : '#6e1d36';
                     $curSettings['accent_secondary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p2) ? $p2 : '#36163b';
                     $curSettings['logo_mode'] = $logoMode;
-                    $curSettings['own_logo_path'] = trim((string) ($_POST['own_logo_path'] ?? 'assets/mosaic-icon.png'));
-                    $curSettings['own_logo_label'] = trim((string) ($_POST['own_logo_label'] ?? 'Mosaic')) ?: 'Mosaic';
-                    $curSettings['school_logo_path'] = trim((string) ($_POST['school_logo_path'] ?? 'assets/ckr-logo.jpg'));
+                    $curSettings['own_logo_path'] = trim((string) ($_POST['own_logo_path'] ?? ''));
+                    $curSettings['own_logo_label'] = trim((string) ($_POST['own_logo_label'] ?? 'Schulportal')) ?: 'Schulportal';
+                    $curSettings['school_logo_path'] = trim((string) ($_POST['school_logo_path'] ?? ''));
                     $curSettings['school_logo_label'] = trim((string) ($_POST['school_logo_label'] ?? 'Schule')) ?: 'Schule';
                     $curSettings['legal_note'] = trim((string) ($_POST['legal_note'] ?? ''));
                     $curSettings['app_version'] = MOSAIC_APP_VERSION;
@@ -869,20 +872,20 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $settings = getMeta('settings', [
-    'site_title' => 'Mosaic – Safe Space',
-    'school_line' => 'Carl-Krämer-Realschule Hilchenbach',
-    'hero_eyebrow' => 'Safe Space · Schule · Gemeinschaft',
-    'hero_title' => 'Ein geschützter Raum für dich im Schulalltag',
-    'hero_lead' => 'Im Mosaic findest du Ruhe, offene Ohren und gemeinsame Aktionen.',
+    'site_title' => 'Schulportal',
+    'school_line' => 'Schulname im Team-Studio eintragen',
+    'hero_eyebrow' => 'Schulportal · Information · Organisation',
+    'hero_title' => 'Das digitale Schulportal',
+    'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
     'accent_primary' => '#6e1d36',
     'accent_secondary' => '#36163b',
-    'logo_mode' => 'both',
-    'own_logo_path' => 'assets/mosaic-icon.png',
-    'own_logo_label' => 'Mosaic',
-    'school_logo_path' => 'assets/ckr-logo.jpg',
+    'logo_mode' => 'none',
+    'own_logo_path' => '',
+    'own_logo_label' => 'Schulportal',
+    'school_logo_path' => '',
     'school_logo_label' => 'Schule',
     'app_version' => MOSAIC_APP_VERSION,
-    'legal_note' => 'Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).',
+    'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
 ]);
 
 $displayConfig = getMeta('display_config', [
@@ -982,8 +985,8 @@ if (!empty($_GET['edit_event'])) {
 $cbForm = $disambiguationPrompt['form_data'] ?? [
     'entry_date' => date('Y-m-d'),
     'slot_label' => '1. Pause',
-    'group_or_class' => 'Safe Space',
-    'room_label' => 'Mosaic-Raum',
+    'group_or_class' => 'Allgemein',
+    'room_label' => 'Schulbereich',
     'mood_tag' => 'Ruhig & offen',
     'topic_summary' => '',
     'notes' => '',
@@ -1000,7 +1003,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mosaic Studio (v<?= h($savedAppVersion) ?>) – Klassen, Schüler, Klassenbuch &amp; Baukasten</title>
+  <title>Schulportal-Verwaltung (v<?= h($savedAppVersion) ?>)</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     :root {
@@ -1110,16 +1113,20 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 <header class="studio-bar">
   <div class="container header-inner" style="min-height:auto;">
     <div style="min-width:0;">
-      <strong>Mosaic Studio · v<?= h($savedAppVersion) ?></strong>
+      <strong>Schulportal-Verwaltung · v<?= h($savedAppVersion) ?></strong>
       <span class="brand-sub" style="color:rgba(255,255,255,0.85);">Team- &amp; Admin-Bereich · <?= h((string) $settings['school_line']) ?></span>
     </div>
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
       <a class="btn btn-outline-light btn-sm" href="index.php" target="_blank" rel="noopener">Live-Seite</a>
-      <a class="btn btn-outline-light btn-sm" href="mosaic_hub.php" target="_blank" rel="noopener">Hub</a>
+      <a class="btn btn-outline-light btn-sm" href="mosaic_hub.php" target="_blank" rel="noopener">Team &amp; Hilfe</a>
       <a class="btn btn-outline-light btn-sm" href="portal_insights.php" target="_blank" rel="noopener">Kennzahlen &amp; A11y</a>
       <a class="btn btn-outline-light btn-sm" href="teachers.php" target="_blank" rel="noopener">Lehrer-Portal</a>
       <a class="btn btn-outline-light btn-sm" href="student_parent.php" target="_blank" rel="noopener">Schüler &amp; Eltern</a>
       <a class="btn btn-outline-light btn-sm" href="display.php" target="_blank" rel="noopener">Monitor-Board</a>
+      <?php if ($canManageSystem): ?>
+        <a class="btn btn-outline-light btn-sm" href="emergency_plans_admin.php">Notfallpläne</a>
+        <a class="btn btn-outline-light btn-sm" href="emergency_display.php">Mitarbeiter-Lagebild</a>
+      <?php endif; ?>
       <?php if ($currentUser !== null): ?>
         <span class="btn btn-outline-light btn-sm"><?= h($currentUser) ?></span>
         <a class="btn btn-outline-light btn-sm" href="?logout=1">Logout</a>
@@ -1139,7 +1146,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
   <?php if ($currentUser === null): ?>
     <div class="surface" style="max-width:420px; margin:44px auto;">
       <h1 style="margin:0 0 6px; font-size:1.4rem; color:var(--mosaic-plum);">Team-Login · v<?= h($savedAppVersion) ?></h1>
-      <p style="margin:0 0 18px; color:var(--mosaic-muted); font-size:0.92rem;">Anmeldung über die Datenbank-Tabelle <code>mosaic_users</code>.</p>
+      <p style="margin:0 0 18px; color:var(--mosaic-muted); font-size:0.92rem;">Anmeldung mit deinem Schulportal-Teamkonto.</p>
       <form method="post">
         <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
         <input type="hidden" name="action" value="login">
@@ -1175,6 +1182,8 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         <a class="studio-tab <?= $activeTab === $k ? 'is-active' : '' ?>" href="?tab=<?= h($k) ?>"><?= h($lbl) ?></a>
       <?php endforeach; ?>
       <a class="studio-tab" href="plan_admin.php">Stundenplan</a>
+      <?php if ($canManageSystem): ?><a class="studio-tab" href="emergency_admin.php">Notfall-Lageboard</a><?php endif; ?>
+      <?php if ($canManageSystem): ?><a class="studio-tab" href="emergency_plans_admin.php">Notfallpläne</a><?php endif; ?>
     </nav>
 
     <?php if ($activeTab === 'overview'): ?>
@@ -1196,7 +1205,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       <div class="surface" style="margin-top:18px;">
         <h2 style="margin:0 0 8px; font-size:1.15rem; color:var(--mosaic-plum);">Weitere Arbeitsbereiche (Version v<?= h($savedAppVersion) ?>)</h2>
         <p style="margin:0 0 12px; color:var(--mosaic-muted); font-size:0.92rem;">
-          Aufgaben, interne Nachrichten, Ressourcen, Räume sowie vertrauliche Gesprächsanfragen pflegst du im <strong>Mosaic Hub</strong>, Kennzahlen und Audit-Protokolle unter <strong>Kennzahlen &amp; A11y</strong>.
+          Aufgaben, interne Nachrichten, Ressourcen, Räume sowie vertrauliche Gesprächsanfragen pflegst du unter <strong>Team &amp; Hilfe</strong>, Kennzahlen und Audit-Protokolle unter <strong>Kennzahlen &amp; A11y</strong>.
         </p>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="mosaic_hub.php?sec=tasks">Aufgaben öffnen</a>
@@ -1393,7 +1402,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 </select>
               </div>
               <div class="field">
-                <label for="group_tag">Safe-Space-Gruppe</label>
+                <label for="group_tag">Gruppe / Klasse</label>
                 <input id="group_tag" name="group_tag" type="text" value="Offener Raum">
               </div>
             </div>
@@ -1530,7 +1539,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 
     <?php elseif ($activeTab === 'classbook'): ?>
       <div class="surface" style="margin-bottom:18px;">
-        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Safe-Space-Klassenbuch – Neuer Eintrag &amp; Zuordnung</h2>
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Klassenbuch – Neuer Eintrag &amp; Zuordnung</h2>
         <form method="post">
           <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
           <input type="hidden" name="tab" value="classbook">
@@ -1711,13 +1720,13 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 <select id="person_role" name="person_role">
                   <option value="Lehrkraft">Lehrkraft</option>
                   <option value="Beratung">Beratung / Schulsozialarbeit</option>
-                  <option value="Team">Mosaic-Team</option>
+                  <option value="Team">Schulteam</option>
                 </select>
               </div>
             </div>
             <div class="field">
               <label for="room_or_area">Ort / Bereich</label>
-              <input id="room_or_area" name="room_or_area" type="text" value="Mosaic-Raum">
+              <input id="room_or_area" name="room_or_area" type="text" value="Schulbereich">
             </div>
             <div class="field">
               <label for="notes">Hinweise</label>
@@ -1779,7 +1788,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           </div>
           <div style="border-top:1px solid var(--mosaic-line); margin-top:16px; padding-top:14px;">
             <strong>Datenbank-Änderungsprüfung</strong>
-            <p style="color:var(--mosaic-muted); font-size:0.9rem;">Alle Mosaic-Tabelleninhalte werden regelmäßig verglichen. Änderungen, auch an bestehenden Zeilen über phpMyAdmin, werden erkannt. Startseite und Monitor aktualisieren sich automatisch; das Team-Studio meldet die Änderung.</p>
+            <p style="color:var(--mosaic-muted); font-size:0.9rem;">Die Inhalte dieser Schulportal-Datenbank werden regelmäßig verglichen. Änderungen, auch an bestehenden Zeilen über phpMyAdmin, werden erkannt. Startseite und Monitor aktualisieren sich automatisch; das Team-Studio meldet die Änderung.</p>
             <span id="databaseChangeStatus" role="status" aria-live="polite" style="font-size:0.9rem;">Noch keine Änderung seit dem Öffnen dieser Seite erkannt.</span>
           </div>
           <script>
@@ -1850,10 +1859,13 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         <div class="surface">
           <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Backup &amp; Export</h2>
           <p style="color:var(--mosaic-muted); font-size:0.92rem;">
-            Lade einen JSON-Snapshot der vorhandenen Mosaic-Daten einschließlich Stundenzeiten, Wochenplan und Vertretungen herunter.
+            Lade einen JSON-Snapshot der Schulportal-Daten einschließlich Stundenzeiten, Wochenplan, Vertretungen, Notfallplänen und internem Lageboard herunter.
           </p>
           <a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="admin.php?export=json">JSON-Snapshot herunterladen</a>
           <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="plan_admin.php">Stunden- &amp; Vertretungsplan verwalten</a>
+          <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_admin.php">Ergänzendes Notfall-Lageboard öffnen</a>
+          <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_plans_admin.php">Schulweite Notfallpläne verwalten</a>
+          <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_display.php">Mitarbeiter-Lagebild öffnen</a>
         </div>
       </div>
 
@@ -1919,7 +1931,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <div class="grid-2">
               <div class="field">
                 <label for="ev_location">Ort / Raum</label>
-                <input id="ev_location" name="ev_location" type="text" value="<?= h((string) ($editEvent['location'] ?? 'Mosaic-Raum')) ?>">
+                <input id="ev_location" name="ev_location" type="text" value="<?= h((string) ($editEvent['location'] ?? '')) ?>">
               </div>
               <div class="field">
                 <label for="ev_category">Kategorie</label>
@@ -2216,7 +2228,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           <input type="hidden" name="tab" value="settings">
           <input type="hidden" name="action" value="save_settings">
 
-          <?php $curLogoMode = (string) ($settings['logo_mode'] ?? 'both'); ?>
+          <?php $curLogoMode = (string) ($settings['logo_mode'] ?? 'none'); ?>
           <div class="field">
             <label for="logo_mode">Logo-Anzeige (Eigenes Logo &amp; Schullogo)</label>
             <select id="logo_mode" name="logo_mode">
@@ -2230,18 +2242,18 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           <div class="grid-2">
             <div class="field">
               <label for="own_logo_path">Eigenes Logo (Bildpfad in assets/)</label>
-              <input id="own_logo_path" name="own_logo_path" type="text" value="<?= h((string) ($settings['own_logo_path'] ?? 'assets/mosaic-icon.png')) ?>">
+              <input id="own_logo_path" name="own_logo_path" type="text" value="<?= h((string) ($settings['own_logo_path'] ?? '')) ?>">
             </div>
             <div class="field">
               <label for="own_logo_label">Label eigenes Logo</label>
-              <input id="own_logo_label" name="own_logo_label" type="text" value="<?= h((string) ($settings['own_logo_label'] ?? 'Mosaic')) ?>">
+              <input id="own_logo_label" name="own_logo_label" type="text" value="<?= h((string) ($settings['own_logo_label'] ?? 'Schulportal')) ?>">
             </div>
           </div>
 
           <div class="grid-2">
             <div class="field">
               <label for="school_logo_path">Schullogo (Bildpfad in assets/)</label>
-              <input id="school_logo_path" name="school_logo_path" type="text" value="<?= h((string) ($settings['school_logo_path'] ?? 'assets/ckr-logo.jpg')) ?>">
+              <input id="school_logo_path" name="school_logo_path" type="text" value="<?= h((string) ($settings['school_logo_path'] ?? '')) ?>">
             </div>
             <div class="field">
               <label for="school_logo_label">Label Schullogo</label>

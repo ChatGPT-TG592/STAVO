@@ -164,7 +164,7 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         )->execute([
                             ':id' => $id,
                             ':title' => $title,
-                            ':area' => trim((string) ($_POST['task_area'] ?? 'Safe Space')) ?: 'Safe Space',
+                            ':area' => trim((string) ($_POST['task_area'] ?? 'Schule')) ?: 'Schule',
                             ':prio' => in_array($_POST['task_prio'] ?? 'normal', ['low', 'normal', 'high', 'urgent'], true)
                                 ? (string) $_POST['task_prio'] : 'normal',
                             ':ass' => strtolower(trim((string) ($_POST['task_assignee'] ?? $hubUser))),
@@ -317,7 +317,7 @@ $bookings = $db->query(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mosaic – Beratung, Ressourcen, Aufgaben &amp; Räume</title>
+  <title>Schulportal – Team, Hilfe, Aufgaben &amp; Räume</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .hub-nav {
@@ -374,9 +374,9 @@ $bookings = $db->query(
 <header class="site-header">
   <div class="container header-inner">
     <a class="brand-link" href="index.php">
-      <span class="brand-mark" aria-hidden="true">M</span>
+      <span class="brand-mark" aria-hidden="true">S</span>
       <span>
-        Mosaic Hub
+        Team &amp; Hilfe
         <span class="brand-sub">Unterstützung, Ressourcen &amp; Organisation</span>
       </span>
     </a>
@@ -584,7 +584,7 @@ $bookings = $db->query(
           <div class="grid-2">
             <div class="h-field">
               <label for="task_area">Projektbereich</label>
-              <input id="task_area" name="task_area" type="text" value="Safe Space">
+              <input id="task_area" name="task_area" type="text" value="Schule">
             </div>
             <div class="h-field">
               <label for="task_prio">Priorität</label>
@@ -690,7 +690,7 @@ $bookings = $db->query(
           <input type="hidden" name="action" value="add_room">
           <div class="h-field">
             <label for="room_name">Raumname *</label>
-            <input id="room_name" name="room_name" type="text" required placeholder="z. B. Mosaic-Raum">
+            <input id="room_name" name="room_name" type="text" required placeholder="z. B. Klassenraum">
           </div>
           <div class="grid-2">
             <div class="h-field">

@@ -225,6 +225,11 @@ if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
             'homework_reviews' => "SELECT * FROM `stavo_homework_reviews`",
             'attendance' => "SELECT * FROM `stavo_attendance`",
             'excuses' => "SELECT * FROM `stavo_excuses`",
+            'user_profiles' => "SELECT `username`, `school_email`, `phone`, `first_name`, `last_name`, `birth_date`,
+                                       `photo_mime`, TO_BASE64(`photo_data`) AS `photo_data_base64`, `photo_sha256`, `updated_at`
+                                FROM `stavo_user_profiles`",
+            'identity_cards' => "SELECT * FROM `stavo_identity_cards`",
+            'school_documents' => "SELECT * FROM `stavo_school_documents`",
             'tasks' => "SELECT * FROM `stavo_tasks`",
             'resources' => "SELECT * FROM `stavo_resources`",
             'rooms' => "SELECT * FROM `stavo_rooms`",
@@ -877,25 +882,39 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $logoMode = in_array($_POST['logo_mode'] ?? 'none', ['both', 'own', 'school', 'none'], true)
                             ? (string) $_POST['logo_mode']
                             : 'none';
-                        $curSettings['site_title'] = trim((string) ($_POST['site_title'] ?? 'STAVO'));
-                        $curSettings['school_line'] = trim((string) ($_POST['school_line'] ?? ''));
-                        $curSettings['school_region'] = $schoolRegion;
-                        $curSettings['hero_eyebrow'] = trim((string) ($_POST['hero_eyebrow'] ?? ''));
-                        $curSettings['hero_title'] = trim((string) ($_POST['hero_title'] ?? ''));
-                        $curSettings['hero_lead'] = trim((string) ($_POST['hero_lead'] ?? ''));
-                        $curSettings['accent_primary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p1) ? $p1 : '#7254c6';
-                        $curSettings['accent_secondary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p2) ? $p2 : '#4f397f';
-                        $curSettings['logo_mode'] = $logoMode;
-                        $curSettings['own_logo_path'] = trim((string) ($_POST['own_logo_path'] ?? ''));
-                        $curSettings['own_logo_label'] = trim((string) ($_POST['own_logo_label'] ?? 'STAVO')) ?: 'STAVO';
-                        $curSettings['school_logo_path'] = trim((string) ($_POST['school_logo_path'] ?? ''));
-                        $curSettings['school_logo_label'] = trim((string) ($_POST['school_logo_label'] ?? 'Schule')) ?: 'Schule';
-                        $curSettings['legal_note'] = trim((string) ($_POST['legal_note'] ?? ''));
-                        $curSettings['app_version'] = STAVO_APP_VERSION;
-                        setMeta('settings', $curSettings);
-                        stavoSyncAppVersion($db, STAVO_APP_VERSION);
-                        stavoWriteAuditLog($db, $currentUser, 'settings.save', 'meta', 'settings', 'Einstellungen & Logos gespeichert');
-                        $notices[] = 'Einstellungen & Logo-Auswahl gespeichert (Version ' . STAVO_APP_VERSION . ').';
+                        $principalName = trim((string) ($_POST['principal_name'] ?? ''));
+                        $deputyPrincipalName = trim((string) ($_POST['deputy_principal_name'] ?? ''));
+                        $secretaryName = trim((string) ($_POST['secretary_name'] ?? ''));
+                        if (
+                            mb_strlen($principalName, 'UTF-8') > 120
+                            || mb_strlen($deputyPrincipalName, 'UTF-8') > 120
+                            || mb_strlen($secretaryName, 'UTF-8') > 120
+                        ) {
+                            $errors[] = 'Die Namen der Schulleitung und des Sekretariats dürfen höchstens 120 Zeichen lang sein.';
+                        } else {
+                            $curSettings['site_title'] = trim((string) ($_POST['site_title'] ?? 'STAVO'));
+                            $curSettings['school_line'] = trim((string) ($_POST['school_line'] ?? ''));
+                            $curSettings['principal_name'] = $principalName;
+                            $curSettings['deputy_principal_name'] = $deputyPrincipalName;
+                            $curSettings['secretary_name'] = $secretaryName;
+                            $curSettings['school_region'] = $schoolRegion;
+                            $curSettings['hero_eyebrow'] = trim((string) ($_POST['hero_eyebrow'] ?? ''));
+                            $curSettings['hero_title'] = trim((string) ($_POST['hero_title'] ?? ''));
+                            $curSettings['hero_lead'] = trim((string) ($_POST['hero_lead'] ?? ''));
+                            $curSettings['accent_primary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p1) ? $p1 : '#7254c6';
+                            $curSettings['accent_secondary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p2) ? $p2 : '#4f397f';
+                            $curSettings['logo_mode'] = $logoMode;
+                            $curSettings['own_logo_path'] = trim((string) ($_POST['own_logo_path'] ?? ''));
+                            $curSettings['own_logo_label'] = trim((string) ($_POST['own_logo_label'] ?? 'STAVO')) ?: 'STAVO';
+                            $curSettings['school_logo_path'] = trim((string) ($_POST['school_logo_path'] ?? ''));
+                            $curSettings['school_logo_label'] = trim((string) ($_POST['school_logo_label'] ?? 'Schule')) ?: 'Schule';
+                            $curSettings['legal_note'] = trim((string) ($_POST['legal_note'] ?? ''));
+                            $curSettings['app_version'] = STAVO_APP_VERSION;
+                            setMeta('settings', $curSettings);
+                            stavoSyncAppVersion($db, STAVO_APP_VERSION);
+                            stavoWriteAuditLog($db, $currentUser, 'settings.save', 'meta', 'settings', 'Einstellungen & Logos gespeichert');
+                            $notices[] = 'Einstellungen & Logo-Auswahl gespeichert (Version ' . STAVO_APP_VERSION . ').';
+                        }
                     }
                 }
             } elseif ($action === 'add_user') {
@@ -997,6 +1016,9 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             'stavo_homework_reviews',
                             'stavo_attendance',
                             'stavo_excuses',
+                            'stavo_user_profiles',
+                            'stavo_identity_cards',
+                            'stavo_school_documents',
                             'stavo_messages',
                             'stavo_notifications',
                             'stavo_parent_students',
@@ -1090,6 +1112,9 @@ $settings = getMeta('settings', [
     'site_title' => 'STAVO',
     'school_line' => 'Schulname im Team-Studio eintragen',
     'school_region' => '',
+    'principal_name' => '',
+    'deputy_principal_name' => '',
+    'secretary_name' => '',
     'hero_eyebrow' => 'STAVO · Information · Organisation',
     'hero_title' => 'STAVO – dein Portal für die Schule',
     'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
@@ -1532,6 +1557,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       </details>
       <?php if ($currentUser !== null): ?>
         <span class="studio-user"><?= h($currentUser) ?></span>
+        <a class="btn btn-outline-light btn-sm" href="profile.php?portal=admin">Mein Profil</a>
         <a class="btn btn-outline-light btn-sm" href="?logout=1">Logout</a>
       <?php endif; ?>
     </div>
@@ -2748,6 +2774,20 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <input id="school_line" name="school_line" type="text" value="<?= h((string) $settings['school_line']) ?>">
             </div>
           </div>
+          <div class="grid-3">
+            <div class="field">
+              <label for="principal_name">Schulleiter:in</label>
+              <input id="principal_name" name="principal_name" type="text" maxlength="120" value="<?= h((string) ($settings['principal_name'] ?? '')) ?>">
+            </div>
+            <div class="field">
+              <label for="deputy_principal_name">Stellvertretende Schulleitung</label>
+              <input id="deputy_principal_name" name="deputy_principal_name" type="text" maxlength="120" value="<?= h((string) ($settings['deputy_principal_name'] ?? '')) ?>">
+            </div>
+            <div class="field">
+              <label for="secretary_name">Sekretariat</label>
+              <input id="secretary_name" name="secretary_name" type="text" maxlength="120" value="<?= h((string) ($settings['secretary_name'] ?? '')) ?>">
+            </div>
+          </div>
           <div class="field">
             <label for="school_region">Bundesland / Region der Schule</label>
             <select id="school_region" name="school_region" required>
@@ -2788,6 +2828,9 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           </div>
           <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Einstellungen speichern</button>
         </form>
+        <?php if ($currentUser !== null && stavoHasPermission($db, $currentUser, 'identity.manage')): ?>
+          <p style="margin:14px 0 0;"><a class="btn" href="profile.php?portal=admin&amp;manage=1">Profile, Schulausweise &amp; Bescheinigungen verwalten</a></p>
+        <?php endif; ?>
       </div>
 
     <?php elseif ($activeTab === 'team'): ?>

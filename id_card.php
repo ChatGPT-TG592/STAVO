@@ -1,0 +1,117 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/db_config.php';
+stavoStartSession();
+if (!ensureStavoConfiguredOrRenderSetup()) {
+    exit;
+}
+
+$db = stavoDb();
+$token = is_string($_GET['token'] ?? null) ? strtolower(trim($_GET['token'])) : '';
+if (preg_match('/^[a-f0-9]{32}$/', $token) !== 1) {
+    http_response_code(404);
+    exit('Ausweis nicht gefunden.');
+}
+
+$stmt = $db->prepare(
+    "SELECT c.*, u.`role`, u.`active` AS user_active,
+            p.`first_name`, p.`last_name`, p.`school_email`, p.`photo_mime`, p.`photo_data`,
+            s.`display_name` AS student_name, s.`class_label`
+     FROM `stavo_identity_cards` c
+     INNER JOIN `stavo_users` u ON LOWER(u.`username`) = LOWER(c.`username`)
+     LEFT JOIN `stavo_user_profiles` p ON LOWER(p.`username`) = LOWER(c.`username`)
+     LEFT JOIN `stavo_students` s ON LOWER(s.`username`) = LOWER(c.`username`) AND s.`active` = 1
+     WHERE c.`verification_id` = :token LIMIT 1"
+);
+$stmt->execute([':token' => $token]);
+$card = $stmt->fetch();
+if (!$card || $card['revoked_at'] !== null || (int) $card['issue_year'] !== (int) date('Y') || (int) $card['user_active'] !== 1) {
+    http_response_code(404);
+    exit('Dieser Ausweis ist nicht verfügbar. Bitte prüfe die Verifikations-ID auf der STAVO-Prüfseite.');
+}
+
+$username = strtolower((string) $card['username']);
+$sessionUsers = [
+    $_SESSION['stavo_sp_user'] ?? null,
+    $_SESSION['stavo_teacher_user'] ?? null,
+    $_SESSION['stavo_db_user'] ?? null,
+];
+$isOwner = false;
+foreach ($sessionUsers as $sessionUser) {
+    if (is_string($sessionUser) && strtolower(trim($sessionUser)) === $username) {
+        $isOwner = true;
+        break;
+    }
+}
+$isManager = false;
+foreach ([$_SESSION['stavo_sp_user'] ?? null, $_SESSION['stavo_teacher_user'] ?? null, $_SESSION['stavo_db_user'] ?? null] as $sessionUser) {
+    if (is_string($sessionUser) && $sessionUser !== '' && stavoHasPermission($db, strtolower(trim($sessionUser)), 'identity.manage')) {
+        $isManager = true;
+        break;
+    }
+}
+if (!$isOwner && !$isManager) {
+    http_response_code(403);
+    exit('Bitte melde dich mit deinem Konto an, um diesen Ausweis anzusehen.');
+}
+
+$name = trim((string) ($card['student_name'] ?? ''));
+if ($name === '') {
+    $name = trim((string) ($card['first_name'] ?? '') . ' ' . (string) ($card['last_name'] ?? ''));
+}
+$schoolName = trim((string) $card['school_name']);
+$principalName = trim((string) $card['principal_name']);
+$verifyUrl = 'verify.php?code=' . rawurlencode($token);
+header('Cache-Control: no-store, private');
+header('X-Content-Type-Options: nosniff');
+?>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><?= htmlspecialchars((string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis', ENT_QUOTES, 'UTF-8') ?> · STAVO</title>
+  <style>
+    * { box-sizing:border-box; }
+    body { margin:0; padding:24px; color:#33243a; font-family:Arial,sans-serif; background:#f4efff; }
+    .card { position:relative; width:min(820px,100%); min-height:480px; margin:0 auto; padding:30px; overflow:hidden; border:2px solid #6f4a78; border-radius:24px; background:linear-gradient(135deg,#fff 0%,#f8f2ff 100%); box-shadow:0 12px 32px #27143a20; }
+    .top { display:flex; justify-content:space-between; gap:18px; align-items:flex-start; border-bottom:2px solid #eadcf0; padding-bottom:16px; }
+    .brand { color:#6f4a78; font-size:1.55rem; font-weight:800; letter-spacing:.08em; }
+    .kind { color:#704b75; font-size:1.05rem; font-weight:700; text-align:right; }
+    .main { display:grid; grid-template-columns:150px 1fr; gap:26px; padding:26px 0 20px; }
+    .photo { width:150px; height:178px; object-fit:cover; border:1px solid #c9b7d0; border-radius:12px; background:#efe7f6; }
+    .name { font-size:1.75rem; font-weight:750; margin:2px 0 12px; }
+    .meta { margin:7px 0; color:#5f5265; }
+    .stamp { margin-top:20px; padding:14px; border:2px solid #875a8b; border-radius:14px; color:#65396f; max-width:370px; }
+    .stamp strong { display:block; font-size:1.1rem; }
+    .verification { margin-top:20px; padding-top:14px; border-top:1px solid #e1d4e5; color:#65596b; font-size:.84rem; overflow-wrap:anywhere; }
+    .actions { width:min(820px,100%); margin:16px auto; text-align:right; }
+    @media(max-width:540px) { body{padding:10px}.card{padding:18px}.main{grid-template-columns:100px 1fr;gap:14px}.photo{width:100px;height:125px}.name{font-size:1.35rem}.top{align-items:center} }
+    @media print { body{padding:0;background:#fff}.card{width:100%;min-height:180mm;border-radius:0;box-shadow:none}.actions{display:none} }
+  </style>
+</head>
+<body>
+  <div class="actions"><button type="button" onclick="window.print()">Drucken / als PDF speichern</button></div>
+  <main class="card">
+    <div class="top">
+      <div><div class="brand">STAVO</div><div><?= htmlspecialchars($schoolName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div></div>
+      <div class="kind"><?= (string) $card['card_type'] === 'student' ? 'SCHÜLERAUSWEIS' : 'LEHRERAUSWEIS' ?><br><?= (int) $card['issue_year'] ?></div>
+    </div>
+    <div class="main">
+      <?php if (is_string($card['photo_data'] ?? null) && (string) ($card['photo_mime'] ?? '') !== ''): ?>
+        <img class="photo" src="data:<?= htmlspecialchars((string) $card['photo_mime'], ENT_QUOTES, 'UTF-8') ?>;base64,<?= base64_encode((string) $card['photo_data']) ?>" alt="Ausweisfoto">
+      <?php else: ?>
+        <div class="photo" aria-label="Kein Foto hinterlegt"></div>
+      <?php endif; ?>
+      <div>
+        <div class="name"><?= htmlspecialchars($name !== '' ? $name : $username, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div>
+        <?php if ((string) $card['card_type'] === 'student' && trim((string) ($card['class_label'] ?? '')) !== ''): ?><div class="meta">Klasse <?= htmlspecialchars((string) $card['class_label'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div><?php endif; ?>
+        <div class="meta"><?= htmlspecialchars((string) $card['school_email'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div>
+        <div class="stamp"><strong>Schuljahr <?= (int) $card['issue_year'] ?></strong>Digital ausgestellt durch STAVO<br><?= htmlspecialchars($principalName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?> · Schulleitung</div>
+      </div>
+    </div>
+    <div class="verification">Verifikations-ID: <strong><?= htmlspecialchars($token, ENT_QUOTES, 'UTF-8') ?></strong><br>Echtheit und aktueller Status online prüfen: <a href="<?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?></a></div>
+  </main>
+</body>
+</html>

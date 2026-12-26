@@ -1075,6 +1075,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
         <li><a href="stavo_hub.php">Team &amp; Hilfe</a></li>
         <li><a href="display.php?audience=teachers">Lehrer-Monitor</a></li>
         <?php if ($tUser !== null && stavoHasPermission($db, $tUser, 'emergency.view')): ?><li><a href="emergency_display.php">Mitarbeiter-Lagebild</a></li><?php endif; ?>
+        <?php if ($tUser !== null): ?><li><a href="profile.php?portal=teacher">Mein Profil &amp; Lehrerausweis</a></li><?php endif; ?>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
         <?php if ($tUser !== null): ?>
           <li><a href="teachers.php?logout=1">Logout (<?= th($tUser) ?>)</a></li>

@@ -4,7 +4,7 @@ declare(strict_types=1);
 const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
-const STAVO_LATEST_SCHEMA_VERSION = 18;
+const STAVO_LATEST_SCHEMA_VERSION = 20;
 const STAVO_APP_VERSION = '4.5.9';
 
 function stavoSendSecurityHeaders(): void
@@ -321,6 +321,9 @@ function stavoGetDataFingerprint(PDO $db): string
         'stavo_homework_submissions' => ['homework_id', 'student_id'],
         'stavo_attendance' => ['id'],
         'stavo_excuses' => ['id'],
+        'stavo_user_profiles' => ['username'],
+        'stavo_identity_cards' => ['id'],
+        'stavo_school_documents' => ['id'],
         'stavo_messages' => ['id'],
         'stavo_meta' => ['meta_key'],
         'stavo_notifications' => ['id'],
@@ -354,9 +357,11 @@ function stavoGetDataFingerprint(PDO $db): string
             $keys
         ));
         $where = $table === 'stavo_meta' ? " WHERE `meta_key` != 'app_version'" : '';
-        $columns = $table === 'stavo_homework_submissions'
-            ? '`id`, `homework_id`, `student_id`, `submitted_by`, `photo_mime`, `photo_sha256`, `submitted_at`'
-            : '*';
+        $columns = match ($table) {
+            'stavo_homework_submissions' => '`id`, `homework_id`, `student_id`, `submitted_by`, `photo_mime`, `photo_sha256`, `submitted_at`',
+            'stavo_user_profiles' => '`username`, `school_email`, `phone`, `first_name`, `last_name`, `birth_date`, `photo_mime`, `photo_sha256`, `updated_at`',
+            default => '*',
+        };
         $stmt = $db->query('SELECT ' . $columns . ' FROM `' . $table . '`' . $where . ' ORDER BY ' . $orderBy);
         while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
             $encoded = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
@@ -1790,6 +1795,82 @@ function runStavoMigrations(PDO $db): void
 
         stavoSetSchemaVersion($db, 18);
         $current = 18;
+    }
+
+    if ($current < 19) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_user_profiles` (
+              `username` VARCHAR(64) NOT NULL,
+              `school_email` VARCHAR(254) NOT NULL DEFAULT '',
+              `phone` VARCHAR(40) NOT NULL DEFAULT '',
+              `first_name` VARCHAR(80) NOT NULL DEFAULT '',
+              `last_name` VARCHAR(80) NOT NULL DEFAULT '',
+              `birth_date` DATE DEFAULT NULL,
+              `photo_mime` VARCHAR(32) NOT NULL DEFAULT '',
+              `photo_data` MEDIUMBLOB DEFAULT NULL,
+              `photo_sha256` CHAR(64) NOT NULL DEFAULT '',
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`username`),
+              KEY `idx_user_profile_email` (`school_email`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_identity_cards` (
+              `id` VARCHAR(40) NOT NULL,
+              `username` VARCHAR(64) NOT NULL,
+              `card_type` VARCHAR(16) NOT NULL,
+              `issue_year` SMALLINT UNSIGNED NOT NULL,
+              `verification_id` CHAR(32) NOT NULL,
+              `school_name` VARCHAR(180) NOT NULL DEFAULT '',
+              `principal_name` VARCHAR(120) NOT NULL DEFAULT '',
+              `issued_by` VARCHAR(64) NOT NULL,
+              `issued_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              `revoked_at` DATETIME DEFAULT NULL,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_identity_user_year` (`username`, `card_type`, `issue_year`),
+              UNIQUE KEY `uniq_identity_verification` (`verification_id`),
+              KEY `idx_identity_user` (`username`, `issue_year`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_school_documents` (
+              `id` VARCHAR(40) NOT NULL,
+              `student_username` VARCHAR(64) NOT NULL,
+              `title` VARCHAR(180) NOT NULL,
+              `body` TEXT NOT NULL,
+              `issue_date` DATE NOT NULL,
+              `verification_id` CHAR(32) NOT NULL,
+              `issued_by` VARCHAR(64) NOT NULL,
+              `revoked_at` DATETIME DEFAULT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_school_document_verification` (`verification_id`),
+              KEY `idx_school_document_student` (`student_username`, `issue_date`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_permissions` (`perm_key`, `description`)
+             VALUES ('identity.manage', 'Profile, Schulausweise und Schulbescheinigungen verwalten')"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_role_permissions` (`role`, `perm_key`)
+             VALUES ('admin', 'identity.manage')"
+        );
+
+        stavoSetSchemaVersion($db, 19);
+        $current = 19;
+    }
+
+    if ($current < 20) {
+        if (!stavoHasColumn($db, 'stavo_identity_cards', 'school_name')) {
+            $db->exec("ALTER TABLE `stavo_identity_cards` ADD COLUMN `school_name` VARCHAR(180) NOT NULL DEFAULT '' AFTER `verification_id`");
+        }
+        if (!stavoHasColumn($db, 'stavo_identity_cards', 'principal_name')) {
+            $db->exec("ALTER TABLE `stavo_identity_cards` ADD COLUMN `principal_name` VARCHAR(120) NOT NULL DEFAULT '' AFTER `school_name`");
+        }
+
+        stavoSetSchemaVersion($db, 20);
+        $current = 20;
     }
 
     stavoSyncAppVersion($db, STAVO_APP_VERSION);

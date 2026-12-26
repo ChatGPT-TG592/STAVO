@@ -443,6 +443,7 @@ if ($spUser !== null) {
         <li><a href="index.php">Startseite</a></li>
         <li><a href="stavo_hub.php">Hilfe &amp; Hub</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
+        <?php if ($spUser !== null): ?><li><a href="profile.php?portal=student_parent">Mein Profil &amp; Dokumente</a></li><?php endif; ?>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
         <?php if ($spUser !== null): ?>
           <li><a href="student_parent.php?logout=1">Logout (<?= sph($spUser) ?>)</a></li>

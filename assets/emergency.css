@@ -98,7 +98,7 @@
 .emergency-plans-page .field select:focus-visible,
 .emergency-plans-page .field textarea:focus-visible {
   border-color: var(--stavo-wine);
-  outline: 3px solid rgba(110, 29, 54, 0.16);
+  outline: 3px solid rgba(114, 84, 198, 0.2);
 }
 
 .emergency-section form > .field,
@@ -195,8 +195,8 @@
   padding: clamp(16px, 2vw, 22px);
   border: 1px solid var(--stavo-line);
   border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 4px 14px rgba(54, 22, 59, 0.045);
+  background: var(--stavo-surface);
+  box-shadow: 0 4px 14px rgba(79, 57, 127, 0.045);
   overflow-wrap: anywhere;
 }
 

@@ -865,8 +865,8 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $errors[] = 'Bitte ein gültiges Bundesland bzw. eine gültige Region auswählen.';
                     } else {
                         $curSettings = getMeta('settings', []);
-                        $p1 = trim((string) ($_POST['accent_primary'] ?? '#6e1d36'));
-                        $p2 = trim((string) ($_POST['accent_secondary'] ?? '#36163b'));
+                        $p1 = trim((string) ($_POST['accent_primary'] ?? '#7254c6'));
+                        $p2 = trim((string) ($_POST['accent_secondary'] ?? '#4f397f'));
                         $logoMode = in_array($_POST['logo_mode'] ?? 'none', ['both', 'own', 'school', 'none'], true)
                             ? (string) $_POST['logo_mode']
                             : 'none';
@@ -876,8 +876,8 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $curSettings['hero_eyebrow'] = trim((string) ($_POST['hero_eyebrow'] ?? ''));
                         $curSettings['hero_title'] = trim((string) ($_POST['hero_title'] ?? ''));
                         $curSettings['hero_lead'] = trim((string) ($_POST['hero_lead'] ?? ''));
-                        $curSettings['accent_primary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p1) ? $p1 : '#6e1d36';
-                        $curSettings['accent_secondary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p2) ? $p2 : '#36163b';
+                        $curSettings['accent_primary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p1) ? $p1 : '#7254c6';
+                        $curSettings['accent_secondary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p2) ? $p2 : '#4f397f';
                         $curSettings['logo_mode'] = $logoMode;
                         $curSettings['own_logo_path'] = trim((string) ($_POST['own_logo_path'] ?? ''));
                         $curSettings['own_logo_label'] = trim((string) ($_POST['own_logo_label'] ?? 'STAVO')) ?: 'STAVO';
@@ -1081,8 +1081,8 @@ $settings = getMeta('settings', [
     'hero_eyebrow' => 'STAVO · Information · Organisation',
     'hero_title' => 'STAVO – dein Portal für die Schule',
     'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
-    'accent_primary' => '#6e1d36',
-    'accent_secondary' => '#36163b',
+    'accent_primary' => '#7254c6',
+    'accent_secondary' => '#4f397f',
     'logo_mode' => 'own',
     'own_logo_path' => 'assets/STAVO Logo.png',
     'own_logo_label' => 'STAVO',
@@ -1293,63 +1293,98 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       background: #f2edff;
     }
     .studio-navigation {
-      margin: 22px 0;
-      padding: clamp(16px, 2.4vw, 24px);
+      position: relative;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 14px 0 18px;
+      padding: 8px;
       border: 1px solid rgba(115, 82, 171, 0.2);
-      border-radius: 20px;
-      background: rgba(255, 255, 255, 0.94);
-      box-shadow: 0 12px 30px rgba(52, 33, 87, 0.08);
-    }
-    .studio-navigation-heading {
-      margin-bottom: 16px;
-    }
-    .studio-navigation-heading span {
-      color: var(--stavo-wine);
-      font-size: 0.76rem;
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-    }
-    .studio-navigation-heading h1 {
-      margin: 3px 0 4px;
-      color: var(--stavo-plum);
-      font-size: clamp(1.3rem, 2vw, 1.65rem);
-    }
-    .studio-navigation-heading p {
-      margin: 0;
-      color: var(--stavo-muted);
-      font-size: 0.92rem;
-      max-width: 720px;
-    }
-    .studio-nav-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-      gap: 12px;
-    }
-    .studio-nav-group {
-      min-width: 0;
-      padding: 14px;
-      border: 1px solid var(--stavo-line);
       border-radius: 14px;
-      background: rgba(250, 248, 255, 0.86);
+      background: rgba(255, 255, 255, 0.86);
+      box-shadow: 0 6px 18px rgba(52, 33, 87, 0.07);
     }
-    .studio-nav-group h2 {
-      margin: 0 0 9px;
+    .studio-page-heading {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      clip-path: inset(50%);
+    }
+    .studio-menu-home,
+    .studio-menu-trigger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 38px;
+      padding: 7px 12px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--stavo-muted);
+      font: inherit;
+      font-size: 0.88rem;
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .studio-menu-home:hover,
+    .studio-menu-home:focus-visible,
+    .studio-menu-trigger:hover,
+    .studio-menu-trigger:focus-visible,
+    .studio-menu-group[open] > .studio-menu-trigger {
+      border-color: rgba(115, 82, 171, 0.22);
+      background: #f2edff;
       color: var(--stavo-plum);
-      font-size: 0.98rem;
+    }
+    .studio-menu-home.is-active,
+    .studio-menu-trigger.is-active {
+      background: var(--stavo-wine);
+      color: #fff;
+    }
+    .studio-menu-group {
+      position: relative;
+    }
+    .studio-menu-group > summary {
+      list-style: none;
+    }
+    .studio-menu-group > summary::-webkit-details-marker {
+      display: none;
+    }
+    .studio-menu-group > summary::after {
+      content: "▾";
+      font-size: 0.72rem;
+      opacity: 0.7;
     }
     .studio-nav-links {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      z-index: 50;
       display: grid;
-      gap: 6px;
+      gap: 4px;
+      width: min(270px, calc(100vw - 40px));
+      padding: 8px;
+      border: 1px solid var(--stavo-line);
+      border-radius: 12px;
+      background: #fff;
+      box-shadow: 0 14px 32px rgba(37, 20, 58, 0.16);
     }
     .studio-tab {
       display: flex;
       align-items: center;
-      min-height: 40px;
+      min-height: 38px;
       padding: 8px 10px;
       border: 1px solid transparent;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.88);
+      border-radius: 9px;
+      background: transparent;
       text-decoration: none;
       font-weight: 600;
       color: var(--stavo-muted);
@@ -1380,6 +1415,17 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       }
       .studio-portals-menu {
         right: auto;
+        left: 0;
+      }
+      .studio-navigation {
+        gap: 4px;
+      }
+      .studio-menu-home,
+      .studio-menu-trigger {
+        padding: 7px 9px;
+        font-size: 0.82rem;
+      }
+      .studio-nav-links {
         left: 0;
       }
     }
@@ -1507,12 +1553,9 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       </form>
     </div>
   <?php else: ?>
+    <h1 class="studio-page-heading">STAVO-Verwaltung</h1>
     <nav class="studio-navigation" aria-label="Verwaltungsbereiche">
-      <div class="studio-navigation-heading">
-        <span>STAVO · Verwaltung</span>
-        <h1>Arbeitsbereiche</h1>
-        <p>Die Funktionen sind nach Aufgaben geordnet. Wähle einen Bereich, um Inhalte zu pflegen oder Einstellungen zu verwalten.</p>
-      </div>
+      <a class="studio-menu-home <?= $activeTab === 'overview' ? 'is-active' : '' ?>" href="?tab=overview" <?= $activeTab === 'overview' ? 'aria-current="page"' : '' ?>>Übersicht</a>
       <?php
       $tabs = [
           'overview' => 'Übersicht',
@@ -1521,26 +1564,30 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           'students' => 'Klassen & Schüler',
           'classbook' => 'Klassenbuch',
           'monitors' => 'Monitor-Board',
-          'announcement' => 'Ankündigung',
-          'builder' => 'Baukasten',
+          'announcement' => 'Ankündigungen',
+          'builder' => 'Seiten-Baukasten',
           'settings' => 'Design & Texte',
-          'team' => 'Accounts',
-          'system' => 'Backup & Migration',
+          'team' => 'Konten',
+          'system' => 'Backup & System',
       ];
       $studioNavGroups = [
-          ['title' => 'Inhalte & Anzeige', 'tabs' => ['overview', 'calendar', 'monitors', 'announcement', 'builder'], 'links' => []],
-          ['title' => 'Schulalltag', 'tabs' => ['teachers', 'students', 'classbook'], 'links' => []],
-          ['title' => 'Verwaltung & Sicherheit', 'tabs' => ['settings', 'team', 'system'], 'links' => []],
+          ['title' => 'Inhalte', 'tabs' => ['calendar', 'monitors', 'announcement', 'builder'], 'links' => []],
+          ['title' => 'Schulbetrieb', 'tabs' => ['teachers', 'students', 'classbook'], 'links' => []],
+          ['title' => 'Sicherheit', 'tabs' => [], 'links' => []],
+          ['title' => 'Verwaltung', 'tabs' => ['settings', 'team', 'system'], 'links' => []],
       ];
       if ($canManageTimetable) {
           $studioNavGroups[1]['links'][] = ['label' => 'Stundenplan verwalten', 'href' => 'plan_admin.php'];
       }
       if ($canManageSystem) {
-          $studioNavGroups[2]['links'][] = ['label' => 'Gruppen & Zugriffsrechte', 'href' => 'access_admin.php'];
+          $studioNavGroups[3]['links'][] = ['label' => 'Gruppen & Zugriffsrechte', 'href' => 'access_admin.php'];
       }
       if ($canManageEmergency) {
-          $studioNavGroups[2]['links'][] = ['label' => 'Notfall-Lageboard', 'href' => 'emergency_admin.php'];
+          $studioNavGroups[2]['links'][] = ['label' => 'Lageverwaltung', 'href' => 'emergency_admin.php'];
           $studioNavGroups[2]['links'][] = ['label' => 'Notfallpläne', 'href' => 'emergency_plans_admin.php'];
+      }
+      if ($canViewEmergency) {
+          $studioNavGroups[2]['links'][] = ['label' => 'Mitarbeiter-Lagebild', 'href' => 'emergency_display.php'];
       }
       foreach ($studioNavGroups as $group):
           $visibleTabs = array_values(array_filter(
@@ -1552,9 +1599,10 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           if ($visibleTabs === [] && $group['links'] === []) {
               continue;
           }
+          $groupIsActive = in_array($activeTab, $visibleTabs, true);
       ?>
-        <section class="studio-nav-group">
-          <h2><?= h($group['title']) ?></h2>
+        <details class="studio-menu-group">
+          <summary class="studio-menu-trigger <?= $groupIsActive ? 'is-active' : '' ?>"><?= h($group['title']) ?></summary>
           <div class="studio-nav-links">
             <?php foreach ($visibleTabs as $key): ?>
               <a class="studio-tab <?= $activeTab === $key ? 'is-active' : '' ?>" href="?tab=<?= h($key) ?>" <?= $activeTab === $key ? 'aria-current="page"' : '' ?>><?= h($tabs[$key]) ?></a>
@@ -1563,7 +1611,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <a class="studio-tab" href="<?= h($link['href']) ?>"><?= h($link['label']) ?></a>
             <?php endforeach; ?>
           </div>
-        </section>
+        </details>
       <?php endforeach; ?>
     </nav>
 

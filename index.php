@@ -73,8 +73,8 @@ $settings = array_merge([
     'hero_eyebrow' => 'STAVO · Information · Organisation',
     'hero_title' => 'STAVO – dein Portal für die Schule',
     'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
-    'accent_primary' => '#6e1d36',
-    'accent_secondary' => '#36163b',
+    'accent_primary' => '#7254c6',
+    'accent_secondary' => '#4f397f',
     'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
     'logo_mode' => 'own',
     'own_logo_path' => 'assets/STAVO Logo.png',
@@ -148,8 +148,8 @@ foreach ($events as $ev) {
     $eventDatesSet[(string) $ev['event_date']] = true;
 }
 
-$p1 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_primary']) ? (string) $settings['accent_primary'] : '#6e1d36';
-$p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) ? (string) $settings['accent_secondary'] : '#36163b';
+$p1 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_primary']) ? (string) $settings['accent_primary'] : '#7254c6';
+$p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) ? (string) $settings['accent_secondary'] : '#4f397f';
 $faviconPath = $ownLogoFile ?? $schoolLogoFile;
 $socialImage = resolveSafeAssetPath('assets/STAVO Banner.png') ?? $ownLogoFile ?? $schoolLogoFile;
 
@@ -207,14 +207,14 @@ if (!empty($a11y['reduced_motion'])) {
     }
     .hero-card {
       background:
-        linear-gradient(90deg, var(--stavo-plum) 0%, rgba(54, 22, 59, 0.96) 48%, rgba(18, 6, 30, 0.24) 100%),
+        linear-gradient(90deg, var(--stavo-plum) 0%, rgba(79, 57, 127, 0.96) 48%, rgba(18, 6, 30, 0.24) 100%),
         url("assets/STAVO Banner.png") right center / auto 100% no-repeat,
         linear-gradient(135deg, var(--stavo-wine), var(--stavo-plum));
     }
     @media (max-width: 640px) {
       .hero-card {
         background:
-          linear-gradient(90deg, rgba(54, 22, 59, 0.97), rgba(54, 22, 59, 0.84)),
+          linear-gradient(90deg, rgba(79, 57, 127, 0.97), rgba(79, 57, 127, 0.84)),
           url("assets/STAVO Banner.png") center / cover no-repeat,
           linear-gradient(135deg, var(--stavo-wine), var(--stavo-plum));
       }

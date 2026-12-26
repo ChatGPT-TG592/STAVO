@@ -1,15 +1,15 @@
 :root {
-  --stavo-wine: #6e1d36;
-  --stavo-plum: #36163b;
-  --stavo-rose: #b83b65;
-  --stavo-bg: #faf7fa;
-  --stavo-surface: #ffffff;
+  --stavo-wine: #7254c6;
+  --stavo-plum: #4f397f;
+  --stavo-rose: #9274db;
+  --stavo-bg: #f6f1ff;
+  --stavo-surface: rgba(255, 255, 255, 0.86);
   --stavo-ink: #1d1422;
   --stavo-muted: #5d4d65;
-  --stavo-line: #e7dce5;
+  --stavo-line: #e1d8f2;
   --stavo-radius: 18px;
-  --stavo-shadow: 0 10px 26px rgba(54, 22, 59, 0.07);
-  --stavo-shadow-hover: 0 16px 34px rgba(54, 22, 59, 0.12);
+  --stavo-shadow: 0 10px 26px rgba(79, 57, 127, 0.07);
+  --stavo-shadow-hover: 0 16px 34px rgba(79, 57, 127, 0.12);
 }
 
 *,
@@ -26,10 +26,14 @@ html {
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
-  background:
-    radial-gradient(circle at 8% 0%, rgba(184, 59, 101, 0.06), transparent 38%),
-    radial-gradient(circle at 92% 10%, rgba(54, 22, 59, 0.06), transparent 40%),
-    var(--stavo-bg);
+  background-color: var(--stavo-bg);
+  background-image:
+    linear-gradient(rgba(250, 248, 255, 0.22), rgba(250, 248, 255, 0.22)),
+    url("assets/STAVO Hintergrund.png");
+  background-position: center;
+  background-size: cover;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
   color: var(--stavo-ink);
   line-height: 1.55;
   overflow-x: hidden;
@@ -63,7 +67,7 @@ video {
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--stavo-line);
-  box-shadow: 0 4px 18px rgba(54, 22, 59, 0.04);
+  box-shadow: 0 4px 18px rgba(79, 57, 127, 0.04);
 }
 
 .header-inner {
@@ -156,7 +160,7 @@ video {
   font-weight: 700;
   background: #f4e8f0;
   color: var(--stavo-wine);
-  border: 1px solid rgba(110, 29, 54, 0.16);
+  border: 1px solid rgba(114, 84, 198, 0.16);
 }
 
 .nav-list {
@@ -403,7 +407,7 @@ video {
   margin-bottom: 12px;
   min-width: 0;
   overflow-wrap: anywhere;
-  box-shadow: 0 4px 14px rgba(54, 22, 59, 0.04);
+  box-shadow: 0 4px 14px rgba(79, 57, 127, 0.04);
   transition: transform 0.15s ease, box-shadow 0.16s ease;
 }
 
@@ -428,7 +432,7 @@ video {
   border-radius: 999px;
   background: #f4e8f0;
   color: var(--stavo-wine);
-  border: 1px solid rgba(110, 29, 54, 0.14);
+  border: 1px solid rgba(114, 84, 198, 0.14);
 }
 
 .cards-grid {
@@ -463,7 +467,7 @@ video {
 .info-card:hover {
   transform: translateY(-2px);
   box-shadow: var(--stavo-shadow-hover);
-  border-color: rgba(110, 29, 54, 0.28);
+  border-color: rgba(114, 84, 198, 0.28);
 }
 
 .info-card h3 {
@@ -502,7 +506,7 @@ video {
 .site-footer {
   margin-top: 36px;
   border-top: 1px solid var(--stavo-line);
-  background: #fff;
+  background: rgba(255, 255, 255, 0.68);
   padding: 20px 0;
   color: var(--stavo-muted);
   font-size: 0.88rem;

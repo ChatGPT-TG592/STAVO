@@ -47,8 +47,8 @@ foreach ($metaRows as $r) {
 $settings = array_merge([
     'site_title' => 'STAVO',
     'school_line' => 'Schulname im Team-Studio eintragen',
-    'accent_primary' => '#6e1d36',
-    'accent_secondary' => '#36163b',
+    'accent_primary' => '#7254c6',
+    'accent_secondary' => '#4f397f',
     'logo_mode' => 'own',
     'own_logo_path' => 'assets/STAVO Logo.png',
     'own_logo_label' => 'STAVO',
@@ -158,8 +158,8 @@ $emergencyAlerts = $db->query(
      ORDER BY CASE i.`severity` WHEN 'critical' THEN 0 ELSE 1 END, i.`updated_at` DESC, i.`id` ASC"
 )->fetchAll();
 
-$p1 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_primary']) ? (string) $settings['accent_primary'] : '#6e1d36';
-$p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) ? (string) $settings['accent_secondary'] : '#36163b';
+$p1 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_primary']) ? (string) $settings['accent_primary'] : '#7254c6';
+$p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) ? (string) $settings['accent_secondary'] : '#4f397f';
 
 $weekdaysDe = [
     1 => 'Montag', 2 => 'Dienstag', 3 => 'Mittwoch', 4 => 'Donnerstag',
@@ -208,9 +208,9 @@ foreach ($slides as $sl) {
     }
     body.kiosk-body {
       position: relative;
-      background: radial-gradient(circle at 15% 15%, rgba(110, 29, 54, 0.28), transparent 45%),
-                  radial-gradient(circle at 85% 80%, rgba(184, 59, 101, 0.2), transparent 48%),
-                  #120916;
+      background:
+        linear-gradient(rgba(18, 9, 24, 0.78), rgba(18, 9, 24, 0.82)),
+        url("assets/STAVO Hintergrund.png") center / cover fixed no-repeat;
       color: #fff;
       min-height: 100vh;
       display: flex;

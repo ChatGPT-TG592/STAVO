@@ -4,7 +4,7 @@ declare(strict_types=1);
 const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
-const STAVO_LATEST_SCHEMA_VERSION = 15;
+const STAVO_LATEST_SCHEMA_VERSION = 16;
 const STAVO_APP_VERSION = '2.3.7';
 
 function stavoSendSecurityHeaders(): void
@@ -1605,6 +1605,37 @@ function runStavoMigrations(PDO $db): void
         $current = 15;
     }
 
+    if ($current < 16) {
+        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+        $settingsStmt->execute();
+        $rawSettings = $settingsStmt->fetchColumn();
+        $settings = is_string($rawSettings) ? json_decode($rawSettings, true) : null;
+        if (is_array($settings)) {
+            $settingsChanged = false;
+            if (($settings['accent_primary'] ?? null) === '#6e1d36') {
+                $settings['accent_primary'] = '#7254c6';
+                $settingsChanged = true;
+            }
+            if (($settings['accent_secondary'] ?? null) === '#36163b') {
+                $settings['accent_secondary'] = '#4f397f';
+                $settingsChanged = true;
+            }
+            if ($settingsChanged) {
+                $encodedSettings = json_encode(
+                    $settings,
+                    JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+                );
+                if ($encodedSettings === false) {
+                    throw new RuntimeException('Die Lavendel-Standardeinstellungen konnten nicht gespeichert werden.');
+                }
+                $db->prepare("UPDATE `stavo_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'")
+                    ->execute([':value' => $encodedSettings]);
+            }
+        }
+        stavoSetSchemaVersion($db, 16);
+        $current = 16;
+    }
+
     stavoSyncAppVersion($db, STAVO_APP_VERSION);
 }
 
@@ -1915,8 +1946,8 @@ function ensureStavoSchema(): void
                 'hero_eyebrow' => 'STAVO · Information · Organisation',
                 'hero_title' => 'STAVO – dein Portal für die Schule',
                 'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
-                'accent_primary' => '#6e1d36',
-                'accent_secondary' => '#36163b',
+                'accent_primary' => '#7254c6',
+                'accent_secondary' => '#4f397f',
                 'logo_mode' => 'own',
                 'own_logo_path' => 'assets/STAVO Logo.png',
                 'own_logo_label' => 'STAVO',

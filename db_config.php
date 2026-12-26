@@ -4,7 +4,7 @@ declare(strict_types=1);
 const MOSAIC_DATA_DIR = __DIR__ . '/data';
 const MOSAIC_CONFIG_FILE = MOSAIC_DATA_DIR . '/config.php';
 const MOSAIC_LEGACY_CONTENT_FILE = MOSAIC_DATA_DIR . '/content.json';
-const MOSAIC_LATEST_SCHEMA_VERSION = 6;
+const MOSAIC_LATEST_SCHEMA_VERSION = 7;
 const MOSAIC_APP_VERSION = '2.3.7';
 
 function mosaicSendSecurityHeaders(): void
@@ -879,6 +879,7 @@ function runMosaicMigrations(PDO $db): void
               `class_name` VARCHAR(60) NOT NULL,
               `weekday` TINYINT UNSIGNED NOT NULL,
               `period_number` TINYINT UNSIGNED NOT NULL,
+              `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1,
               `subject` VARCHAR(100) NOT NULL DEFAULT '',
               `teacher` VARCHAR(120) NOT NULL DEFAULT '',
               `room` VARCHAR(80) NOT NULL DEFAULT '',
@@ -893,6 +894,7 @@ function runMosaicMigrations(PDO $db): void
               `substitute_date` DATE NOT NULL,
               `class_name` VARCHAR(60) NOT NULL,
               `period_number` TINYINT UNSIGNED NOT NULL,
+              `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1,
               `status` VARCHAR(20) NOT NULL DEFAULT 'changed',
               `subject` VARCHAR(100) NOT NULL DEFAULT '',
               `teacher` VARCHAR(120) NOT NULL DEFAULT '',
@@ -909,12 +911,23 @@ function runMosaicMigrations(PDO $db): void
             "INSERT IGNORE INTO `mosaic_period_times` (`period_number`, `start_time`, `end_time`)
              VALUES (:period, '', '')"
         );
-        for ($period = 1; $period <= 10; $period++) {
+        for ($period = 1; $period <= 9; $period++) {
             $periodStmt->execute([':period' => $period]);
         }
 
         mosaicSetSchemaVersion($db, 6);
         $current = 6;
+    }
+
+    if ($current < 7) {
+        if (!mosaicHasColumn($db, 'mosaic_timetable_entries', 'period_count')) {
+            $db->exec("ALTER TABLE `mosaic_timetable_entries` ADD COLUMN `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER `period_number`");
+        }
+        if (!mosaicHasColumn($db, 'mosaic_substitutions', 'period_count')) {
+            $db->exec("ALTER TABLE `mosaic_substitutions` ADD COLUMN `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER `period_number`");
+        }
+        mosaicSetSchemaVersion($db, 7);
+        $current = 7;
     }
 
     mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);

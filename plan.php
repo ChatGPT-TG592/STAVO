@@ -31,38 +31,52 @@ if (!in_array($className, $classes, true)) {
 }
 
 $periodTimes = [];
-foreach ($db->query("SELECT `period_number`, `start_time`, `end_time` FROM `mosaic_period_times`")->fetchAll() as $row) {
+foreach ($db->query("SELECT `period_number`, `start_time`, `end_time` FROM `mosaic_period_times` WHERE `period_number` BETWEEN 1 AND 9")->fetchAll() as $row) {
     $periodTimes[(int) $row['period_number']] = $row;
 }
 
 $schedule = [];
 $substitutions = [];
+$allSubstitutions = [];
 if ($className !== '') {
     $stmt = $db->prepare(
-        "SELECT `weekday`, `period_number`, `subject`, `teacher`, `room`
+        "SELECT `weekday`, `period_number`, `period_count`, `subject`, `teacher`, `room`
          FROM `mosaic_timetable_entries`
          WHERE `class_name` = :class_name
          ORDER BY `weekday`, `period_number`"
     );
     $stmt->execute([':class_name' => $className]);
     foreach ($stmt->fetchAll() as $row) {
-        $schedule[(int) $row['weekday']][(int) $row['period_number']] = $row;
+        $count = max(1, min(2, (int) $row['period_count']));
+        for ($offset = 0; $offset < $count; $offset++) {
+            $period = (int) $row['period_number'] + $offset;
+            $schedule[(int) $row['weekday']][$period] = array_merge($row, ['period_offset' => $offset]);
+        }
     }
+}
 
-    $stmt = $db->prepare(
-        "SELECT `period_number`, `status`, `subject`, `teacher`, `room`, `notes`
-         FROM `mosaic_substitutions`
-         WHERE `substitute_date` = :date AND `class_name` = :class_name
-         ORDER BY `period_number`"
-    );
-    $stmt->execute([':date' => $date, ':class_name' => $className]);
-    foreach ($stmt->fetchAll() as $row) {
-        $substitutions[(int) $row['period_number']] = $row;
+ $stmt = $db->prepare(
+    "SELECT `class_name`, `period_number`, `period_count`, `status`, `subject`, `teacher`, `room`, `notes`
+     FROM `mosaic_substitutions`
+     WHERE `substitute_date` = :date
+     ORDER BY `class_name`, `period_number`"
+);
+$stmt->execute([':date' => $date]);
+$allSubstitutions = $stmt->fetchAll();
+foreach ($allSubstitutions as $row) {
+    if ((string) $row['class_name'] === $className) {
+        $count = max(1, min(2, (int) $row['period_count']));
+        for ($offset = 0; $offset < $count; $offset++) {
+            $period = (int) $row['period_number'] + $offset;
+            $substitutions[$period] = array_merge($row, ['period_offset' => $offset]);
+        }
     }
 }
 
 $weekdays = [1 => 'Montag', 2 => 'Dienstag', 3 => 'Mittwoch', 4 => 'Donnerstag', 5 => 'Freitag'];
 $selectedWeekday = (int) date('N', strtotime($date));
+$dateLabel = $weekdays[$selectedWeekday] ?? '';
+$dateLabel .= ' ' . date('d.m.Y', strtotime($date));
 $dateObject = new DateTimeImmutable($date);
 $monday = $dateObject->modify('-' . ($selectedWeekday - 1) . ' days');
 function planEscape(string $value): string
@@ -104,7 +118,7 @@ function planEscape(string $value): string
 <main class="container" style="padding-top:24px; padding-bottom:64px;">
   <section class="hero">
     <h1>Stunden- &amp; Vertretungsplan</h1>
-    <p>Wähle eine Klasse und ein Datum. Vertretungen und Änderungen gelten nur für das ausgewählte Datum.</p>
+    <p>Die Vertretungsübersicht zeigt alle Klassen für das ausgewählte Datum. Darunter kannst du zusätzlich den Wochenplan einer Klasse ansehen.</p>
   </section>
 
   <section class="surface" style="margin-bottom:18px;">
@@ -123,6 +137,38 @@ function planEscape(string $value): string
       </div>
       <div><button class="btn" type="submit">Plan anzeigen</button></div>
     </form>
+  </section>
+
+  <section class="surface" style="margin-bottom:18px;">
+    <h2>Alle Vertretungen · <?= planEscape($dateLabel) ?></h2>
+    <?php if ($allSubstitutions === []): ?>
+      <p class="public-plan-empty">Für dieses Datum sind keine Vertretungen oder Änderungen eingetragen.</p>
+    <?php else: ?>
+      <div class="public-plan">
+        <table>
+          <thead><tr><th>Klasse</th><th>Stunde</th><th>Status</th><th>Fach</th><th>Lehrkraft</th><th>Raum</th><th>Hinweis</th></tr></thead>
+          <tbody>
+          <?php foreach ($allSubstitutions as $substitution):
+              $subPeriod = (int) $substitution['period_number'];
+              $subLastPeriod = $subPeriod + (int) $substitution['period_count'] - 1;
+              $subPeriodLabel = $subLastPeriod > $subPeriod
+                  ? $subPeriod . '.–' . $subLastPeriod . '. Stunde'
+                  : $subPeriod . '. Stunde';
+          ?>
+            <tr>
+              <td><strong><?= planEscape((string) $substitution['class_name']) ?></strong></td>
+              <td><?= planEscape($subPeriodLabel) ?></td>
+              <td><?= $substitution['status'] === 'cancelled' ? 'Entfällt' : 'Geändert / vertreten' ?></td>
+              <td><?= planEscape((string) $substitution['subject']) ?></td>
+              <td><?= planEscape((string) $substitution['teacher']) ?></td>
+              <td><?= planEscape((string) $substitution['room']) ?></td>
+              <td><?= planEscape((string) $substitution['notes']) ?></td>
+            </tr>
+          <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    <?php endif; ?>
   </section>
 
   <?php if ($className === ''): ?>
@@ -146,7 +192,7 @@ function planEscape(string $value): string
             </tr>
           </thead>
           <tbody>
-          <?php for ($period = 1; $period <= 10; $period++):
+          <?php for ($period = 1; $period <= 9; $period++):
               $times = $periodTimes[$period] ?? ['start_time' => '', 'end_time' => ''];
               $timeLabel = trim((string) $times['start_time']) !== '' && trim((string) $times['end_time']) !== ''
                   ? trim((string) $times['start_time']) . '–' . trim((string) $times['end_time'])
@@ -173,16 +219,17 @@ function planEscape(string $value): string
               ?>
                 <td class="<?= $weekday === $selectedWeekday ? 'selected-day' : '' ?>">
                   <?php if ($change !== null && $change['status'] === 'cancelled'): ?>
-                    <span class="public-plan-change">ENTFÄLLT</span>
+                    <span class="public-plan-change">ENTFÄLLT<?= (int) $change['period_count'] === 2 ? ' · Doppelstunde ' . ((int) $change['period_offset'] + 1) . '/2' : '' ?></span>
                     <?php if ((string) $change['notes'] !== ''): ?><div><?= planEscape((string) $change['notes']) ?></div><?php endif; ?>
                   <?php elseif ($change !== null): ?>
-                    <span class="public-plan-change">ÄNDERUNG</span>
+                    <span class="public-plan-change">ÄNDERUNG<?= (int) $change['period_count'] === 2 ? ' · Doppelstunde ' . ((int) $change['period_offset'] + 1) . '/2' : '' ?></span>
                     <strong><?= planEscape($changeSubject) ?></strong>
                     <?php if ($teacher !== ''): ?><div><?= planEscape($teacher) ?></div><?php endif; ?>
                     <?php if ($room !== ''): ?><div>Raum <?= planEscape($room) ?></div><?php endif; ?>
                     <?php if ((string) $change['notes'] !== ''): ?><div><?= planEscape((string) $change['notes']) ?></div><?php endif; ?>
                   <?php elseif ($entry !== null): ?>
                     <strong><?= planEscape((string) $entry['subject']) ?></strong>
+                    <?php if ((int) $entry['period_count'] === 2): ?><span class="public-plan-time">Doppelstunde <?= (int) $entry['period_offset'] + 1 ?>/2</span><?php endif; ?>
                     <?php if ((string) $entry['teacher'] !== ''): ?><div><?= planEscape((string) $entry['teacher']) ?></div><?php endif; ?>
                     <?php if ((string) $entry['room'] !== ''): ?><div>Raum <?= planEscape((string) $entry['room']) ?></div><?php endif; ?>
                   <?php else: ?>

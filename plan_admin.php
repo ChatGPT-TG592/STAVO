@@ -74,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $action = (string) ($_POST['action'] ?? '');
             if ($action === 'save_period_time') {
-                $period = planAdminInteger('period_number', 1, 10);
+                $period = planAdminInteger('period_number', 1, 9);
                 $startRaw = $_POST['start_time'] ?? '';
                 $endRaw = $_POST['end_time'] ?? '';
                 if (!is_string($startRaw) || !is_string($endRaw)) {
@@ -97,26 +97,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($action === 'save_timetable_entry') {
                 $className = planAdminText('class_name', 60, true);
                 $weekday = planAdminInteger('weekday', 1, 5);
-                $period = planAdminInteger('period_number', 1, 10);
+                $period = planAdminInteger('period_number', 1, 9);
+                $periodCount = planAdminInteger('period_count', 1, 2);
+                $lastPeriod = $period + $periodCount - 1;
+                if ($lastPeriod > 9) {
+                    throw new InvalidArgumentException('Eine Doppelstunde muss spätestens in der 8. Stunde beginnen.');
+                }
                 $subject = planAdminText('subject', 100, true);
                 $teacher = planAdminText('teacher', 120);
                 $room = planAdminText('room', 80);
                 $id = bin2hex(random_bytes(16));
-                $stmt = $db->prepare(
-                    "INSERT INTO `mosaic_timetable_entries` (`id`, `class_name`, `weekday`, `period_number`, `subject`, `teacher`, `room`)
-                     VALUES (:id, :class_name, :weekday, :period, :subject, :teacher, :room)
-                     ON DUPLICATE KEY UPDATE `subject` = VALUES(`subject`), `teacher` = VALUES(`teacher`), `room` = VALUES(`room`)"
-                );
-                $stmt->execute([
-                    ':id' => $id,
-                    ':class_name' => $className,
-                    ':weekday' => $weekday,
-                    ':period' => $period,
-                    ':subject' => $subject,
-                    ':teacher' => $teacher,
-                    ':room' => $room,
-                ]);
-                mosaicWriteAuditLog($db, $currentUser, 'timetable.entry.save', 'timetable', $className, 'Wochentag ' . $weekday . ', Stunde ' . $period);
+                $db->beginTransaction();
+                try {
+                    $conflictStmt = $db->prepare(
+                        "SELECT 1 FROM `mosaic_timetable_entries`
+                         WHERE `class_name` = :class_name AND `weekday` = :weekday
+                           AND `period_number` <= :last_period
+                           AND (`period_number` + `period_count` - 1) >= :overlap_first
+                           AND `period_number` != :exclude_start
+                         LIMIT 1 FOR UPDATE"
+                    );
+                    $conflictStmt->execute([
+                        ':class_name' => $className,
+                        ':weekday' => $weekday,
+                        ':last_period' => $lastPeriod,
+                        ':overlap_first' => $period,
+                        ':exclude_start' => $period,
+                    ]);
+                    if ($conflictStmt->fetchColumn()) {
+                        throw new InvalidArgumentException('Dieser Stundenblock überschneidet sich mit einem bestehenden Eintrag derselben Klasse.');
+                    }
+                    $stmt = $db->prepare(
+                        "INSERT INTO `mosaic_timetable_entries` (`id`, `class_name`, `weekday`, `period_number`, `period_count`, `subject`, `teacher`, `room`)
+                         VALUES (:id, :class_name, :weekday, :period, :period_count, :subject, :teacher, :room)
+                         ON DUPLICATE KEY UPDATE `period_count` = VALUES(`period_count`), `subject` = VALUES(`subject`), `teacher` = VALUES(`teacher`), `room` = VALUES(`room`)"
+                    );
+                    $stmt->execute([
+                        ':id' => $id,
+                        ':class_name' => $className,
+                        ':weekday' => $weekday,
+                        ':period' => $period,
+                        ':period_count' => $periodCount,
+                        ':subject' => $subject,
+                        ':teacher' => $teacher,
+                        ':room' => $room,
+                    ]);
+                    mosaicWriteAuditLog($db, $currentUser, 'timetable.entry.save', 'timetable', $className, 'Wochentag ' . $weekday . ', Stunden ' . $period . '–' . $lastPeriod);
+                    $db->commit();
+                } catch (Throwable $e) {
+                    if ($db->inTransaction()) {
+                        $db->rollBack();
+                    }
+                    throw $e;
+                }
             } elseif ($action === 'delete_timetable_entry') {
                 $id = $_POST['entry_id'] ?? '';
                 if (!is_string($id)) {
@@ -141,7 +174,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new InvalidArgumentException('Bitte ein gültiges Datum von Montag bis Freitag angeben.');
                 }
                 $className = planAdminText('class_name', 60, true);
-                $period = planAdminInteger('period_number', 1, 10);
+                $period = planAdminInteger('period_number', 1, 9);
+                $periodCount = planAdminInteger('period_count', 1, 2);
+                $lastPeriod = $period + $periodCount - 1;
+                if ($lastPeriod > 9) {
+                    throw new InvalidArgumentException('Eine Doppelstunde muss spätestens in der 8. Stunde beginnen.');
+                }
                 $statusValue = $_POST['status'] ?? 'changed';
                 if (!is_string($statusValue)) {
                     throw new InvalidArgumentException('Ungültiger Vertretungsstatus.');
@@ -157,24 +195,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new InvalidArgumentException('Für eine Änderung bitte mindestens Fach, Lehrkraft, Raum oder Hinweis eintragen.');
                 }
                 $id = bin2hex(random_bytes(16));
-                $stmt = $db->prepare(
-                    "INSERT INTO `mosaic_substitutions` (`id`, `substitute_date`, `class_name`, `period_number`, `status`, `subject`, `teacher`, `room`, `notes`, `updated_by`)
-                     VALUES (:id, :sub_date, :class_name, :period, :status, :subject, :teacher, :room, :notes, :updated_by)
-                     ON DUPLICATE KEY UPDATE `status` = VALUES(`status`), `subject` = VALUES(`subject`), `teacher` = VALUES(`teacher`), `room` = VALUES(`room`), `notes` = VALUES(`notes`), `updated_by` = VALUES(`updated_by`)"
-                );
-                $stmt->execute([
-                    ':id' => $id,
-                    ':sub_date' => $date,
-                    ':class_name' => $className,
-                    ':period' => $period,
-                    ':status' => $statusValue,
-                    ':subject' => $subject,
-                    ':teacher' => $teacher,
-                    ':room' => $room,
-                    ':notes' => $notes,
-                    ':updated_by' => $currentUser,
-                ]);
-                mosaicWriteAuditLog($db, $currentUser, 'timetable.substitution.save', 'substitution', $className, $date . ', Stunde ' . $period);
+                $db->beginTransaction();
+                try {
+                    $conflictStmt = $db->prepare(
+                        "SELECT 1 FROM `mosaic_substitutions`
+                         WHERE `substitute_date` = :sub_date AND `class_name` = :class_name
+                           AND `period_number` <= :last_period
+                           AND (`period_number` + `period_count` - 1) >= :overlap_first
+                           AND `period_number` != :exclude_start
+                         LIMIT 1 FOR UPDATE"
+                    );
+                    $conflictStmt->execute([
+                        ':sub_date' => $date,
+                        ':class_name' => $className,
+                        ':last_period' => $lastPeriod,
+                        ':overlap_first' => $period,
+                        ':exclude_start' => $period,
+                    ]);
+                    if ($conflictStmt->fetchColumn()) {
+                        throw new InvalidArgumentException('Diese Vertretung überschneidet sich mit einem bestehenden Eintrag derselben Klasse.');
+                    }
+                    $stmt = $db->prepare(
+                        "INSERT INTO `mosaic_substitutions` (`id`, `substitute_date`, `class_name`, `period_number`, `period_count`, `status`, `subject`, `teacher`, `room`, `notes`, `updated_by`)
+                         VALUES (:id, :sub_date, :class_name, :period, :period_count, :status, :subject, :teacher, :room, :notes, :updated_by)
+                         ON DUPLICATE KEY UPDATE `period_count` = VALUES(`period_count`), `status` = VALUES(`status`), `subject` = VALUES(`subject`), `teacher` = VALUES(`teacher`), `room` = VALUES(`room`), `notes` = VALUES(`notes`), `updated_by` = VALUES(`updated_by`)"
+                    );
+                    $stmt->execute([
+                        ':id' => $id,
+                        ':sub_date' => $date,
+                        ':class_name' => $className,
+                        ':period' => $period,
+                        ':period_count' => $periodCount,
+                        ':status' => $statusValue,
+                        ':subject' => $subject,
+                        ':teacher' => $teacher,
+                        ':room' => $room,
+                        ':notes' => $notes,
+                        ':updated_by' => $currentUser,
+                    ]);
+                    mosaicWriteAuditLog($db, $currentUser, 'timetable.substitution.save', 'substitution', $className, $date . ', Stunden ' . $period . '–' . $lastPeriod);
+                    $db->commit();
+                } catch (Throwable $e) {
+                    if ($db->inTransaction()) {
+                        $db->rollBack();
+                    }
+                    throw $e;
+                }
             } elseif ($action === 'delete_substitution') {
                 $id = $_POST['substitution_id'] ?? '';
                 if (!is_string($id)) {
@@ -202,14 +268,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$periodTimes = $db->query("SELECT `period_number`, `start_time`, `end_time` FROM `mosaic_period_times` ORDER BY `period_number`")->fetchAll();
+$periodTimes = $db->query("SELECT `period_number`, `start_time`, `end_time` FROM `mosaic_period_times` WHERE `period_number` BETWEEN 1 AND 9 ORDER BY `period_number`")->fetchAll();
 $schedule = $db->query(
-    "SELECT `id`, `class_name`, `weekday`, `period_number`, `subject`, `teacher`, `room`
+    "SELECT `id`, `class_name`, `weekday`, `period_number`, `period_count`, `subject`, `teacher`, `room`
      FROM `mosaic_timetable_entries`
      ORDER BY `class_name`, `weekday`, `period_number`"
 )->fetchAll();
 $substitutions = $db->query(
-    "SELECT `id`, `substitute_date`, `class_name`, `period_number`, `status`, `subject`, `teacher`, `room`, `notes`
+    "SELECT `id`, `substitute_date`, `class_name`, `period_number`, `period_count`, `status`, `subject`, `teacher`, `room`, `notes`
      FROM `mosaic_substitutions`
      WHERE `substitute_date` >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
      ORDER BY `substitute_date`, `class_name`, `period_number`
@@ -284,7 +350,8 @@ $today = date('Y-m-d');
       <div class="plan-admin-grid">
         <div class="field"><label for="schedule_class">Klasse</label><input id="schedule_class" name="class_name" list="schoolClasses" maxlength="60" required></div>
         <div class="field"><label for="schedule_day">Wochentag</label><select id="schedule_day" name="weekday"><?php foreach ($weekdays as $number => $name): ?><option value="<?= $number ?>"><?= planAdminEscape($name) ?></option><?php endforeach; ?></select></div>
-        <div class="field"><label for="schedule_period">Stunde</label><select id="schedule_period" name="period_number"><?php for ($period = 1; $period <= 10; $period++): ?><option value="<?= $period ?>"><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+        <div class="field"><label for="schedule_period">Stunde</label><select id="schedule_period" name="period_number"><?php for ($period = 1; $period <= 9; $period++): ?><option value="<?= $period ?>"><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+        <div class="field"><label for="schedule_period_count">Dauer</label><select id="schedule_period_count" name="period_count"><option value="1">Einzelstunde</option><option value="2">Doppelstunde (2 Stunden)</option></select></div>
         <div class="field"><label for="schedule_subject">Fach / Eintrag</label><input id="schedule_subject" name="subject" maxlength="100" required></div>
         <div class="field"><label for="schedule_teacher">Lehrkraft</label><input id="schedule_teacher" name="teacher" maxlength="120"></div>
         <div class="field"><label for="schedule_room">Raum</label><input id="schedule_room" name="room" maxlength="80"></div>
@@ -302,7 +369,8 @@ $today = date('Y-m-d');
       <div class="plan-admin-grid">
         <div class="field"><label for="sub_date">Datum</label><input id="sub_date" name="substitute_date" type="date" value="<?= planAdminEscape($today) ?>" required></div>
         <div class="field"><label for="sub_class">Klasse</label><input id="sub_class" name="class_name" list="schoolClasses" maxlength="60" required></div>
-        <div class="field"><label for="sub_period">Stunde</label><select id="sub_period" name="period_number"><?php for ($period = 1; $period <= 10; $period++): ?><option value="<?= $period ?>"><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+        <div class="field"><label for="sub_period">Stunde</label><select id="sub_period" name="period_number"><?php for ($period = 1; $period <= 9; $period++): ?><option value="<?= $period ?>"><?= $period ?>. Stunde</option><?php endfor; ?></select></div>
+        <div class="field"><label for="sub_period_count">Dauer</label><select id="sub_period_count" name="period_count"><option value="1">Einzelstunde</option><option value="2">Doppelstunde (2 Stunden)</option></select></div>
         <div class="field"><label for="sub_status">Änderung</label><select id="sub_status" name="status"><option value="changed">Geändert / vertreten</option><option value="cancelled">Entfällt</option></select></div>
         <div class="field"><label for="sub_subject">Fach / neuer Eintrag</label><input id="sub_subject" name="subject" maxlength="100"></div>
         <div class="field"><label for="sub_teacher">Lehrkraft / Vertretung</label><input id="sub_teacher" name="teacher" maxlength="120"></div>
@@ -327,7 +395,7 @@ $today = date('Y-m-d');
           <tr>
             <td><?= planAdminEscape((string) $entry['class_name']) ?></td>
             <td><?= planAdminEscape($weekdays[(int) $entry['weekday']] ?? '') ?></td>
-            <td><?= (int) $entry['period_number'] ?>.</td>
+            <td><?= (int) $entry['period_number'] ?><?= (int) $entry['period_count'] === 2 ? '.–' . ((int) $entry['period_number'] + 1) . '. Stunde' : '. Stunde' ?></td>
             <td><?= planAdminEscape((string) $entry['subject']) ?></td>
             <td><?= planAdminEscape((string) $entry['teacher']) ?></td>
             <td><?= planAdminEscape((string) $entry['room']) ?></td>
@@ -356,7 +424,7 @@ $today = date('Y-m-d');
           <tr>
             <td><?= planAdminEscape((string) $substitution['substitute_date']) ?></td>
             <td><?= planAdminEscape((string) $substitution['class_name']) ?></td>
-            <td><?= (int) $substitution['period_number'] ?>.</td>
+            <td><?= (int) $substitution['period_number'] ?><?= (int) $substitution['period_count'] === 2 ? '.–' . ((int) $substitution['period_number'] + 1) . '. Stunde' : '. Stunde' ?></td>
             <td><?= $substitution['status'] === 'cancelled' ? 'Entfällt' : 'Geändert' ?></td>
             <td><?= planAdminEscape((string) $substitution['subject']) ?></td>
             <td><?= planAdminEscape((string) $substitution['teacher']) ?></td>

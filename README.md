@@ -22,3 +22,7 @@ STAVO ist ein generisches, schulweit konfigurierbares Portal für einen eigenst�
 4. Seitentitel, Schulname, Logos, rechtliche Angaben und Inhalte sind im Team-Studio standortbezogen einzurichten. Das System benötigt PHP 8.1+ und MariaDB/MySQL; ein Raspberry Pi kann als selbst gehosteter Server dienen, sofern er diese Laufzeit und eine verlässliche Strom-/Netzwerkversorgung bereitstellt. Eine Installation ist für jeweils einen Schulstandort vorgesehen.
 
 Die sichtbare Produktmarke und neue interne Kennungen lauten **STAVO**. Das Standardlogo und der Banner liegen unter `assets/STAVO Logo.png` und `assets/STAVO Banner.png`. Neue Umgebungsvariablen beginnen mit `STAVO_`; bisherige `MOSAIC_`-Umgebungsvariablen werden für bestehende Installationen weiterhin gelesen. Alte Datenbankschemata werden bei der Migration automatisch umbenannt. Falls alte und neue Tabellen gleichzeitig vorhanden sind, stoppt die Migration, statt Daten zu überschreiben; sichere dann die Datenbank und führe die Tabellen manuell zusammen. Die frühere Hub-URL bleibt als kompatibler Einstieg erhalten.
+
+## Lizenz
+
+STAVO ist proprietäre Software von **TeamGreis-Group / Felix Greis**. Für Nutzungsbedingungen und Rechte siehe [LICENSE](./LICENSE). Der Zugriff auf dieses Repository gewährt keine Lizenz zur Nutzung, Vervielfältigung oder Weitergabe. Drittanbieterkomponenten und bereitgestellte Schulmaterialien unterliegen ihren jeweils eigenen Rechten und Bedingungen.

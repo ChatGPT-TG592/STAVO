@@ -409,20 +409,21 @@ foreach ($slides as $sl) {
       border-top: 2px solid rgba(255,255,255,0.16);
       padding: 0;
       font-size: 0.95rem;
+      position: relative;
+      left: 50%;
       width: 100vw;
-      max-width: none;
-      margin-left: calc(50% - 50vw);
-      margin-right: calc(50% - 50vw);
+      max-width: 100vw;
+      margin: 0;
+      transform: translateX(-50%);
       overflow-x: clip;
     }
     .kiosk-ticker-bar {
-      width: 100vw;
-      max-width: none;
+      width: 100%;
+      max-width: 100vw;
       display: flex;
       align-items: stretch;
       min-height: 48px;
       overflow: hidden;
-      max-width: 100%;
       background: #142240;
       border-top: 1px solid rgba(255,255,255,0.18);
     }
@@ -444,6 +445,7 @@ foreach ($slides as $sl) {
     }
     .kiosk-ticker-viewport {
       flex: 1;
+      width: 100%;
       min-width: 0;
       overflow: hidden;
       display: flex;

@@ -1,4 +1,4 @@
-# STAVO (Version 4.5.9)
+# STAVO (Version 5.0.2)
 
 STAVO ist ein generisches, schulweit konfigurierbares Portal für einen eigenständigen Schulstandort pro Installation. Die bisherigen Beratungs- und Klassenbuchfunktionen bleiben als konfigurierbarer Bereich erhalten; die Anwendung ist nicht mandantenfähig. Jede Schule betreibt ihre eigene Installation und Datenbank.
 - **Startseite (`index.php`):** Sonderankündigung, Hero-Bereich, Monatskalender & Termine sowie dynamischer Block-Baukasten (Text, Karten, FAQ).

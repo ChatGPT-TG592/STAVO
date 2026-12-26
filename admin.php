@@ -2268,7 +2268,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <p style="color:var(--stavo-muted); font-size:0.9rem;">Prüft die neueste stabile Version des STAVO-Repositories. Die Installation erfolgt anschließend manuell über GitHub.</p>
             <button id="checkGithubRelease" class="btn btn-sm" type="button" style="border:1px solid var(--stavo-line);">Nach Updates suchen</button>
             <span id="githubReleaseStatus" role="status" aria-live="polite" style="margin-left:8px; font-size:0.9rem;"></span>
-            <div><a id="githubReleaseLink" href="https://github.com/teamgreis/stavo-website/releases/latest" target="_blank" rel="noopener noreferrer" hidden>GitHub-Release öffnen</a></div>
+            <div><a id="githubReleaseLink" href="https://github.com/teamgreis/STAVO/releases/latest" target="_blank" rel="noopener noreferrer" hidden>GitHub-Release öffnen</a></div>
           </div>
           <div style="border-top:1px solid var(--stavo-line); margin-top:16px; padding-top:14px;">
             <strong>Datenbank-Änderungsprüfung</strong>
@@ -2303,7 +2303,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               releaseLink.hidden = true;
               status.textContent = 'Prüfe GitHub-Releases …';
               try {
-                const response = await fetch('https://api.github.com/repos/teamgreis/stavo-website/releases/latest', {
+                const response = await fetch('https://api.github.com/repos/teamgreis/STAVO/releases/latest', {
                   headers: { Accept: 'application/vnd.github+json' },
                   cache: 'no-store'
                 });
@@ -2312,7 +2312,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 const latestVersion = String(release.tag_name || '');
                 const comparison = compareVersions(latestVersion, currentVersion);
                 if (comparison === null) throw new Error('Das Release-Tag hat kein unterstütztes Versionsformat.');
-                releaseLink.href = 'https://github.com/teamgreis/stavo-website/releases/latest';
+                releaseLink.href = 'https://github.com/teamgreis/STAVO/releases/latest';
                 releaseLink.hidden = false;
                 status.textContent = comparison > 0
                   ? 'Version ' + latestVersion + ' ist verfügbar.'

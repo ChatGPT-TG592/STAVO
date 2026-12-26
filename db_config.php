@@ -5,7 +5,7 @@ const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
 const STAVO_LATEST_SCHEMA_VERSION = 23;
-const STAVO_APP_VERSION = '4.5.9';
+const STAVO_APP_VERSION = '5.0.2';
 
 function stavoSendSecurityHeaders(): void
 {

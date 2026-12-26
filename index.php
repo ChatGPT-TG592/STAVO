@@ -130,6 +130,11 @@ $events = $db->query(
      FROM `stavo_events`
      ORDER BY `event_date` ASC, `start_time` ASC"
 )->fetchAll();
+$todayDate = date('Y-m-d');
+$upcomingEvents = array_values(array_filter(
+    $events,
+    static fn(array $event): bool => (string) $event['event_date'] >= $todayDate
+));
 
 $ym = (string) ($_GET['ym'] ?? date('Y-m'));
 if (!preg_match('/^\d{4}-\d{2}$/', $ym)) {
@@ -221,7 +226,7 @@ if (!empty($a11y['reduced_motion'])) {
     }
   </style>
 </head>
-<body class="<?= h(implode(' ', $bodyClasses)) ?>">
+<body class="homepage <?= h(implode(' ', $bodyClasses)) ?>">
 <header class="site-header">
   <div class="container header-inner">
     <div class="brand-cluster">
@@ -245,15 +250,13 @@ if (!empty($a11y['reduced_motion'])) {
     </div>
     <nav aria-label="Hauptnavigation">
       <ul class="nav-list">
-        <li><a href="#kalender">Kalender &amp; Termine</a></li>
-        <?php foreach ($blocks as $b): ?>
-          <li><a href="#block-<?= h((string) $b['id']) ?>"><?= h((string) $b['title']) ?></a></li>
-        <?php endforeach; ?>
-        <li><a href="stavo_hub.php">Hilfe &amp; Hub</a></li>
-        <li><a href="student_parent.php">Schüler &amp; Eltern</a></li>
-        <li><a href="teachers.php">Lehrer-Portal</a></li>
-        <li><a href="plan.php">Stunden- &amp; Vertretungsplan</a></li>
-        <li><a href="display.php">Monitor-Board</a></li>
+        <li><a href="#kalender">Termine</a></li>
+        <li><a href="#bereiche">Bereiche</a></li>
+        <?php if ($blocks !== []): ?>
+          <li><a href="#inhalte">Weitere Inhalte</a></li>
+        <?php endif; ?>
+        <li><a href="plan.php">Stundenplan</a></li>
+        <li><a href="stavo_hub.php">Hilfe</a></li>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
       </ul>
     </nav>
@@ -283,26 +286,63 @@ if (!empty($a11y['reduced_motion'])) {
 
   <section class="hero">
     <div class="hero-card">
-      <span class="hero-eyebrow"><?= h((string) $settings['hero_eyebrow']) ?> · v<?= h($savedAppVersion) ?></span>
+      <span class="hero-eyebrow"><?= h((string) $settings['hero_eyebrow']) ?></span>
       <h1><?= h((string) $settings['hero_title']) ?></h1>
       <p><?= h((string) $settings['hero_lead']) ?></p>
-      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <div class="home-hero-actions">
         <a class="btn btn-light" href="plan.php">Stunden- &amp; Vertretungsplan</a>
         <a class="btn btn-outline-light" href="#kalender">Termine ansehen</a>
-        <a class="btn btn-outline-light" href="stavo_hub.php">Hilfe &amp; Gesprächsanfrage</a>
-        <a class="btn btn-outline-light" href="student_parent.php">Schüler- &amp; Elternbereich</a>
       </div>
+    </div>
+  </section>
+
+  <section id="bereiche" class="section home-links" aria-labelledby="home-links-heading">
+    <div class="section-head">
+      <h2 id="home-links-heading">Direkt zu den Bereichen</h2>
+      <p>Wähle den passenden Einstieg für deinen Schulalltag.</p>
+    </div>
+    <div class="home-quick-grid">
+      <a class="home-quick-card" href="student_parent.php">
+        <span class="home-quick-kicker">Schüler &amp; Eltern</span>
+        <strong>Klassenbuch &amp; Informationen</strong>
+        <span class="home-quick-description">Freigegebene Einträge und schulische Informationen ansehen.</span>
+        <span class="home-quick-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="home-quick-card" href="teachers.php">
+        <span class="home-quick-kicker">Lehrkräfte</span>
+        <strong>Lehrer-Portal</strong>
+        <span class="home-quick-description">Interne Werkzeuge und Informationen für Lehrkräfte.</span>
+        <span class="home-quick-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="home-quick-card" href="plan.php">
+        <span class="home-quick-kicker">Schulbetrieb</span>
+        <strong>Stunden- &amp; Vertretungsplan</strong>
+        <span class="home-quick-description">Unterrichtszeiten, Doppelstunden und Vertretungen für alle Klassen.</span>
+        <span class="home-quick-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="home-quick-card" href="stavo_hub.php">
+        <span class="home-quick-kicker">Hilfe &amp; Zusammenarbeit</span>
+        <strong>STAVO Hub</strong>
+        <span class="home-quick-description">Hilfen, Materialien und interne Zusammenarbeit.</span>
+        <span class="home-quick-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="home-quick-card" href="display.php">
+        <span class="home-quick-kicker">Anzeige</span>
+        <strong>Monitor-Board</strong>
+        <span class="home-quick-description">Aktuelle Hinweise und Informationen auf einen Blick.</span>
+        <span class="home-quick-arrow" aria-hidden="true">↗</span>
+      </a>
     </div>
   </section>
 
   <section id="kalender" class="section">
     <div class="section-head">
-      <h2>Kalender &amp; Termine</h2>
-      <p>Kommende schulweite Termine und Angebote (automatisch aktuell).</p>
+      <h2>Kalender &amp; kommende Termine</h2>
+      <p>Wichtige schulweite Termine im Überblick.</p>
     </div>
 
     <div class="calendar-layout">
-      <div class="surface">
+      <div class="surface home-calendar">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
           <strong><?= h(stavoFormatMonthYear($firstTs)) ?></strong>
           <div style="display:flex; gap:6px;">
@@ -322,8 +362,11 @@ if (!empty($a11y['reduced_motion'])) {
           <?php for ($day = 1; $day <= $daysInMonth; $day++):
               $dStr = sprintf('%04d-%02d-%02d', $year, $month, $day);
               $hasEv = isset($eventDatesSet[$dStr]);
+              $isToday = $dStr === $todayDate;
           ?>
-            <div class="mini-cal-day <?= $hasEv ? 'mini-cal-day--event' : '' ?>" title="<?= $hasEv ? 'Termin am ' . h($dStr) : h($dStr) ?>">
+            <div class="mini-cal-day <?= $hasEv ? 'mini-cal-day--event' : '' ?> <?= $isToday ? 'mini-cal-day--today' : '' ?>"
+                 title="<?= $hasEv ? 'Termin am ' . h($dStr) : h($dStr) ?>"
+                 <?= $isToday ? 'aria-current="date"' : '' ?>>
               <?= $day ?>
             </div>
           <?php endfor; ?>
@@ -331,36 +374,55 @@ if (!empty($a11y['reduced_motion'])) {
       </div>
 
       <div style="min-width:0;">
-        <?php if (empty($events)): ?>
-          <div class="surface">
-            <p style="margin:0; color:var(--stavo-muted);">Aktuell sind keine Termine eingetragen.</p>
+        <?php if (empty($upcomingEvents)): ?>
+          <div class="surface home-empty-events">
+            <p style="margin:0; color:var(--stavo-muted);">Zurzeit stehen keine kommenden Termine an.</p>
           </div>
         <?php else: ?>
-          <?php foreach ($events as $ev): ?>
-            <article class="event-card">
-              <div class="event-top">
-                <span class="tag"><?= h((string) $ev['category']) ?></span>
-                <small style="color:var(--stavo-muted); font-weight:600;">
-                  <?= h((string) $ev['event_date']) ?>
-                  <?php if ((string) $ev['start_time'] !== ''): ?>
-                    · <?= h((string) $ev['start_time']) ?><?= (string) $ev['end_time'] !== '' ? '–' . h((string) $ev['end_time']) : '' ?>
-                  <?php endif; ?>
-                </small>
+          <div class="home-event-list" aria-label="Kommende Termine">
+          <?php foreach ($upcomingEvents as $ev):
+              $eventTimestamp = strtotime((string) $ev['event_date']);
+              $eventHasDetails = (string) $ev['location'] !== '' || (string) $ev['description'] !== '';
+          ?>
+            <article class="home-event-item">
+              <div class="home-event-summary">
+                <time class="home-event-date" datetime="<?= h((string) $ev['event_date']) ?>">
+                  <strong><?= $eventTimestamp !== false ? h(date('d', $eventTimestamp)) : h((string) $ev['event_date']) ?></strong>
+                  <span><?= $eventTimestamp !== false ? h(date('m.Y', $eventTimestamp)) : '' ?></span>
+                </time>
+                <div class="home-event-main">
+                  <div class="home-event-meta">
+                    <?php if ((string) $ev['category'] !== ''): ?>
+                      <span class="home-event-category"><?= h((string) $ev['category']) ?></span>
+                    <?php endif; ?>
+                    <?php if ((string) $ev['start_time'] !== ''): ?>
+                      <span><?= h((string) $ev['start_time']) ?><?= (string) $ev['end_time'] !== '' ? '–' . h((string) $ev['end_time']) : '' ?></span>
+                    <?php endif; ?>
+                  </div>
+                  <strong class="home-event-title"><?= h((string) $ev['title']) ?></strong>
+                </div>
               </div>
-              <h3 style="margin:0 0 4px; font-size:1.1rem;"><?= h((string) $ev['title']) ?></h3>
-              <?php if ((string) $ev['location'] !== ''): ?>
-                <div style="font-size:0.88rem; color:var(--stavo-muted); margin-bottom:6px;">Ort: <?= h((string) $ev['location']) ?></div>
-              <?php endif; ?>
-              <?php if ((string) $ev['description'] !== ''): ?>
-                <p style="margin:0; font-size:0.95rem;"><?= nl2br(h((string) $ev['description'])) ?></p>
+              <?php if ($eventHasDetails): ?>
+                <details class="home-event-details">
+                  <summary>Details</summary>
+                  <?php if ((string) $ev['location'] !== ''): ?>
+                    <p><strong>Ort:</strong> <?= h((string) $ev['location']) ?></p>
+                  <?php endif; ?>
+                  <?php if ((string) $ev['description'] !== ''): ?>
+                    <p><?= nl2br(h((string) $ev['description'])) ?></p>
+                  <?php endif; ?>
+                </details>
               <?php endif; ?>
             </article>
           <?php endforeach; ?>
+          </div>
         <?php endif; ?>
       </div>
     </div>
   </section>
 
+  <?php if ($blocks !== []): ?>
+  <div id="inhalte">
   <?php foreach ($blocks as $blk):
       $items = json_decode((string) ($blk['items_json'] ?? '[]'), true);
       if (!is_array($items)) {
@@ -410,6 +472,8 @@ if (!empty($a11y['reduced_motion'])) {
       <?php endif; ?>
     </section>
   <?php endforeach; ?>
+  </div>
+  <?php endif; ?>
 </main>
 
 <footer class="site-footer">

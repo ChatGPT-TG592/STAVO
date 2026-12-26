@@ -568,3 +568,231 @@ video {
     transition-duration: 0.01ms !important;
   }
 }
+
+.homepage .nav-list {
+  gap: 4px;
+}
+
+.homepage .nav-list a {
+  padding: 8px 10px;
+  font-size: 0.84rem;
+}
+
+.homepage .hero {
+  padding: 24px 0 10px;
+}
+
+.homepage .hero-card {
+  min-height: 270px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.home-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.homepage .home-links {
+  padding-top: 20px;
+}
+
+.home-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 12px;
+}
+
+.home-quick-card {
+  position: relative;
+  display: flex;
+  min-height: 172px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 19px 42px 19px 19px;
+  border: 1px solid var(--stavo-line);
+  border-radius: 16px;
+  background: var(--stavo-surface);
+  box-shadow: var(--stavo-shadow);
+  color: var(--stavo-ink);
+  text-decoration: none;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.home-quick-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--stavo-wine);
+  box-shadow: var(--stavo-shadow-hover);
+}
+
+.home-quick-card:focus-visible {
+  outline: 3px solid var(--stavo-wine);
+  outline-offset: 3px;
+}
+
+.home-quick-kicker {
+  color: var(--stavo-wine);
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+
+.home-quick-card > strong {
+  color: var(--stavo-plum);
+  font-size: 1.02rem;
+  line-height: 1.3;
+}
+
+.home-quick-description {
+  color: var(--stavo-muted);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.home-quick-arrow {
+  position: absolute;
+  right: 17px;
+  bottom: 17px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(114, 84, 198, 0.1);
+  color: var(--stavo-plum);
+  font-size: 1rem;
+}
+
+.home-calendar {
+  padding: clamp(16px, 2.5vw, 22px);
+}
+
+.mini-cal-day--today {
+  outline: 2px solid var(--stavo-wine);
+  outline-offset: -2px;
+  font-weight: 800;
+}
+
+.mini-cal-day--event.mini-cal-day--today {
+  outline-color: #fff;
+}
+
+.home-event-list {
+  display: grid;
+  gap: 9px;
+}
+
+.home-event-item {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--stavo-line);
+  border-left: 3px solid var(--stavo-wine);
+  border-radius: 14px;
+  background: var(--stavo-surface);
+  box-shadow: 0 4px 14px rgba(79, 57, 127, 0.04);
+}
+
+.home-event-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.home-event-date {
+  display: flex;
+  width: 54px;
+  min-width: 54px;
+  min-height: 54px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: rgba(114, 84, 198, 0.1);
+  color: var(--stavo-plum);
+  line-height: 1.15;
+}
+
+.home-event-date strong {
+  font-size: 1.2rem;
+}
+
+.home-event-date span {
+  margin-top: 3px;
+  font-size: 0.68rem;
+}
+
+.home-event-main {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.home-event-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--stavo-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.home-event-category {
+  color: var(--stavo-wine);
+}
+
+.home-event-title {
+  color: var(--stavo-ink);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.home-event-details {
+  margin: 10px 0 0 66px;
+  color: var(--stavo-muted);
+  font-size: 0.88rem;
+}
+
+.home-event-details summary {
+  width: fit-content;
+  color: var(--stavo-plum);
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.home-event-details p {
+  margin: 8px 0 0;
+}
+
+.home-empty-events {
+  padding: 18px;
+}
+
+.homepage #bereiche,
+.homepage #kalender,
+.homepage #inhalte,
+.homepage [id^="block-"] {
+  scroll-margin-top: 84px;
+}
+
+@media (max-width: 640px) {
+  .homepage .hero {
+    padding-top: 16px;
+  }
+
+  .homepage .hero-card {
+    min-height: 0;
+  }
+
+  .home-quick-card {
+    min-height: 148px;
+  }
+
+  .home-event-details {
+    margin-left: 0;
+  }
+}

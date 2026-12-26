@@ -8,162 +8,234 @@ if (!ensureMosaicConfiguredOrRenderSetup()) {
     exit;
 }
 
+function sph(string $v): string
+{
+    return htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function spCsrfToken(): string
+{
+    if (empty($_SESSION['sp_csrf_token'])) {
+        $_SESSION['sp_csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['sp_csrf_token'];
+}
+
+function verifySpCsrf(): bool
+{
+    $token = $_POST['csrf_token'] ?? '';
+    return is_string($token) && hash_equals(spCsrfToken(), $token);
+}
+
 $db = mosaicDb();
-$csrfToken = mosaicCsrfToken('mosaic_sp_csrf');
+$errors = [];
 
-$notice = '';
-$error = '';
+if (isset($_GET['logout'])) {
+    if (!empty($_SESSION['mosaic_sp_user'])) {
+        mosaicWriteAuditLog($db, (string) $_SESSION['mosaic_sp_user'], 'auth.sp_logout', 'session', '', 'Logout Schüler/Eltern');
+    }
+    unset($_SESSION['mosaic_sp_user'], $_SESSION['mosaic_sp_role']);
+    header('Location: student_parent.php');
+    exit;
+}
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['sp_action'] ?? '') === 'submit_support_request') {
-    if (!mosaicVerifyCsrf('mosaic_sp_csrf')) {
-        $error = 'Sicherheitstoken ungültig.';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sp_login') {
+    if (!verifySpCsrf()) {
+        $errors[] = 'Sicherheitstoken ungültig. Bitte Seite neu laden.';
     } else {
-        $topic = trim((string) ($_POST['topic_category'] ?? 'Gespräch / Austausch'));
-        $msg = trim((string) ($_POST['message'] ?? ''));
-        $isAnon = !empty($_POST['is_anonymous']) ? 1 : 0;
-        $reqUser = $isAnon ? null : (trim((string) ($_POST['requester_label'] ?? '')) ?: null);
-
-        if ($msg === '') {
-            $error = 'Bitte eine Nachricht eingeben.';
+        $u = strtolower(trim((string) ($_POST['username'] ?? '')));
+        $p = (string) ($_POST['password'] ?? '');
+        if (!verifyDbCredentials($u, $p)) {
+            $errors[] = 'Benutzername oder Passwort ungültig.';
         } else {
-            $srId = 'sr_' . bin2hex(random_bytes(5));
-            $db->prepare(
-                "INSERT INTO `mosaic_support_requests` (`id`, `requester_user`, `is_anonymous`, `assigned_to`, `topic_category`, `message`, `status`)
-                 VALUES (:id, :req, :anon, '', :cat, :msg, 'open')"
-            )->execute([
-                ':id' => $srId,
-                ':req' => $reqUser,
-                ':anon' => $isAnon,
-                ':cat' => $topic !== '' ? $topic : 'Gespräch / Austausch',
-                ':msg' => $msg,
-            ]);
-            mosaicWriteAuditLog($db, $reqUser ?? 'anonym', 'support.create', 'support_request', $srId, $topic);
-            $notice = 'Deine Anfrage wurde an das Safe-Space-Team übermittelt.';
+            $rStmt = $db->prepare("SELECT `role` FROM `mosaic_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
+            $rStmt->execute([':u' => $u]);
+            $role = strtolower((string) ($rStmt->fetchColumn() ?? ''));
+            session_regenerate_id(true);
+            $_SESSION['mosaic_sp_user'] = $u;
+            $_SESSION['mosaic_sp_role'] = $role !== '' ? $role : 'student';
+            mosaicWriteAuditLog($db, $u, 'auth.sp_login', 'session', $u, 'Login Schüler/Eltern');
+            header('Location: student_parent.php');
+            exit;
         }
     }
 }
 
-$studentEntries = $db->query(
-    "SELECT `entry_date`, `slot_label`, `group_or_class`, `room_label`, `mood_tag`, `topic_summary`, `notes`
-     FROM `mosaic_classbook_entries`
-     WHERE `visible_to_students` = 1
-     ORDER BY `entry_date` DESC, `created_at` DESC
-     LIMIT 15"
-)->fetchAll();
+$spUser = isset($_SESSION['mosaic_sp_user']) && is_string($_SESSION['mosaic_sp_user']) && $_SESSION['mosaic_sp_user'] !== ''
+    ? strtolower(trim($_SESSION['mosaic_sp_user']))
+    : null;
+$spRole = strtolower((string) ($_SESSION['mosaic_sp_role'] ?? ''));
 
-$parentEntries = $db->query(
-    "SELECT `entry_date`, `slot_label`, `group_or_class`, `room_label`, `mood_tag`, `topic_summary`, `notes`
-     FROM `mosaic_classbook_entries`
-     WHERE `visible_to_parents` = 1
-     ORDER BY `entry_date` DESC, `created_at` DESC
-     LIMIT 15"
-)->fetchAll();
+$students = [];
+$classbookEntries = [];
 
-$esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+if ($spUser !== null) {
+    if ($spRole === 'parent') {
+        $stStmt = $db->prepare(
+            "SELECT s.*, ps.relation_label
+             FROM `mosaic_parent_students` ps
+             INNER JOIN `mosaic_students` s ON s.id = ps.student_id
+             WHERE LOWER(ps.parent_username) = :u AND s.active = 1 AND s.share_with_parents = 1
+             ORDER BY s.display_name ASC"
+        );
+        $stStmt->execute([':u' => $spUser]);
+        $students = $stStmt->fetchAll();
+
+        $cbStmt = $db->query(
+            "SELECT * FROM `mosaic_classbook_entries`
+             WHERE `visible_to_parents` = 1
+             ORDER BY `entry_date` DESC, `created_at` DESC
+             LIMIT 30"
+        );
+        $classbookEntries = $cbStmt->fetchAll();
+    } elseif ($spRole === 'student') {
+        $stStmt = $db->prepare(
+            "SELECT * FROM `mosaic_students`
+             WHERE LOWER(`username`) = :u AND `active` = 1"
+        );
+        $stStmt->execute([':u' => $spUser]);
+        $students = $stStmt->fetchAll();
+
+        $cbStmt = $db->query(
+            "SELECT * FROM `mosaic_classbook_entries`
+             WHERE `visible_to_students` = 1
+             ORDER BY `entry_date` DESC, `created_at` DESC
+             LIMIT 30"
+        );
+        $classbookEntries = $cbStmt->fetchAll();
+    } elseif (in_array($spRole, ['admin', 'editor', 'teacher'], true)) {
+        $students = $db->query("SELECT * FROM `mosaic_students` WHERE `active` = 1 ORDER BY `class_label` ASC, `display_name` ASC LIMIT 30")->fetchAll();
+        $classbookEntries = $db->query("SELECT * FROM `mosaic_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 30")->fetchAll();
+    }
+}
 ?>
 <!doctype html>
 <html lang="de">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mosaic · Schüler &amp; Eltern</title>
+  <title>Mosaic – Schüler- &amp; Elternbereich</title>
   <link rel="stylesheet" href="assets/style.css">
+  <style>
+    .sp-field { margin-bottom: 12px; }
+    .sp-field label { display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 4px; }
+    .sp-field input {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid #d5c7d0;
+      border-radius: 10px;
+      font-family: inherit;
+      font-size: 0.94rem;
+      background: #fff;
+    }
+    .sp-err { background: #fdecec; color: #8c1c23; border: 1px solid #f5c2c7; padding: 12px 14px; border-radius: 12px; margin-top: 14px; font-weight: 600; }
+  </style>
 </head>
 <body>
-  <header class="site-header">
-    <div class="container header-inner">
-      <a class="brand" href="index.php">
-        <img src="assets/mosaic-badge.png" alt="Mosaic Logo">
-        <div>
-          <div class="brand-name">Mosaic · Schüler &amp; Eltern</div>
-          <div class="brand-sub">Freigegebene Infos &amp; Gesprächsanfrage</div>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand-link" href="index.php">
+      <span class="brand-mark" aria-hidden="true">M</span>
+      <span>
+        Mosaic Schüler &amp; Eltern
+        <span class="brand-sub">Freigegebene Safe-Space-Infos</span>
+      </span>
+    </a>
+    <nav aria-label="Navigation">
+      <ul class="nav-list">
+        <li><a href="index.php">Startseite</a></li>
+        <li><a href="mosaic_hub.php">Hilfe &amp; Hub</a></li>
+        <li><a href="teachers.php">Lehrer-Portal</a></li>
+        <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
+        <?php if ($spUser !== null): ?>
+          <li><a href="student_parent.php?logout=1">Logout (<?= sph($spUser) ?>)</a></li>
+        <?php endif; ?>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main class="container" style="padding-bottom:56px;">
+  <?php foreach ($errors as $e): ?>
+    <div class="sp-err"><?= sph($e) ?></div>
+  <?php endforeach; ?>
+
+  <?php if ($spUser === null): ?>
+    <div class="surface" style="max-width:440px; margin:36px auto;">
+      <h1 style="margin:0 0 6px; font-size:1.3rem; color:var(--mosaic-plum);">Schüler- &amp; Eltern-Login</h1>
+      <p style="margin:0 0 16px; color:var(--mosaic-muted); font-size:0.92rem;">
+        Zugriff auf dein Profil und freigegebene Klassenbuch-Einträge.
+      </p>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="<?= sph(spCsrfToken()) ?>">
+        <input type="hidden" name="action" value="sp_login">
+        <div class="sp-field">
+          <label for="sp_u">Benutzername</label>
+          <input id="sp_u" name="username" type="text" required autocomplete="username">
         </div>
-      </a>
-      <nav class="nav-links">
-        <a class="btn" href="index.php">Startseite</a>
-        <a class="btn" href="display.php">Display</a>
-        <a class="btn btn-primary" href="mosaic_hub.php">Team-Hub</a>
-      </nav>
+        <div class="sp-field">
+          <label for="sp_p">Passwort</label>
+          <input id="sp_p" name="password" type="password" required autocomplete="current-password">
+        </div>
+        <button class="btn" style="width:100%; justify-content:center; background:var(--mosaic-wine); color:#fff;" type="submit">Einloggen</button>
+      </form>
     </div>
-  </header>
-
-  <main class="container" style="padding-top:24px; padding-bottom:36px; display:grid; gap:20px;">
-    <?php if ($notice !== ''): ?><div class="alert-ok"><?= $esc($notice) ?></div><?php endif; ?>
-    <?php if ($error !== ''): ?><div class="alert-err"><?= $esc($error) ?></div><?php endif; ?>
-
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:20px; align-items:start;">
+  <?php else: ?>
+    <div class="grid-2" style="margin-top:20px;">
       <section class="surface">
-        <h1 style="margin:0 0 10px; color:var(--mosaic-plum); font-size:1.3rem;">Gesprächs- oder Themenanfrage</h1>
-        <p style="margin:0 0 14px; font-size:0.92rem; color:var(--mosaic-muted);">
-          Du kannst dich gerne mit einem Anliegen oder Thema an unser Team wenden – auf Wunsch auch anonym.
-        </p>
-        <form method="post" class="stack-form">
-          <input type="hidden" name="csrf_token" value="<?= $esc($csrfToken) ?>">
-          <input type="hidden" name="sp_action" value="submit_support_request">
-          <label>Themenbereich
-            <select name="topic_category">
-              <option value="Gespräch / Austausch">Gespräch / Austausch</option>
-              <option value="Schulalltag / Stress">Schulalltag / Stress</option>
-              <option value="Projekt- / Raumidee">Projekt- / Raumidee</option>
-              <option value="Eltern-Rückfrage">Eltern-Rückfrage</option>
-            </select>
-          </label>
-          <label>Name / Hinweis (optional, falls nicht anonym)
-            <input type="text" name="requester_label" placeholder="z. B. Vorname oder Klasse">
-          </label>
-          <label style="display:flex; gap:8px; align-items:center; font-weight:500;">
-            <input type="checkbox" name="is_anonymous" value="1">
-            Anfrage anonym absenden
-          </label>
-          <label>Nachricht
-            <textarea name="message" rows="4" required placeholder="Worüber möchtest du sprechen oder was möchtest du mitteilen?"></textarea>
-          </label>
-          <button class="btn btn-primary" type="submit">Anfrage absenden</button>
-        </form>
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Freigegebene Profile</h2>
+        <?php if (empty($students)): ?>
+          <p style="margin:0; color:var(--mosaic-muted);">Keine freigegebenen Profile für diesen Account hinterlegt.</p>
+        <?php else: ?>
+          <?php foreach ($students as $st): ?>
+            <div class="event-card">
+              <div class="event-top">
+                <span class="tag"><?= sph((string) $st['group_tag']) ?></span>
+                <?php if ((string) $st['class_label'] !== ''): ?>
+                  <small style="color:var(--mosaic-muted);">Klasse <?= sph((string) $st['class_label']) ?></small>
+                <?php endif; ?>
+              </div>
+              <strong><?= sph((string) $st['display_name']) ?></strong>
+              <?php if (!empty($st['relation_label'])): ?>
+                <div style="font-size:0.84rem; color:var(--mosaic-muted);">Bezug: <?= sph((string) $st['relation_label']) ?></div>
+              <?php endif; ?>
+              <?php if ((string) $st['support_note'] !== ''): ?>
+                <p style="margin:6px 0 0; font-size:0.92rem;"><?= nl2br(sph((string) $st['support_note'])) ?></p>
+              <?php endif; ?>
+            </div>
+          <?php endforeach; ?>
+        <?php endif; ?>
       </section>
 
-      <section class="surface" style="display:grid; gap:16px;">
-        <div>
-          <h2 style="margin:0 0 8px; color:var(--mosaic-plum); font-size:1.1rem;">Für Schüler/innen freigegebene Einträge</h2>
-          <?php if (empty($studentEntries)): ?>
-            <p style="margin:0; font-size:0.88rem; color:var(--mosaic-muted);">Aktuell keine freigegebenen Einträge vorhanden.</p>
-          <?php else: ?>
-            <div style="display:grid; gap:8px;">
-              <?php foreach ($studentEntries as $en): ?>
-                <div style="border:1px solid var(--mosaic-line); border-radius:10px; padding:10px; font-size:0.88rem;">
-                  <strong><?= $esc((string) $en['entry_date']) ?> · <?= $esc((string) $en['topic_summary']) ?></strong>
-                  <div style="font-size:0.78rem; color:var(--mosaic-muted);"><?= $esc((string) $en['group_or_class']) ?> · <?= $esc((string) $en['mood_tag']) ?></div>
-                  <?php if (trim((string) ($en['notes'] ?? '')) !== ''): ?>
-                    <p style="margin:6px 0 0;"><?= nl2br($esc((string) $en['notes'])) ?></p>
-                  <?php endif; ?>
+      <section class="surface">
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Freigegebene Klassenbuch-Einträge</h2>
+        <?php if (empty($classbookEntries)): ?>
+          <p style="margin:0; color:var(--mosaic-muted);">Keine freigegebenen Einträge vorhanden.</p>
+        <?php else: ?>
+          <?php foreach ($classbookEntries as $cb): ?>
+            <article class="event-card">
+              <div class="event-top">
+                <span class="tag"><?= sph((string) $cb['entry_date']) ?> · <?= sph((string) $cb['slot_label']) ?></span>
+                <small style="color:var(--mosaic-muted);"><?= sph((string) $cb['mood_tag']) ?></small>
+              </div>
+              <h3 style="margin:0 0 4px; font-size:1.05rem;"><?= sph((string) $cb['topic_summary']) ?></h3>
+              <div style="font-size:0.84rem; color:var(--mosaic-muted); margin-bottom:4px;">
+                <?= sph((string) $cb['group_or_class']) ?> · <?= sph((string) $cb['room_label']) ?>
+              </div>
+              <?php if ((string) $cb['notes'] !== ''): ?>
+                <p style="margin:0; font-size:0.92rem;"><?= nl2br(sph((string) $cb['notes'])) ?></p>
+              <?php endif; ?>
+              <?php if ((string) $cb['follow_up'] !== ''): ?>
+                <div style="font-size:0.86rem; color:var(--mosaic-wine); margin-top:6px;">
+                  <strong>Nachfassen:</strong> <?= sph((string) $cb['follow_up']) ?>
                 </div>
-              <?php endforeach; ?>
-            </div>
-          <?php endif; ?>
-        </div>
-
-        <div>
-          <h2 style="margin:0 0 8px; color:var(--mosaic-plum); font-size:1.1rem;">Für Eltern freigegebene Einträge</h2>
-          <?php if (empty($parentEntries)): ?>
-            <p style="margin:0; font-size:0.88rem; color:var(--mosaic-muted);">Aktuell keine elternrelevanten Einträge vorhanden.</p>
-          <?php else: ?>
-            <div style="display:grid; gap:8px;">
-              <?php foreach ($parentEntries as $pe): ?>
-                <div style="border:1px solid var(--mosaic-line); border-radius:10px; padding:10px; font-size:0.88rem;">
-                  <strong><?= $esc((string) $pe['entry_date']) ?> · <?= $esc((string) $pe['topic_summary']) ?></strong>
-                  <div style="font-size:0.78rem; color:var(--mosaic-muted);"><?= $esc((string) $pe['group_or_class']) ?></div>
-                  <?php if (trim((string) ($pe['notes'] ?? '')) !== ''): ?>
-                    <p style="margin:6px 0 0;"><?= nl2br($esc((string) $pe['notes'])) ?></p>
-                  <?php endif; ?>
-                </div>
-              <?php endforeach; ?>
-            </div>
-          <?php endif; ?>
-        </div>
+              <?php endif; ?>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
       </section>
     </div>
-  </main>
-
-  <?= mosaicRenderAutoSyncScript('api_sync.php', 15000, false) ?>
+  <?php endif; ?>
+</main>
 </body>
 </html>

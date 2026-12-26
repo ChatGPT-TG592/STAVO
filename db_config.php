@@ -5,7 +5,7 @@ const MOSAIC_DATA_DIR = __DIR__ . '/data';
 const MOSAIC_CONFIG_FILE = MOSAIC_DATA_DIR . '/config.php';
 const MOSAIC_LEGACY_CONTENT_FILE = MOSAIC_DATA_DIR . '/content.json';
 const MOSAIC_LATEST_SCHEMA_VERSION = 5;
-const MOSAIC_APP_VERSION = '1.2.1';
+const MOSAIC_APP_VERSION = '1.2.0';
 
 function mosaicSendSecurityHeaders(): void
 {
@@ -34,58 +34,6 @@ function mosaicStartSession(): void
         'secure' => $isHttps,
     ]);
     session_start();
-}
-
-function mosaicDestroySessionCompletely(): void
-{
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        return;
-    }
-    $_SESSION = [];
-    if (ini_get('session.use_cookies')) {
-        $params = session_get_cookie_params();
-        setcookie(
-            session_name(),
-            '',
-            time() - 42000,
-            $params['path'],
-            $params['domain'],
-            (bool) $params['secure'],
-            (bool) $params['httponly']
-        );
-    }
-    session_destroy();
-}
-
-function mosaicCsrfToken(string $key = 'mosaic_csrf_token'): string
-{
-    mosaicStartSession();
-    if (empty($_SESSION[$key]) || !is_string($_SESSION[$key])) {
-        $_SESSION[$key] = bin2hex(random_bytes(32));
-    }
-    return $_SESSION[$key];
-}
-
-function mosaicVerifyCsrf(string $key = 'mosaic_csrf_token'): bool
-{
-    mosaicStartSession();
-    $expected = $_SESSION[$key] ?? '';
-    $provided = $_POST['csrf_token'] ?? '';
-    return is_string($expected) && $expected !== '' && is_string($provided) && hash_equals($expected, $provided);
-}
-
-function mosaicIsValidId(string $id): bool
-{
-    return (bool) preg_match('/^[a-zA-Z0-9_-]{1,40}$/', $id);
-}
-
-function mosaicIsValidIsoDate(string $date): bool
-{
-    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
-        return false;
-    }
-    [$y, $m, $d] = array_map('intval', explode('-', $date));
-    return checkdate($m, $d, $y);
 }
 
 function mosaicFormatMonthYear(int $timestamp): string
@@ -123,14 +71,14 @@ function mosaicLoadConfig(): ?array
     $envPass = getenv('MOSAIC_DB_PASS');
 
     if (
-        is_string($envHost) && trim($envHost) !== '' &&
-        is_string($envName) && trim($envName) !== '' &&
-        is_string($envUser) && trim($envUser) !== ''
+        is_string($envHost) && $envHost !== '' &&
+        is_string($envName) && $envName !== '' &&
+        is_string($envUser) && $envUser !== ''
     ) {
         return [
-            'host' => trim($envHost),
-            'name' => trim($envName),
-            'user' => trim($envUser),
+            'host' => $envHost,
+            'name' => $envName,
+            'user' => $envUser,
             'pass' => is_string($envPass) ? $envPass : '',
         ];
     }
@@ -142,9 +90,9 @@ function mosaicLoadConfig(): ?array
         $cfg = require MOSAIC_CONFIG_FILE;
         if (is_array($cfg) && !empty($cfg['host']) && !empty($cfg['name']) && !empty($cfg['user'])) {
             return [
-                'host' => trim((string) $cfg['host']),
-                'name' => trim((string) $cfg['name']),
-                'user' => trim((string) $cfg['user']),
+                'host' => (string) $cfg['host'],
+                'name' => (string) $cfg['name'],
+                'user' => (string) $cfg['user'],
                 'pass' => (string) ($cfg['pass'] ?? ''),
             ];
         }
@@ -165,9 +113,9 @@ function mosaicSaveConfig(array $cfg): void
     }
 
     $export = var_export([
-        'host' => trim((string) $cfg['host']),
-        'name' => trim((string) $cfg['name']),
-        'user' => trim((string) $cfg['user']),
+        'host' => (string) $cfg['host'],
+        'name' => (string) $cfg['name'],
+        'user' => (string) $cfg['user'],
         'pass' => (string) ($cfg['pass'] ?? ''),
     ], true);
 
@@ -201,10 +149,6 @@ function mosaicSaveConfig(array $cfg): void
 function mosaicCreatePdo(array $cfg, bool $includeDbName = true): PDO
 {
     $host = trim((string) ($cfg['host'] ?? ''));
-    if ($host === '') {
-        throw new InvalidArgumentException('Datenbank-Host fehlt.');
-    }
-
     $port = null;
     if (preg_match('/^\[([^\]]+)\]:(\d+)$/', $host, $m)) {
         $host = $m[1];
@@ -219,16 +163,11 @@ function mosaicCreatePdo(array $cfg, bool $includeDbName = true): PDO
         $dsn .= ';port=' . $port;
     }
     $dsn .= ';charset=utf8mb4';
-
     if ($includeDbName) {
-        $dbName = trim((string) ($cfg['name'] ?? ''));
-        if ($dbName === '' || preg_match('/[;\x00]/', $dbName)) {
-            throw new InvalidArgumentException('Ungültiger Datenbankname.');
-        }
-        $dsn .= ';dbname=' . $dbName;
+        $dsn .= ';dbname=' . $cfg['name'];
     }
 
-    return new PDO($dsn, (string) ($cfg['user'] ?? ''), (string) ($cfg['pass'] ?? ''), [
+    return new PDO($dsn, (string) $cfg['user'], (string) ($cfg['pass'] ?? ''), [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES => false,
@@ -251,31 +190,6 @@ function mosaicDb(): PDO
     return $pdo;
 }
 
-function mosaicGetMetaJson(PDO $db, string $key, array $default = []): array
-{
-    $stmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = :k LIMIT 1");
-    $stmt->execute([':k' => $key]);
-    $raw = $stmt->fetchColumn();
-    if (!is_string($raw) || trim($raw) === '') {
-        return $default;
-    }
-    $decoded = json_decode($raw, true);
-    return is_array($decoded) ? array_merge($default, $decoded) : $default;
-}
-
-function mosaicSetMetaJson(PDO $db, string $key, array $value): void
-{
-    $encoded = json_encode($value, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    $stmt = $db->prepare(
-        "INSERT INTO `mosaic_meta` (`meta_key`, `meta_value`) VALUES (:k, :v)
-         ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
-    );
-    $stmt->execute([
-        ':k' => $key,
-        ':v' => $encoded !== false ? $encoded : '{}',
-    ]);
-}
-
 function mosaicGetSchemaVersion(PDO $db): int
 {
     $stmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'schema_version' LIMIT 1");
@@ -290,7 +204,7 @@ function mosaicSetSchemaVersion(PDO $db, int $version): void
         "INSERT INTO `mosaic_meta` (`meta_key`, `meta_value`) VALUES ('schema_version', :v)
          ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
     );
-    $stmt->execute([':v' => (string) max(0, $version)]);
+    $stmt->execute([':v' => (string) $version]);
 }
 
 function mosaicGetSavedAppVersion(PDO $db): string
@@ -305,7 +219,7 @@ function mosaicGetSavedAppVersion(PDO $db): string
     if (is_array($decoded) && !empty($decoded['version'])) {
         return (string) $decoded['version'];
     }
-    return trim($val, "\" \t\n\r") ?: MOSAIC_APP_VERSION;
+    return trim($val, "\" \t\n\r");
 }
 
 function mosaicSyncAppVersion(PDO $db, string $version = MOSAIC_APP_VERSION): string
@@ -347,17 +261,17 @@ function mosaicGetDataFingerprint(PDO $db): string
 
     $queries = [
         "SELECT COALESCE(GROUP_CONCAT(CONCAT(`meta_key`, ':', MD5(`meta_value`)) ORDER BY `meta_key` SEPARATOR '|'), '') FROM `mosaic_meta`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `title`, `event_date`, `start_time`, `end_time`, `location`, `category`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_events`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `sort_order`, `title`, `badge`, `body`, `duration_sec`, `audience`, `visible`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_slides`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `sort_order`, `title`, `subtitle`, `body`, `visible`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_blocks`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `duty_date`, `break_slot`, `person_name`, `room_or_area`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_break_duty`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `entry_date`, `slot_label`, `group_or_class`, `topic_summary`, `visible_to_students`, `visible_to_parents`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_classbook_entries`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `display_name`, `class_label`, `share_with_parents`, `active`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_students`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `class_name`, `teacher_1`, `teacher_2`, `sort_order`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_classes`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `title`, `status`, `priority`, `due_date`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_tasks`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `sender_user`, `recipient_user`, `subject`, `read_at`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_messages`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `room_id`, `booking_date`, `start_time`, `end_time`, `purpose`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_room_bookings`",
-        "SELECT COALESCE(MD5(GROUP_CONCAT(CONCAT_WS('~', `id`, `status`, `assigned_to`, `topic_category`) ORDER BY `id` SEPARATOR '|')), '') FROM `mosaic_support_requests`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_events`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), ''), ':', COALESCE(SUM(`visible`), 0)) FROM `mosaic_slides`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), ''), ':', COALESCE(SUM(`visible`), 0)) FROM `mosaic_blocks`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_break_duty`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_classbook_entries`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_students`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_classes`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_tasks`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_messages`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_room_bookings`",
+        "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(`id`), '')) FROM `mosaic_support_requests`",
     ];
 
     foreach ($queries as $sql) {
@@ -915,7 +829,7 @@ function runMosaicMigrations(PDO $db): void
             $cName = (string) ($cRow['c'] ?? '');
             if ($cName !== '') {
                 $insClass->execute([
-                    ':id' => 'cls_' . substr(md5(mb_strtolower($cName, 'UTF-8')), 0, 12),
+                    ':id' => 'cls_' . substr(md5(mb_strtolower($cName)), 0, 12),
                     ':cname' => $cName,
                     ':glabel' => preg_replace('/[^0-9]/', '', $cName) ?? '',
                     ':ord' => $ord++,
@@ -980,7 +894,7 @@ function mosaicWriteAuditLog(
         ':key' => $actionKey,
         ':ttype' => $targetType,
         ':tid' => $targetId,
-        ':det' => mb_substr($details, 0, 250, 'UTF-8'),
+        ':det' => mb_substr($details, 0, 250),
     ]);
 }
 
@@ -997,9 +911,6 @@ function mosaicResolveStudentMentions(array $rawTokens, array $students): array
     $normStudents = [];
     foreach ($students as $st) {
         $id = (string) ($st['id'] ?? '');
-        if ($id === '') {
-            continue;
-        }
         $fn = trim((string) ($st['first_name'] ?? ''));
         $ln = trim((string) ($st['last_name'] ?? ''));
         $dn = trim((string) ($st['display_name'] ?? ''));
@@ -1117,150 +1028,6 @@ function mosaicResolveStudentMentions(array $rawTokens, array $students): array
     ];
 }
 
-function mosaicProcessClassbookSubmission(PDO $db, string $actorUser, array $postData, array $students): array
-{
-    $topic = trim((string) ($postData['topic_summary'] ?? ''));
-    $entryDate = trim((string) ($postData['entry_date'] ?? date('Y-m-d')));
-
-    if ($topic === '' || !mosaicIsValidIsoDate($entryDate)) {
-        return [
-            'ok' => false,
-            'error' => 'Bitte ein gültiges Datum (JJJJ-MM-TT) und ein Thema angeben.',
-        ];
-    }
-
-    $byId = [];
-    foreach ($students as $stRow) {
-        $sid = (string) ($stRow['id'] ?? '');
-        if ($sid !== '') {
-            $byId[$sid] = $stRow;
-        }
-    }
-
-    $selectedStudentIds = [];
-    if (!empty($postData['selected_student_ids']) && is_array($postData['selected_student_ids'])) {
-        foreach ($postData['selected_student_ids'] as $rawSid) {
-            $sid = trim((string) $rawSid);
-            if ($sid !== '' && isset($byId[$sid])) {
-                $selectedStudentIds[$sid] = $sid;
-            }
-        }
-    }
-
-    $selectedClasses = [];
-    if (!empty($postData['selected_classes']) && is_array($postData['selected_classes'])) {
-        foreach ($postData['selected_classes'] as $rawCls) {
-            $cVal = trim((string) $rawCls);
-            if ($cVal !== '') {
-                $selectedClasses[$cVal] = $cVal;
-            }
-        }
-    }
-
-    $rawTokens = array_values(array_filter(array_map(
-        static fn(string $s): string => trim($s),
-        explode(',', (string) ($postData['attendees_csv'] ?? ''))
-    ), static fn(string $s): bool => $s !== ''));
-
-    $resolved = mosaicResolveStudentMentions($rawTokens, $students);
-    foreach ($resolved['resolved_student_ids'] as $rSid) {
-        if (isset($byId[$rSid])) {
-            $selectedStudentIds[$rSid] = $rSid;
-        }
-    }
-
-    $formData = [
-        'entry_date' => $entryDate,
-        'slot_label' => trim((string) ($postData['slot_label'] ?? '1. Pause')) ?: '1. Pause',
-        'group_or_class' => trim((string) ($postData['group_or_class'] ?? 'Safe Space')) ?: 'Safe Space',
-        'room_label' => trim((string) ($postData['room_label'] ?? 'Mosaic-Raum')) ?: 'Mosaic-Raum',
-        'mood_tag' => trim((string) ($postData['mood_tag'] ?? 'Ruhig & offen')) ?: 'Ruhig & offen',
-        'topic_summary' => $topic,
-        'notes' => trim((string) ($postData['notes'] ?? '')),
-        'follow_up' => trim((string) ($postData['follow_up'] ?? '')),
-        'attendees_csv' => (string) ($postData['attendees_csv'] ?? ''),
-        'selected_student_ids' => array_values($selectedStudentIds),
-        'selected_classes' => array_values($selectedClasses),
-        'visible_to_students' => !empty($postData['visible_to_students']) ? 1 : 0,
-        'visible_to_parents' => !empty($postData['visible_to_parents']) ? 1 : 0,
-    ];
-
-    if (!empty($resolved['ambiguous_groups']) && empty($postData['force_save_ambiguity'])) {
-        return [
-            'ok' => false,
-            'disambiguation' => [
-                'form_data' => $formData,
-                'ambiguous_groups' => $resolved['ambiguous_groups'],
-            ],
-        ];
-    }
-
-    $attendeeLabels = [];
-    foreach ($selectedClasses as $cLbl) {
-        $attendeeLabels[] = 'Klasse ' . $cLbl;
-    }
-    foreach ($selectedStudentIds as $sid) {
-        $stInfo = $byId[$sid];
-        $clsPart = trim((string) ($stInfo['class_label'] ?? ''));
-        $attendeeLabels[] = (string) $stInfo['display_name'] . ($clsPart !== '' ? ' (' . $clsPart . ')' : '');
-    }
-    foreach ($resolved['matched_labels'] as $mLbl) {
-        if (!in_array($mLbl, $attendeeLabels, true)) {
-            $attendeeLabels[] = $mLbl;
-        }
-    }
-
-    $groupOrClass = $formData['group_or_class'];
-    if ($groupOrClass === '' || $groupOrClass === 'Safe Space') {
-        if (!empty($selectedClasses)) {
-            $groupOrClass = implode(', ', array_values($selectedClasses));
-        } elseif (!empty($selectedStudentIds)) {
-            $clsSet = [];
-            foreach ($selectedStudentIds as $sid) {
-                $cL = trim((string) ($byId[$sid]['class_label'] ?? ''));
-                if ($cL !== '') {
-                    $clsSet[$cL] = $cL;
-                }
-            }
-            $groupOrClass = !empty($clsSet) ? implode(', ', array_keys($clsSet)) : 'Safe Space';
-        } else {
-            $groupOrClass = 'Safe Space';
-        }
-    }
-
-    $cbId = 'cb_' . bin2hex(random_bytes(5));
-    $stmt = $db->prepare(
-        "INSERT INTO `mosaic_classbook_entries`
-          (`id`, `entry_date`, `slot_label`, `group_or_class`, `room_label`, `author_user`, `mood_tag`, `topic_summary`, `notes`, `follow_up`, `attendees_json`, `student_ids_json`, `visible_to_students`, `visible_to_parents`)
-         VALUES
-          (:id, :d, :slot, :grp, :room, :auth, :mood, :topic, :notes, :follow, :att, :sids, :vis_s, :vis_p)"
-    );
-    $stmt->execute([
-        ':id' => $cbId,
-        ':d' => $formData['entry_date'],
-        ':slot' => $formData['slot_label'],
-        ':grp' => $groupOrClass,
-        ':room' => $formData['room_label'],
-        ':auth' => $actorUser,
-        ':mood' => $formData['mood_tag'],
-        ':topic' => $formData['topic_summary'],
-        ':notes' => $formData['notes'],
-        ':follow' => $formData['follow_up'],
-        ':att' => json_encode(array_values(array_unique($attendeeLabels)), JSON_UNESCAPED_UNICODE),
-        ':sids' => json_encode(array_values($selectedStudentIds), JSON_UNESCAPED_UNICODE),
-        ':vis_s' => $formData['visible_to_students'],
-        ':vis_p' => $formData['visible_to_parents'],
-    ]);
-
-    mosaicWriteAuditLog($db, $actorUser, 'classbook.create', 'classbook', $cbId, $topic);
-
-    return [
-        'ok' => true,
-        'id' => $cbId,
-        'notice' => 'Safe-Space-Klassenbuch-Eintrag gespeichert & zugeordnet.',
-    ];
-}
-
 function ensureMosaicSchema(): void
 {
     static $initialized = false;
@@ -1351,16 +1118,10 @@ function ensureMosaicSchema(): void
             if (!is_array($ev) || empty($ev['title']) || empty($ev['event_date'])) {
                 continue;
             }
-            $evDate = (string) $ev['event_date'];
-            if (!mosaicIsValidIsoDate($evDate)) {
-                continue;
-            }
-            $rawId = (string) ($ev['id'] ?? ('ev_mig_' . ($idx + 1)));
-            $safeId = mosaicIsValidId($rawId) ? $rawId : ('ev_mig_' . ($idx + 1));
             $evStmt->execute([
-                ':id' => $safeId,
+                ':id' => (string) ($ev['id'] ?? ('ev_mig_' . ($idx + 1))),
                 ':title' => (string) $ev['title'],
-                ':ev_date' => $evDate,
+                ':ev_date' => (string) $ev['event_date'],
                 ':st' => (string) ($ev['start_time'] ?? ''),
                 ':et' => (string) ($ev['end_time'] ?? ''),
                 ':loc' => (string) ($ev['location'] ?? ''),
@@ -1408,12 +1169,11 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
     $cfg = mosaicLoadConfig();
 
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['setup_action'] ?? '') === 'init_mosaic') {
-        $onlyAdminPost = !empty($_POST['only_admin_step']);
-        $host = $onlyAdminPost && $cfg !== null ? $cfg['host'] : trim((string) ($_POST['db_host'] ?? '127.0.0.1'));
-        $rawName = $onlyAdminPost && $cfg !== null ? $cfg['name'] : trim((string) ($_POST['db_name'] ?? 'mosaic'));
+        $host = trim((string) ($_POST['db_host'] ?? '127.0.0.1'));
+        $rawName = trim((string) ($_POST['db_name'] ?? 'mosaic'));
         $name = preg_replace('/[^a-zA-Z0-9_]/', '', $rawName) ?: 'mosaic';
-        $user = $onlyAdminPost && $cfg !== null ? $cfg['user'] : trim((string) ($_POST['db_user'] ?? 'mosaic'));
-        $pass = $onlyAdminPost && $cfg !== null ? $cfg['pass'] : (string) ($_POST['db_pass'] ?? '');
+        $user = trim((string) ($_POST['db_user'] ?? 'mosaic'));
+        $pass = (string) ($_POST['db_pass'] ?? '');
         $adminUser = strtolower(trim((string) ($_POST['admin_user'] ?? '')));
         $adminPass = (string) ($_POST['admin_pass'] ?? '');
 
@@ -1459,8 +1219,8 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
                 $db = mosaicDb();
                 $existingUsers = (int) $db->query("SELECT COUNT(*) FROM `mosaic_users`")->fetchColumn();
                 if ($existingUsers === 0) {
-                    if ($adminUser === '' || !preg_match('/^[a-z0-9_.-]{2,64}$/', $adminUser) || strlen($adminPass) < 8) {
-                        $setupErrors[] = 'Für den ersten Admin-Account bitte einen gültigen Benutzernamen (mind. 2 Zeichen) und ein Passwort mit mindestens 8 Zeichen angeben.';
+                    if ($adminUser === '' || strlen($adminPass) < 8) {
+                        $setupErrors[] = 'Für den ersten Admin-Account bitte einen Benutzernamen und ein Passwort mit mindestens 8 Zeichen angeben.';
                     } else {
                         $ins = $db->prepare(
                             "INSERT INTO `mosaic_users` (`username`, `password_hash`, `role`, `active`)
@@ -1475,9 +1235,10 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
                 }
 
                 if (empty($setupErrors)) {
-                    mosaicStartSession();
-                    session_regenerate_id(true);
-                    $_SESSION['mosaic_db_user'] = $adminUser !== '' ? $adminUser : 'admin';
+                    if (session_status() === PHP_SESSION_ACTIVE) {
+                        session_regenerate_id(true);
+                        $_SESSION['mosaic_db_user'] = $adminUser !== '' ? $adminUser : 'admin';
+                    }
                     $target = (basename((string) ($_SERVER['PHP_SELF'] ?? '')) === 'admin.php') ? 'admin.php' : 'index.php';
                     header('Location: ' . $target);
                     exit;
@@ -1492,14 +1253,13 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
             $host,
             $name,
             $user,
-            $adminUser !== '' ? $adminUser : 'admin',
-            $onlyAdminPost
+            $adminUser
         );
         return false;
     }
 
     if ($cfg === null) {
-        renderMosaicSetupPage([], '127.0.0.1', 'mosaic', 'mosaic', 'admin', false);
+        renderMosaicSetupPage([], '127.0.0.1', 'mosaic', 'mosaic', 'admin');
         return false;
     }
 
@@ -1524,8 +1284,7 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
             $cfg['host'],
             $cfg['name'],
             $cfg['user'],
-            'admin',
-            false
+            'admin'
         );
         return false;
     }
@@ -1580,9 +1339,8 @@ function renderMosaicSetupPage(
 
     <form method="post">
       <input type="hidden" name="setup_action" value="init_mosaic">
-      <?php if ($onlyAdminStep): ?>
-        <input type="hidden" name="only_admin_step" value="1">
-      <?php else: ?>
+
+      <?php if (!$onlyAdminStep): ?>
         <div class="setup-field">
           <label for="db_host">Datenbank-Host</label>
           <input id="db_host" name="db_host" type="text" required value="<?= $esc($host) ?>">
@@ -1599,6 +1357,11 @@ function renderMosaicSetupPage(
           <label for="db_pass">Datenbank-Passwort</label>
           <input id="db_pass" name="db_pass" type="password" autocomplete="new-password">
         </div>
+      <?php else: ?>
+        <input type="hidden" name="db_host" value="<?= $esc($host) ?>">
+        <input type="hidden" name="db_name" value="<?= $esc($name) ?>">
+        <input type="hidden" name="db_user" value="<?= $esc($user) ?>">
+        <input type="hidden" name="db_pass" value="<?= $esc((string) (mosaicLoadConfig()['pass'] ?? '')) ?>">
       <?php endif; ?>
 
       <hr style="border:none; border-top:1px solid var(--mosaic-line); margin:18px 0;">

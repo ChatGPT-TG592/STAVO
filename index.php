@@ -8,268 +8,425 @@ if (!ensureMosaicConfiguredOrRenderSetup()) {
     exit;
 }
 
-$db = mosaicDb();
+function h(string $v): string
+{
+    return htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
 
-$settings = mosaicGetMetaJson($db, 'settings', [
+function safeUrl(string $url): ?string
+{
+    $u = trim($url);
+    if ($u === '') {
+        return null;
+    }
+    if (preg_match('/[\x00-\x1F\x7F]/', $u)) {
+        return null;
+    }
+    if (str_starts_with($u, '#')) {
+        return $u;
+    }
+    if (str_starts_with($u, '/') && !str_starts_with($u, '//')) {
+        return $u;
+    }
+    if (str_starts_with($u, './')) {
+        return $u;
+    }
+    $parts = parse_url($u);
+    $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+    return in_array($scheme, ['http', 'https'], true) ? $u : null;
+}
+
+function resolveSafeAssetPath(string $rawPath): ?string
+{
+    $p = trim($rawPath);
+    if ($p === '') {
+        return null;
+    }
+    if (preg_match('/[\x00-\x1F\x7F]/', $p) || preg_match('#^(https?:)?//#i', $p) || str_contains($p, '..') || str_contains($p, '\\')) {
+        return null;
+    }
+    $clean = ltrim($p, '/');
+    if ($clean === '') {
+        return null;
+    }
+    $baseReal = realpath(__DIR__);
+    $fullReal = realpath(__DIR__ . '/' . $clean);
+    if ($baseReal === false || $fullReal === false || !str_starts_with($fullReal, $baseReal . DIRECTORY_SEPARATOR) || !is_file($fullReal)) {
+        return null;
+    }
+    return $clean;
+}
+
+function resolveBrandIcon(): ?string
+{
+    $candidates = [
+        'assets/mosaic-icon.png',
+        'assets/mosaic-badge.png',
+        'assets/mosaic-banner.png',
+        'assets/mosaic-og.png',
+    ];
+    foreach ($candidates as $rel) {
+        if (is_file(__DIR__ . '/' . $rel)) {
+            return $rel;
+        }
+    }
+    return null;
+}
+
+function resolveSchoolLogo(): ?string
+{
+    return is_file(__DIR__ . '/assets/ckr-logo.jpg') ? 'assets/ckr-logo.jpg' : null;
+}
+
+function resolveSocialImage(): ?string
+{
+    $candidates = [
+        'assets/mosaic-og.png',
+        'assets/mosaic-banner.png',
+        'assets/mosaic-badge.png',
+        'assets/mosaic-icon.png',
+    ];
+    foreach ($candidates as $rel) {
+        if (is_file(__DIR__ . '/' . $rel)) {
+            return $rel;
+        }
+    }
+    return null;
+}
+
+$db = mosaicDb();
+$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+
+$metaRows = $db->query("SELECT `meta_key`, `meta_value` FROM `mosaic_meta`")->fetchAll();
+$metaMap = [];
+foreach ($metaRows as $r) {
+    $decoded = json_decode((string) $r['meta_value'], true);
+    $metaMap[(string) $r['meta_key']] = is_array($decoded) ? $decoded : [];
+}
+
+$settings = array_merge([
     'site_title' => 'Mosaic – Safe Space',
     'school_line' => 'Carl-Krämer-Realschule Hilchenbach',
     'hero_eyebrow' => 'Safe Space · Schule · Gemeinschaft',
     'hero_title' => 'Ein geschützter Raum für dich im Schulalltag',
-    'hero_lead' => 'Im Mosaic findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.',
+    'hero_lead' => 'Im Mosaic findest du Ruhe, offene Ohren und gemeinsame Aktionen.',
     'accent_primary' => '#6e1d36',
     'accent_secondary' => '#36163b',
     'legal_note' => 'Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).',
-]);
+    'logo_mode' => 'both',
+    'own_logo_path' => resolveBrandIcon() ?? '',
+    'own_logo_label' => 'Mosaic',
+    'school_logo_path' => resolveSchoolLogo() ?? '',
+    'school_logo_label' => 'Schule',
+], $metaMap['settings'] ?? []);
 
-$announcement = mosaicGetMetaJson($db, 'announcement', [
+$logoMode = in_array((string) ($settings['logo_mode'] ?? 'both'), ['both', 'own', 'school', 'none'], true)
+    ? (string) $settings['logo_mode']
+    : 'both';
+$ownLogoFile = resolveSafeAssetPath((string) ($settings['own_logo_path'] ?? '')) ?? resolveBrandIcon();
+$schoolLogoFile = resolveSafeAssetPath((string) ($settings['school_logo_path'] ?? '')) ?? resolveSchoolLogo();
+$showOwnLogo = ($logoMode === 'both' || $logoMode === 'own') && $ownLogoFile !== null;
+$showSchoolLogo = ($logoMode === 'both' || $logoMode === 'school') && $schoolLogoFile !== null;
+
+$announcement = array_merge([
     'enabled' => false,
     'level' => 'info',
     'title' => '',
     'text' => '',
     'cta_label' => '',
     'cta_url' => '',
-]);
+], $metaMap['announcement'] ?? []);
 
-$blocks = $db->query("SELECT * FROM `mosaic_blocks` WHERE `visible` = 1 ORDER BY `sort_order` ASC, `id` ASC")->fetchAll();
+$blocks = $db->query(
+    "SELECT `id`, `block_type`, `title`, `subtitle`, `body`, `items_json`
+     FROM `mosaic_blocks`
+     WHERE `visible` = 1
+     ORDER BY `sort_order` ASC, `id` ASC"
+)->fetchAll();
 
-$monthParam = trim((string) ($_GET['month'] ?? date('Y-m')));
-if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $monthParam)) {
-    $monthParam = date('Y-m');
-}
-[$calYear, $calMonth] = array_map('intval', explode('-', $monthParam));
-
-$firstDayTs = mktime(0, 0, 0, $calMonth, 1, $calYear);
-$daysInMonth = (int) date('t', $firstDayTs);
-$startWeekday = (int) date('N', $firstDayTs); // 1 = Montag, 7 = Sonntag
-$prevMonthTs = strtotime('-1 month', $firstDayTs);
-$nextMonthTs = strtotime('+1 month', $firstDayTs);
-
-$monthStartDate = sprintf('%04d-%02d-01', $calYear, $calMonth);
-$monthEndDate = sprintf('%04d-%02d-%02d', $calYear, $calMonth, $daysInMonth);
-
-$evMonthStmt = $db->prepare(
-    "SELECT * FROM `mosaic_events`
-     WHERE `event_date` BETWEEN :s AND :e
+$events = $db->query(
+    "SELECT `id`, `title`, `event_date`, `start_time`, `end_time`, `location`, `category`, `description`
+     FROM `mosaic_events`
      ORDER BY `event_date` ASC, `start_time` ASC"
-);
-$evMonthStmt->execute([':s' => $monthStartDate, ':e' => $monthEndDate]);
-$monthEvents = $evMonthStmt->fetchAll();
+)->fetchAll();
 
-$eventsByDay = [];
-foreach ($monthEvents as $ev) {
-    $dDay = (int) substr((string) $ev['event_date'], 8, 2);
-    $eventsByDay[$dDay][] = $ev;
+$ym = (string) ($_GET['ym'] ?? date('Y-m'));
+if (!preg_match('/^\d{4}-\d{2}$/', $ym)) {
+    $ym = date('Y-m');
+}
+$firstTs = strtotime($ym . '-01') ?: strtotime(date('Y-m-01'));
+$year = (int) date('Y', $firstTs);
+$month = (int) date('n', $firstTs);
+$daysInMonth = (int) date('t', $firstTs);
+$startWeekday = (int) date('N', $firstTs);
+$prevYm = date('Y-m', strtotime('-1 month', $firstTs));
+$nextYm = date('Y-m', strtotime('+1 month', $firstTs));
+
+$eventDatesSet = [];
+foreach ($events as $ev) {
+    $eventDatesSet[(string) $ev['event_date']] = true;
 }
 
-$selectedDateParam = trim((string) ($_GET['date'] ?? ''));
-$selectedDate = mosaicIsValidIsoDate($selectedDateParam) ? $selectedDateParam : '';
+$p1 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_primary']) ? (string) $settings['accent_primary'] : '#6e1d36';
+$p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) ? (string) $settings['accent_secondary'] : '#36163b';
+$ctaHref = safeUrl((string) ($announcement['cta_url'] ?? ''));
+$faviconPath = $ownLogoFile ?? $schoolLogoFile;
+$socialImage = resolveSocialImage();
 
-$esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$a11y = $_SESSION['mosaic_a11y'] ?? [];
+$bodyClasses = [];
+if (!empty($a11y['large_text'])) {
+    $bodyClasses[] = 'a11y-large-text';
+}
+if (!empty($a11y['high_contrast'])) {
+    $bodyClasses[] = 'a11y-high-contrast';
+}
+if (!empty($a11y['reduced_motion'])) {
+    $bodyClasses[] = 'a11y-reduced-motion';
+}
 ?>
 <!doctype html>
 <html lang="de">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title><?= $esc((string) ($settings['site_title'] ?? 'Mosaic – Safe Space')) ?></title>
+  <title><?= h((string) $settings['site_title']) ?> (v<?= h($savedAppVersion) ?>)</title>
+  <meta name="description" content="<?= h((string) $settings['hero_lead']) ?>">
+  <meta property="og:title" content="<?= h((string) $settings['site_title']) ?>">
+  <meta property="og:description" content="<?= h((string) $settings['hero_lead']) ?>">
+  <?php if ($socialImage !== null): ?>
+    <meta property="og:image" content="<?= h($socialImage) ?>">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="<?= h($socialImage) ?>">
+  <?php endif; ?>
   <link rel="stylesheet" href="assets/style.css">
+  <?php if ($faviconPath !== null): ?>
+    <link rel="icon" href="<?= h($faviconPath) ?>">
+    <link rel="apple-touch-icon" href="<?= h($faviconPath) ?>">
+  <?php endif; ?>
   <style>
     :root {
-      --mosaic-wine: <?= $esc((string) ($settings['accent_primary'] ?? '#6e1d36')) ?>;
-      --mosaic-plum: <?= $esc((string) ($settings['accent_secondary'] ?? '#36163b')) ?>;
+      --mosaic-wine: <?= h($p1) ?>;
+      --mosaic-plum: <?= h($p2) ?>;
     }
-    .hero-box {
-      background: linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
-      color: #fff; border-radius: 24px; padding: 28px 26px;
-      box-shadow: 0 14px 34px rgba(54, 22, 59, 0.16);
+    body.a11y-large-text { font-size: 1.12rem; }
+    body.a11y-high-contrast .surface,
+    body.a11y-high-contrast .event-card,
+    body.a11y-high-contrast .info-card,
+    body.a11y-high-contrast .faq-item {
+      background: #ffffff;
+      color: #0b090d;
+      border: 2px solid #0b090d;
     }
-    .hero-box .tag { background: rgba(255,255,255,0.16); color: #fff; }
-    .cal-grid {
-      display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 12px;
+    body.a11y-reduced-motion *,
+    body.a11y-reduced-motion *::before,
+    body.a11y-reduced-motion *::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
     }
-    .cal-head {
-      text-align: center; font-weight: 700; font-size: 0.78rem;
-      color: var(--mosaic-muted); padding: 4px 0;
-    }
-    .cal-cell {
-      min-height: 76px; border: 1px solid var(--mosaic-line); border-radius: 12px;
-      padding: 6px; background: #fff; display: flex; flex-direction: column; gap: 4px;
-    }
-    .cal-cell.is-empty { background: #faf7f9; border-style: dashed; }
-    .cal-cell.is-today { border-color: var(--mosaic-wine); box-shadow: inset 0 0 0 1px var(--mosaic-wine); }
-    .cal-day-num { font-size: 0.82rem; font-weight: 700; color: var(--mosaic-plum); }
-    .cal-ev-chip {
-      font-size: 0.72rem; line-height: 1.25; padding: 3px 6px; border-radius: 6px;
-      background: rgba(110, 29, 54, 0.1); color: var(--mosaic-wine); font-weight: 600;
-      text-decoration: none; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    }
-    .cards-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 12px; }
-    .mini-card { border: 1px solid var(--mosaic-line); border-radius: 14px; padding: 14px; background: #fcf9fb; }
   </style>
 </head>
-<body>
-  <header class="site-header">
-    <div class="container header-inner">
-      <a class="brand" href="index.php">
-        <img src="assets/mosaic-badge.png" alt="Mosaic Logo">
-        <div>
-          <div class="brand-name"><?= $esc((string) ($settings['site_title'] ?? 'Mosaic – Safe Space')) ?></div>
-          <div class="brand-sub"><?= $esc((string) ($settings['school_line'] ?? '')) ?></div>
-        </div>
+<body class="<?= h(implode(' ', $bodyClasses)) ?>">
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="brand-cluster">
+      <a class="brand-link" href="index.php">
+        <?php if ($showOwnLogo): ?>
+          <img class="brand-img" src="<?= h($ownLogoFile) ?>" alt="<?= h((string) $settings['own_logo_label']) ?>" width="42" height="42">
+        <?php elseif ($logoMode === 'none' || (!$showOwnLogo && !$showSchoolLogo)): ?>
+          <span class="brand-mark" aria-hidden="true">M</span>
+        <?php endif; ?>
+        <span>
+          <?= h((string) $settings['site_title']) ?> <span class="version-pill">v<?= h($savedAppVersion) ?></span>
+          <span class="brand-sub"><?= h((string) $settings['school_line']) ?></span>
+        </span>
       </a>
-      <nav class="nav-links" aria-label="Hauptnavigation">
-        <a class="btn" href="display.php">Display</a>
-        <a class="btn" href="mosaic_hub.php">Team &amp; Portal</a>
-        <a class="btn btn-primary" href="admin.php">Verwaltung</a>
-      </nav>
+      <?php if ($showSchoolLogo): ?>
+        <span class="brand-logo-badge">
+          <img src="<?= h($schoolLogoFile) ?>" alt="<?= h((string) $settings['school_logo_label']) ?>" width="30" height="30">
+          <span><?= h((string) $settings['school_logo_label']) ?></span>
+        </span>
+      <?php endif; ?>
     </div>
-  </header>
+    <nav aria-label="Hauptnavigation">
+      <ul class="nav-list">
+        <li><a href="#kalender">Kalender &amp; Termine</a></li>
+        <?php foreach ($blocks as $b): ?>
+          <li><a href="#block-<?= h((string) $b['id']) ?>"><?= h((string) $b['title']) ?></a></li>
+        <?php endforeach; ?>
+        <li><a href="mosaic_hub.php">Hilfe &amp; Hub</a></li>
+        <li><a href="student_parent.php">Schüler &amp; Eltern</a></li>
+        <li><a href="teachers.php">Lehrer-Portal</a></li>
+        <li><a href="display.php">Monitor-Board</a></li>
+        <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
 
-  <main class="container" style="display:grid; gap:22px; padding-top:24px; padding-bottom:36px;">
-    <?php if (!empty($announcement['enabled']) && trim((string) ($announcement['text'] ?? '')) !== ''): ?>
-      <div class="surface" style="background:#fff4d6; border-color:#f0d58c; color:#4d3800;">
-        <strong><?= $esc((string) ($announcement['title'] ?? 'Aktuelle Mitteilung')) ?>:</strong>
-        <?= $esc((string) ($announcement['text'] ?? '')) ?>
-        <?php if (!empty($announcement['cta_label']) && !empty($announcement['cta_url'])): ?>
-          <a class="btn" style="margin-left:10px;" href="<?= $esc((string) $announcement['cta_url']) ?>"><?= $esc((string) $announcement['cta_label']) ?></a>
+<main class="container">
+  <?php if (!empty($announcement['enabled']) && ((string) $announcement['title'] !== '' || (string) $announcement['text'] !== '')):
+      $lvl = in_array($announcement['level'] ?? '', ['info', 'warning', 'urgent'], true) ? (string) $announcement['level'] : 'info';
+  ?>
+    <aside class="announcement announcement--<?= h($lvl) ?>" aria-label="Sonderankündigung">
+      <div style="min-width:0;">
+        <?php if ((string) $announcement['title'] !== ''): ?>
+          <strong><?= h((string) $announcement['title']) ?></strong>
+        <?php endif; ?>
+        <?php if ((string) $announcement['text'] !== ''): ?>
+          <div><?= nl2br(h((string) $announcement['text'])) ?></div>
         <?php endif; ?>
       </div>
-    <?php endif; ?>
+      <?php if ($ctaHref !== null && (string) ($announcement['cta_label'] ?? '') !== ''): ?>
+        <a class="btn btn-light" href="<?= h($ctaHref) ?>"><?= h((string) $announcement['cta_label']) ?></a>
+      <?php endif; ?>
+    </aside>
+  <?php endif; ?>
 
-    <section class="hero-box">
-      <span class="tag"><?= $esc((string) ($settings['hero_eyebrow'] ?? 'Safe Space')) ?></span>
-      <h1 style="margin:12px 0 10px; font-size:clamp(1.6rem, 3.2vw, 2.4rem); line-height:1.18;">
-        <?= $esc((string) ($settings['hero_title'] ?? '')) ?>
-      </h1>
-      <p style="margin:0; max-width:68ch; font-size:1rem; line-height:1.6; opacity:0.95;">
-        <?= $esc((string) ($settings['hero_lead'] ?? '')) ?>
-      </p>
-    </section>
+  <section class="hero">
+    <div class="hero-card">
+      <span class="hero-eyebrow"><?= h((string) $settings['hero_eyebrow']) ?> · v<?= h($savedAppVersion) ?></span>
+      <h1><?= h((string) $settings['hero_title']) ?></h1>
+      <p><?= h((string) $settings['hero_lead']) ?></p>
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <a class="btn btn-light" href="#kalender">Termine ansehen</a>
+        <a class="btn btn-outline-light" href="mosaic_hub.php">Hilfe &amp; Gesprächsanfrage</a>
+        <a class="btn btn-outline-light" href="student_parent.php">Schüler- &amp; Elternbereich</a>
+      </div>
+    </div>
+  </section>
 
-    <div style="display:grid; grid-template-columns:minmax(0, 1.35fr) minmax(300px, 1fr); gap:22px; align-items:start;">
-      <section class="surface" aria-label="Kalender">
-        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
-          <div>
-            <span class="tag">Monatskalender</span>
-            <h2 style="margin:6px 0 0; color:var(--mosaic-plum); font-size:1.3rem;">
-              <?= $esc(mosaicFormatMonthYear($firstDayTs)) ?>
-            </h2>
-          </div>
-          <div style="display:flex; gap:8px;">
-            <a class="btn" href="?month=<?= $esc(date('Y-m', $prevMonthTs)) ?>">Vorheriger</a>
-            <a class="btn" href="?month=<?= $esc(date('Y-m')) ?>">Heute</a>
-            <a class="btn" href="?month=<?= $esc(date('Y-m', $nextMonthTs)) ?>">Nächster</a>
+  <section id="kalender" class="section">
+    <div class="section-head">
+      <h2>Kalender &amp; Termine</h2>
+      <p>Kommende Treffen und Aktionen im Safe Space (automatisch aktuell).</p>
+    </div>
+
+    <div class="calendar-layout">
+      <div class="surface">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong><?= h(mosaicFormatMonthYear($firstTs)) ?></strong>
+          <div style="display:flex; gap:6px;">
+            <a class="btn btn-outline-light" style="color:var(--mosaic-ink); border-color:var(--mosaic-line); padding:5px 10px;" href="?ym=<?= h($prevYm) ?>#kalender">←</a>
+            <a class="btn btn-outline-light" style="color:var(--mosaic-ink); border-color:var(--mosaic-line); padding:5px 10px;" href="?ym=<?= h(date('Y-m')) ?>#kalender">Heute</a>
+            <a class="btn btn-outline-light" style="color:var(--mosaic-ink); border-color:var(--mosaic-line); padding:5px 10px;" href="?ym=<?= h($nextYm) ?>#kalender">→</a>
           </div>
         </div>
 
-        <div class="cal-grid">
-          <?php foreach (['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] as $wd): ?>
-            <div class="cal-head"><?= $esc($wd) ?></div>
+        <div class="mini-cal-grid">
+          <?php foreach (['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] as $dow): ?>
+            <div class="mini-cal-dow"><?= h($dow) ?></div>
           <?php endforeach; ?>
-
           <?php for ($i = 1; $i < $startWeekday; $i++): ?>
-            <div class="cal-cell is-empty"></div>
+            <div class="mini-cal-day mini-cal-day--muted"></div>
           <?php endfor; ?>
-
-          <?php $todayIso = date('Y-m-d'); ?>
-          <?php for ($day = 1; $day <= $daysInMonth; $day++): ?>
-            <?php
-            $cellIso = sprintf('%04d-%02d-%02d', $calYear, $calMonth, $day);
-            $isToday = ($cellIso === $todayIso);
-            $dayEvs = $eventsByDay[$day] ?? [];
-            ?>
-            <div class="cal-cell <?= $isToday ? 'is-today' : '' ?>">
-              <div class="cal-day-num"><?= $day ?></div>
-              <?php foreach ($dayEvs as $ev): ?>
-                <a class="cal-ev-chip" href="?month=<?= $esc($monthParam) ?>&amp;date=<?= $esc($cellIso) ?>#termin-details">
-                  <?= $esc((string) $ev['title']) ?>
-                </a>
-              <?php endforeach; ?>
-            </div>
-          <?php endfor; ?>
-        </div>
-
-        <div id="termin-details" style="margin-top:18px; border-top:1px solid var(--mosaic-line); padding-top:14px;">
-          <h3 style="margin:0 0 10px; font-size:1rem; color:var(--mosaic-plum);">
-            <?php if ($selectedDate !== ''): ?>
-              Termine am <?= $esc($selectedDate) ?>
-            <?php else: ?>
-              Termine im <?= $esc(mosaicFormatMonthYear($firstDayTs)) ?>
-            <?php endif; ?>
-          </h3>
-          <?php
-          $listEvents = $selectedDate !== ''
-              ? array_values(array_filter($monthEvents, static fn(array $e): bool => (string) $e['event_date'] === $selectedDate))
-              : $monthEvents;
+          <?php for ($day = 1; $day <= $daysInMonth; $day++):
+              $dStr = sprintf('%04d-%02d-%02d', $year, $month, $day);
+              $hasEv = isset($eventDatesSet[$dStr]);
           ?>
-          <?php if (empty($listEvents)): ?>
-            <p style="margin:0; color:var(--mosaic-muted); font-size:0.9rem;">Für diesen Zeitraum sind keine Termine eingetragen.</p>
-          <?php else: ?>
-            <div style="display:grid; gap:10px;">
-              <?php foreach ($listEvents as $ev): ?>
-                <article style="border:1px solid var(--mosaic-line); border-radius:12px; padding:12px 14px; background:#fcf9fb;">
-                  <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px;">
-                    <strong><?= $esc((string) $ev['title']) ?></strong>
-                    <span class="badge"><?= $esc((string) $ev['category']) ?></span>
-                  </div>
-                  <div style="font-size:0.84rem; color:var(--mosaic-muted); margin-top:4px;">
-                    Datum: <?= $esc((string) $ev['event_date']) ?>
-                    <?php if ((string) ($ev['start_time'] ?? '') !== ''): ?> · <?= $esc((string) $ev['start_time']) ?><?php endif; ?>
-                    <?php if ((string) ($ev['end_time'] ?? '') !== ''): ?>–<?= $esc((string) $ev['end_time']) ?><?php endif; ?>
-                    <?php if ((string) ($ev['location'] ?? '') !== ''): ?> · Ort: <?= $esc((string) $ev['location']) ?><?php endif; ?>
-                  </div>
-                  <?php if (trim((string) ($ev['description'] ?? '')) !== ''): ?>
-                    <p style="margin:8px 0 0; font-size:0.92rem; line-height:1.5;"><?= nl2br($esc((string) $ev['description'])) ?></p>
-                  <?php endif; ?>
-                </article>
-              <?php endforeach; ?>
+            <div class="mini-cal-day <?= $hasEv ? 'mini-cal-day--event' : '' ?>" title="<?= $hasEv ? 'Termin am ' . h($dStr) : h($dStr) ?>">
+              <?= $day ?>
             </div>
-          <?php endif; ?>
+          <?php endfor; ?>
         </div>
-      </section>
+      </div>
 
-      <aside style="display:grid; gap:18px;">
-        <?php foreach ($blocks as $blk): ?>
-          <section class="surface">
-            <h2 style="margin:0; font-size:1.15rem; color:var(--mosaic-plum);"><?= $esc((string) $blk['title']) ?></h2>
-            <?php if (trim((string) ($blk['subtitle'] ?? '')) !== ''): ?>
-              <p style="margin:4px 0 10px; font-size:0.88rem; color:var(--mosaic-muted);"><?= $esc((string) $blk['subtitle']) ?></p>
-            <?php endif; ?>
-
-            <?php if (($blk['block_type'] ?? 'text') === 'cards'): ?>
-              <?php $cards = json_decode((string) ($blk['items_json'] ?? '[]'), true); ?>
-              <?php if (is_array($cards) && !empty($cards)): ?>
-                <div class="cards-grid">
-                  <?php foreach ($cards as $c): ?>
-                    <?php if (!is_array($c)) continue; ?>
-                    <div class="mini-card">
-                      <?php if (!empty($c['meta'])): ?>
-                        <span class="tag"><?= $esc((string) $c['meta']) ?></span>
-                      <?php endif; ?>
-                      <h3 style="margin:8px 0 6px; font-size:1rem;"><?= $esc((string) ($c['title'] ?? '')) ?></h3>
-                      <p style="margin:0; font-size:0.88rem; line-height:1.45; color:var(--mosaic-muted);"><?= $esc((string) ($c['text'] ?? '')) ?></p>
-                    </div>
-                  <?php endforeach; ?>
-                </div>
+      <div style="min-width:0;">
+        <?php if (empty($events)): ?>
+          <div class="surface">
+            <p style="margin:0; color:var(--mosaic-muted);">Aktuell sind keine Termine eingetragen.</p>
+          </div>
+        <?php else: ?>
+          <?php foreach ($events as $ev): ?>
+            <article class="event-card">
+              <div class="event-top">
+                <span class="tag"><?= h((string) $ev['category']) ?></span>
+                <small style="color:var(--mosaic-muted); font-weight:600;">
+                  <?= h((string) $ev['event_date']) ?>
+                  <?php if ((string) $ev['start_time'] !== ''): ?>
+                    · <?= h((string) $ev['start_time']) ?><?= (string) $ev['end_time'] !== '' ? '–' . h((string) $ev['end_time']) : '' ?>
+                  <?php endif; ?>
+                </small>
+              </div>
+              <h3 style="margin:0 0 4px; font-size:1.1rem;"><?= h((string) $ev['title']) ?></h3>
+              <?php if ((string) $ev['location'] !== ''): ?>
+                <div style="font-size:0.88rem; color:var(--mosaic-muted); margin-bottom:6px;">Ort: <?= h((string) $ev['location']) ?></div>
               <?php endif; ?>
-            <?php else: ?>
-              <?php if (trim((string) ($blk['body'] ?? '')) !== ''): ?>
-                <p style="margin:8px 0 0; font-size:0.94rem; line-height:1.6;"><?= nl2br($esc((string) $blk['body'])) ?></p>
+              <?php if ((string) $ev['description'] !== ''): ?>
+                <p style="margin:0; font-size:0.95rem;"><?= nl2br(h((string) $ev['description'])) ?></p>
               <?php endif; ?>
-            <?php endif; ?>
-          </section>
-        <?php endforeach; ?>
-      </aside>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </div>
     </div>
-  </main>
+  </section>
 
-  <footer class="site-footer">
-    <div class="container" style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; font-size:0.86rem; color:var(--mosaic-muted);">
-      <span><?= $esc((string) ($settings['legal_note'] ?? '')) ?></span>
-      <span>Mosaic v<?= $esc(MOSAIC_APP_VERSION) ?></span>
+  <?php foreach ($blocks as $blk):
+      $items = json_decode((string) ($blk['items_json'] ?? '[]'), true);
+      if (!is_array($items)) {
+          $items = [];
+      }
+      $bType = (string) ($blk['block_type'] ?? 'text');
+  ?>
+    <section id="block-<?= h((string) $blk['id']) ?>" class="section">
+      <div class="section-head">
+        <h2><?= h((string) $blk['title']) ?></h2>
+        <?php if ((string) $blk['subtitle'] !== ''): ?>
+          <p><?= h((string) $blk['subtitle']) ?></p>
+        <?php endif; ?>
+      </div>
+
+      <?php if ((string) $blk['body'] !== ''): ?>
+        <div class="surface" style="margin-bottom:16px;">
+          <p style="margin:0;"><?= nl2br(h((string) $blk['body'])) ?></p>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($bType === 'cards' && !empty($items)): ?>
+        <div class="cards-grid">
+          <?php foreach ($items as $it): ?>
+            <div class="info-card">
+              <h3><?= h((string) ($it['title'] ?? '')) ?></h3>
+              <?php if ((string) ($it['meta'] ?? '') !== ''): ?>
+                <div class="card-meta"><?= h((string) ($it['meta'] ?? '')) ?></div>
+              <?php endif; ?>
+              <?php if ((string) ($it['text'] ?? '') !== ''): ?>
+                <p style="margin:0; font-size:0.95rem;"><?= nl2br(h((string) ($it['text'] ?? ''))) ?></p>
+              <?php endif; ?>
+            </div>
+          <?php endforeach; ?>
+        </div>
+      <?php elseif ($bType === 'faq' && !empty($items)): ?>
+        <div class="faq-list">
+          <?php foreach ($items as $it): ?>
+            <details class="faq-item">
+              <summary><?= h((string) ($it['title'] ?? '')) ?></summary>
+              <div style="margin-top:8px; color:var(--mosaic-muted);">
+                <?= nl2br(h((string) ($it['text'] ?? $it['meta'] ?? ''))) ?>
+              </div>
+            </details>
+          <?php endforeach; ?>
+        </div>
+      <?php endif; ?>
+    </section>
+  <?php endforeach; ?>
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <span><?= h((string) $settings['legal_note']) ?> · Version <?= h($savedAppVersion) ?></span>
+    <div style="display:flex; gap:14px; flex-wrap:wrap;">
+      <a href="mosaic_hub.php">Hilfe &amp; Hub</a>
+      <a href="portal_insights.php">Barrierefreiheit &amp; Kennzahlen</a>
+      <a href="student_parent.php">Schüler &amp; Eltern</a>
+      <a href="teachers.php">Lehrer-Portal</a>
+      <a href="display.php">Monitor-Board</a>
+      <a href="admin.php">Team-Login</a>
     </div>
-  </footer>
-
-  <?= mosaicRenderAutoSyncScript('api_sync.php', 15000, true) ?>
+  </div>
+</footer>
+<?= mosaicRenderAutoSyncScript('api_sync.php', 15000, true) ?>
 </body>
 </html>

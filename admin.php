@@ -1626,6 +1626,19 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         </details>
       <?php endforeach; ?>
     </nav>
+    <script>
+      (function () {
+        const groups = Array.from(document.querySelectorAll('.studio-menu-group'));
+        groups.forEach(group => {
+          group.addEventListener('toggle', () => {
+            if (!group.open) return;
+            groups.forEach(other => {
+              if (other !== group && other.open) other.open = false;
+            });
+          });
+        });
+      })();
+    </script>
 
     <?php if ($activeTab === 'overview'): ?>
       <div class="grid-3">

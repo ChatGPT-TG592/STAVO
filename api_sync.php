@@ -2,23 +2,23 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
-    echo json_encode(['ok' => false, 'setup_required' => true, 'app_version' => MOSAIC_APP_VERSION]);
+if (!ensureStavoConfiguredOrRenderSetup()) {
+    echo json_encode(['ok' => false, 'setup_required' => true, 'app_version' => STAVO_APP_VERSION]);
     exit;
 }
 
 try {
-    $db = mosaicDb();
-    $appVer = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
-    $schemaVer = mosaicGetSchemaVersion($db);
-    $fingerprint = mosaicGetDataFingerprint($db);
+    $db = stavoDb();
+    $appVer = stavoSyncAppVersion($db, STAVO_APP_VERSION);
+    $schemaVer = stavoGetSchemaVersion($db);
+    $fingerprint = stavoGetDataFingerprint($db);
 
-    $dispStmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'display_config' LIMIT 1");
+    $dispStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'display_config' LIMIT 1");
     $dispStmt->execute();
     $rawDisp = $dispStmt->fetchColumn();
     $displayConfig = is_string($rawDisp) && $rawDisp !== '' ? json_decode($rawDisp, true) : [];
@@ -35,7 +35,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'ok' => false,
-        'app_version' => MOSAIC_APP_VERSION,
+        'app_version' => STAVO_APP_VERSION,
         'error' => $e->getMessage(),
     ], JSON_UNESCAPED_UNICODE);
 }

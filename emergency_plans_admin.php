@@ -2,25 +2,33 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
-$db = mosaicDb();
-$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
-$currentUser = isset($_SESSION['mosaic_db_user']) && is_string($_SESSION['mosaic_db_user'])
-    ? strtolower(trim($_SESSION['mosaic_db_user']))
+$db = stavoDb();
+$savedAppVersion = stavoSyncAppVersion($db, STAVO_APP_VERSION);
+$currentUser = isset($_SESSION['stavo_db_user']) && is_string($_SESSION['stavo_db_user'])
+    ? strtolower(trim($_SESSION['stavo_db_user']))
     : '';
 if ($currentUser === '') {
     header('Location: admin.php');
     exit;
 }
-if (!mosaicHasPermission($db, $currentUser, 'emergency.manage') && !mosaicHasPermission($db, $currentUser, 'system.manage')) {
+if (!stavoHasPermission($db, $currentUser, 'emergency.manage') && !stavoHasPermission($db, $currentUser, 'system.manage')) {
     http_response_code(403);
     exit('Keine Berechtigung zum Verwalten der Notfallpläne.');
 }
+$settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+$settingsStmt->execute();
+$settingsRaw = $settingsStmt->fetchColumn();
+$schoolSettings = is_string($settingsRaw) ? json_decode($settingsRaw, true) : [];
+$schoolSettings = is_array($schoolSettings) ? $schoolSettings : [];
+$schoolRegions = stavoSchoolRegionOptions();
+$schoolRegionCode = is_string($schoolSettings['school_region'] ?? null) ? $schoolSettings['school_region'] : '';
+$schoolRegionLabel = $schoolRegions[$schoolRegionCode] ?? 'Nicht konfiguriert';
 
 function emergencyPlanEscape(string $value): string
 {
@@ -59,6 +67,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $action = $_POST['action'] ?? '';
             $id = $_POST['plan_id'] ?? '';
             if ($action === 'save_plan') {
+                if (!isset($schoolRegions[$schoolRegionCode])) {
+                    throw new InvalidArgumentException('Bitte zuerst die Schulregion in Team-Studio → Design & Texte festlegen.');
+                }
                 if (!is_string($id) || ($id !== '' && !preg_match('/^[a-f0-9]{32}$/', $id))) {
                     throw new InvalidArgumentException('Ungültiger Plan.');
                 }
@@ -73,12 +84,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($id === '') {
                         $id = bin2hex(random_bytes(16));
                         $stmt = $db->prepare(
-                            "INSERT INTO `mosaic_emergency_plans`
-                             (`id`, `situation`, `title`, `official_source`, `purpose`, `procedure_text`, `communication`, `status`, `created_by`, `updated_by`)
-                             VALUES (:id, :situation, :title, :source, :purpose, :procedure, :communication, 'draft', :created_by, :updated_by)"
+                            "INSERT INTO `stavo_emergency_plans`
+                             (`id`, `school_region`, `situation`, `title`, `official_source`, `purpose`, `procedure_text`, `communication`, `status`, `created_by`, `updated_by`)
+                             VALUES (:id, :region, :situation, :title, :source, :purpose, :procedure, :communication, 'draft', :created_by, :updated_by)"
                         );
                         $stmt->execute([
                             ':id' => $id,
+                            ':region' => $schoolRegionCode,
                             ':situation' => $situation,
                             ':title' => $title,
                             ':source' => $source,
@@ -88,17 +100,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':created_by' => $currentUser,
                             ':updated_by' => $currentUser,
                         ]);
-                        mosaicWriteAuditLog($db, $currentUser, 'emergency.plan.create', 'emergency_plan', $id, $title);
+                        stavoWriteAuditLog($db, $currentUser, 'emergency.plan.create', 'emergency_plan', $id, $title);
                     } else {
                         $stmt = $db->prepare(
-                            "UPDATE `mosaic_emergency_plans`
-                             SET `situation` = :situation, `title` = :title, `official_source` = :source,
+                            "UPDATE `stavo_emergency_plans`
+                             SET `school_region` = :region, `situation` = :situation, `title` = :title, `official_source` = :source,
                                  `purpose` = :purpose, `procedure_text` = :procedure, `communication` = :communication,
                                  `status` = 'draft', `updated_by` = :updated_by, `approved_by` = NULL, `approved_at` = NULL
                              WHERE `id` = :id"
                         );
                         $stmt->execute([
                             ':id' => $id,
+                            ':region' => $schoolRegionCode,
                             ':situation' => $situation,
                             ':title' => $title,
                             ':source' => $source,
@@ -108,13 +121,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':updated_by' => $currentUser,
                         ]);
                         if ($stmt->rowCount() === 0) {
-                            $existsStmt = $db->prepare("SELECT 1 FROM `mosaic_emergency_plans` WHERE `id` = :id LIMIT 1");
+                            $existsStmt = $db->prepare("SELECT 1 FROM `stavo_emergency_plans` WHERE `id` = :id LIMIT 1");
                             $existsStmt->execute([':id' => $id]);
                             if (!$existsStmt->fetchColumn()) {
                                 throw new InvalidArgumentException('Der Notfallplan wurde nicht gefunden.');
                             }
                         }
-                        mosaicWriteAuditLog($db, $currentUser, 'emergency.plan.edit', 'emergency_plan', $id, 'Plan geändert; Freigabe zurückgesetzt');
+                        stavoWriteAuditLog($db, $currentUser, 'emergency.plan.edit', 'emergency_plan', $id, 'Plan geändert; Freigabe zurückgesetzt');
                     }
                     $db->commit();
                 } catch (Throwable $e) {
@@ -131,13 +144,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 try {
                     if ($action === 'approve_plan') {
                         $checkStmt = $db->prepare(
-                            "SELECT `title`, `official_source`, `purpose`, `procedure_text`
-                             FROM `mosaic_emergency_plans` WHERE `id` = :id LIMIT 1 FOR UPDATE"
+                            "SELECT `title`, `school_region`, `official_source`, `purpose`, `procedure_text`
+                             FROM `stavo_emergency_plans` WHERE `id` = :id LIMIT 1 FOR UPDATE"
                         );
                         $checkStmt->execute([':id' => $id]);
                         $plan = $checkStmt->fetch();
                         if (!$plan) {
                             throw new InvalidArgumentException('Der Notfallplan wurde nicht gefunden.');
+                        }
+                        if ($schoolRegionCode === '' || (string) $plan['school_region'] !== $schoolRegionCode) {
+                            throw new InvalidArgumentException('Der Plan muss der aktuell eingestellten Schulregion zugeordnet sein. Bitte bearbeiten und erneut freigeben.');
                         }
                         if (
                             trim((string) $plan['official_source']) === ''
@@ -147,27 +163,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             throw new InvalidArgumentException('Für die Freigabe sind Quelle, Zweck und Ablauf erforderlich.');
                         }
                         $saveStmt = $db->prepare(
-                            "UPDATE `mosaic_emergency_plans`
+                            "UPDATE `stavo_emergency_plans`
                              SET `status` = 'approved', `approved_by` = :user, `approved_at` = CURRENT_TIMESTAMP
                              WHERE `id` = :id"
                         );
                         $saveStmt->execute([':user' => $currentUser, ':id' => $id]);
-                        mosaicWriteAuditLog($db, $currentUser, 'emergency.plan.approve', 'emergency_plan', $id, (string) $plan['title']);
+                        stavoWriteAuditLog($db, $currentUser, 'emergency.plan.approve', 'emergency_plan', $id, (string) $plan['title']);
                     } else {
                         $saveStmt = $db->prepare(
-                            "UPDATE `mosaic_emergency_plans`
+                            "UPDATE `stavo_emergency_plans`
                              SET `status` = 'archived', `approved_by` = NULL, `approved_at` = NULL, `updated_by` = :user
                              WHERE `id` = :id"
                         );
                         $saveStmt->execute([':user' => $currentUser, ':id' => $id]);
                         if ($saveStmt->rowCount() === 0) {
-                            $existsStmt = $db->prepare("SELECT 1 FROM `mosaic_emergency_plans` WHERE `id` = :id LIMIT 1");
+                            $existsStmt = $db->prepare("SELECT 1 FROM `stavo_emergency_plans` WHERE `id` = :id LIMIT 1");
                             $existsStmt->execute([':id' => $id]);
                             if (!$existsStmt->fetchColumn()) {
                                 throw new InvalidArgumentException('Der Notfallplan wurde nicht gefunden.');
                             }
                         }
-                        mosaicWriteAuditLog($db, $currentUser, 'emergency.plan.archive', 'emergency_plan', $id, 'Plan archiviert');
+                        stavoWriteAuditLog($db, $currentUser, 'emergency.plan.archive', 'emergency_plan', $id, 'Plan archiviert');
                     }
                     $db->commit();
                 } catch (Throwable $e) {
@@ -195,7 +211,7 @@ $editId = is_string($_GET['edit'] ?? null) ? $_GET['edit'] : '';
 $editingPlan = null;
 if ($editId !== '') {
     if (preg_match('/^[a-f0-9]{32}$/', $editId)) {
-        $editStmt = $db->prepare("SELECT * FROM `mosaic_emergency_plans` WHERE `id` = :id LIMIT 1");
+        $editStmt = $db->prepare("SELECT * FROM `stavo_emergency_plans` WHERE `id` = :id LIMIT 1");
         $editStmt->execute([':id' => $editId]);
         $editingPlan = $editStmt->fetch() ?: null;
     }
@@ -204,8 +220,8 @@ if ($editId !== '') {
     }
 }
 $plans = $db->query(
-    "SELECT `id`, `situation`, `title`, `official_source`, `status`, `updated_by`, `updated_at`, `approved_by`, `approved_at`
-     FROM `mosaic_emergency_plans`
+    "SELECT `id`, `school_region`, `situation`, `title`, `official_source`, `status`, `updated_by`, `updated_at`, `approved_by`, `approved_at`
+     FROM `stavo_emergency_plans`
      ORDER BY `situation`, `title`
      LIMIT 200"
 )->fetchAll();
@@ -240,7 +256,7 @@ $formPlan = $editingPlan ?: [];
     <div class="hero-card">
       <span class="hero-eyebrow">STAVO · Freigabeverwaltung</span>
       <h1>Schulweite Notfallpläne</h1>
-      <p>Lege Lagearten und die dazugehörigen, standortspezifischen Abläufe an. Inhalte erscheinen erst nach ausdrücklicher Freigabe im Mitarbeiter-Lagebild.</p>
+      <p>Schulregion: <strong><?= emergencyPlanEscape($schoolRegionLabel) ?></strong>. Lege Lagearten und die dazugehörigen, standortspezifischen Abläufe aus offiziellen Quellen an. Inhalte erscheinen erst nach ausdrücklicher Freigabe im Mitarbeiter-Lagebild.</p>
     </div>
   </section>
   <?php if ($statusNotice === 'saved'): ?><div class="notice notice--ok">Notfallplan gespeichert.</div><?php endif; ?>
@@ -280,7 +296,7 @@ $formPlan = $editingPlan ?: [];
             <div>
               <span class="emergency-plan-badge <?= $planStatus === 'approved' ? 'emergency-plan-badge--approved' : ($planStatus === 'archived' ? 'emergency-plan-badge--archived' : '') ?>"><?= emergencyPlanEscape($planStatusLabels[$planStatus] ?? 'Unbekannt') ?></span>
               <h3><?= emergencyPlanEscape((string) $plan['situation']) ?> · <?= emergencyPlanEscape((string) $plan['title']) ?></h3>
-              <div class="emergency-plan-meta">Quelle: <?= emergencyPlanEscape((string) $plan['official_source']) ?> · Bearbeitet von <?= emergencyPlanEscape((string) $plan['updated_by']) ?> am <?= emergencyPlanEscape((string) $plan['updated_at']) ?></div>
+              <div class="emergency-plan-meta">Region: <?= emergencyPlanEscape($schoolRegions[(string) $plan['school_region']] ?? 'Noch nicht zugeordnet') ?> · Quelle: <?= emergencyPlanEscape((string) $plan['official_source']) ?> · Bearbeitet von <?= emergencyPlanEscape((string) $plan['updated_by']) ?> am <?= emergencyPlanEscape((string) $plan['updated_at']) ?></div>
               <?php if ($planStatus === 'approved'): ?><div class="emergency-plan-meta">Freigegeben von <?= emergencyPlanEscape((string) $plan['approved_by']) ?> am <?= emergencyPlanEscape((string) $plan['approved_at']) ?></div><?php endif; ?>
             </div>
             <div class="emergency-plans-actions">

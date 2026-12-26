@@ -1,13 +1,13 @@
 <?php
 declare(strict_types=1);
 
-const MOSAIC_DATA_DIR = __DIR__ . '/data';
-const MOSAIC_CONFIG_FILE = MOSAIC_DATA_DIR . '/config.php';
-const MOSAIC_LEGACY_CONTENT_FILE = MOSAIC_DATA_DIR . '/content.json';
-const MOSAIC_LATEST_SCHEMA_VERSION = 13;
-const MOSAIC_APP_VERSION = '2.3.7';
+const STAVO_DATA_DIR = __DIR__ . '/data';
+const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
+const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
+const STAVO_LATEST_SCHEMA_VERSION = 15;
+const STAVO_APP_VERSION = '2.3.7';
 
-function mosaicSendSecurityHeaders(): void
+function stavoSendSecurityHeaders(): void
 {
     if (headers_sent()) {
         return;
@@ -17,26 +17,64 @@ function mosaicSendSecurityHeaders(): void
     header('Referrer-Policy: strict-origin-when-cross-origin');
 }
 
-function mosaicStartSession(): void
+function stavoSchoolRegionOptions(): array
 {
-    mosaicSendSecurityHeaders();
-    if (session_status() === PHP_SESSION_ACTIVE) {
-        return;
-    }
-    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || (strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
-
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path' => '/',
-        'httponly' => true,
-        'samesite' => 'Lax',
-        'secure' => $isHttps,
-    ]);
-    session_start();
+    return [
+        'DE-BW' => 'Baden-Württemberg',
+        'DE-BY' => 'Bayern',
+        'DE-BE' => 'Berlin',
+        'DE-BB' => 'Brandenburg',
+        'DE-HB' => 'Bremen',
+        'DE-HH' => 'Hamburg',
+        'DE-HE' => 'Hessen',
+        'DE-MV' => 'Mecklenburg-Vorpommern',
+        'DE-NI' => 'Niedersachsen',
+        'DE-NW' => 'Nordrhein-Westfalen',
+        'DE-RP' => 'Rheinland-Pfalz',
+        'DE-SL' => 'Saarland',
+        'DE-SN' => 'Sachsen',
+        'DE-ST' => 'Sachsen-Anhalt',
+        'DE-SH' => 'Schleswig-Holstein',
+        'DE-TH' => 'Thüringen',
+        'OTHER' => 'Andere Region / anderes Land',
+    ];
 }
 
-function mosaicFormatMonthYear(int $timestamp): string
+function stavoStartSession(): void
+{
+    stavoSendSecurityHeaders();
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path' => '/',
+            'httponly' => true,
+            'samesite' => 'Lax',
+            'secure' => $isHttps,
+        ]);
+        session_start();
+    }
+
+    foreach ([
+        'stavo_db_user' => 'mosaic_db_user',
+        'stavo_teacher_user' => 'mosaic_teacher_user',
+        'stavo_teacher_role' => 'mosaic_teacher_role',
+        'stavo_hub_user' => 'mosaic_hub_user',
+        'stavo_hub_role' => 'mosaic_hub_role',
+        'stavo_sp_user' => 'mosaic_sp_user',
+        'stavo_sp_role' => 'mosaic_sp_role',
+        'stavo_a11y' => 'mosaic_a11y',
+    ] as $currentKey => $legacyKey) {
+        if (!array_key_exists($currentKey, $_SESSION) && array_key_exists($legacyKey, $_SESSION)) {
+            $_SESSION[$currentKey] = $_SESSION[$legacyKey];
+        }
+        unset($_SESSION[$legacyKey]);
+    }
+}
+
+function stavoFormatMonthYear(int $timestamp): string
 {
     if (class_exists('IntlDateFormatter')) {
         $fmt = new IntlDateFormatter(
@@ -63,12 +101,20 @@ function mosaicFormatMonthYear(int $timestamp): string
     return ($months[$m] ?? date('F', $timestamp)) . ' ' . $y;
 }
 
-function mosaicLoadConfig(): ?array
+function stavoLoadConfig(): ?array
 {
-    $envHost = getenv('MOSAIC_DB_HOST');
-    $envName = getenv('MOSAIC_DB_NAME');
-    $envUser = getenv('MOSAIC_DB_USER');
-    $envPass = getenv('MOSAIC_DB_PASS');
+    $readEnvironmentValue = static function (string $name): string|false {
+        $value = getenv($name);
+        if (is_string($value) && $value !== '') {
+            return $value;
+        }
+        $legacyValue = getenv('MOSAIC_' . substr($name, strlen('STAVO_')));
+        return is_string($legacyValue) ? $legacyValue : false;
+    };
+    $envHost = $readEnvironmentValue('STAVO_DB_HOST');
+    $envName = $readEnvironmentValue('STAVO_DB_NAME');
+    $envUser = $readEnvironmentValue('STAVO_DB_USER');
+    $envPass = $readEnvironmentValue('STAVO_DB_PASS');
 
     if (
         is_string($envHost) && $envHost !== '' &&
@@ -83,11 +129,11 @@ function mosaicLoadConfig(): ?array
         ];
     }
 
-    if (is_file(MOSAIC_CONFIG_FILE) && is_readable(MOSAIC_CONFIG_FILE)) {
+    if (is_file(STAVO_CONFIG_FILE) && is_readable(STAVO_CONFIG_FILE)) {
         if (function_exists('opcache_invalidate')) {
-            @opcache_invalidate(MOSAIC_CONFIG_FILE, true);
+            @opcache_invalidate(STAVO_CONFIG_FILE, true);
         }
-        $cfg = require MOSAIC_CONFIG_FILE;
+        $cfg = require STAVO_CONFIG_FILE;
         if (is_array($cfg) && !empty($cfg['host']) && !empty($cfg['name']) && !empty($cfg['user'])) {
             return [
                 'host' => (string) $cfg['host'],
@@ -101,14 +147,14 @@ function mosaicLoadConfig(): ?array
     return null;
 }
 
-function mosaicSaveConfig(array $cfg): void
+function stavoSaveConfig(array $cfg): void
 {
-    if (!is_dir(MOSAIC_DATA_DIR) && !@mkdir(MOSAIC_DATA_DIR, 0770, true) && !is_dir(MOSAIC_DATA_DIR)) {
+    if (!is_dir(STAVO_DATA_DIR) && !@mkdir(STAVO_DATA_DIR, 0770, true) && !is_dir(STAVO_DATA_DIR)) {
         throw new RuntimeException('Verzeichnis data/ konnte nicht angelegt werden.');
     }
-    @chmod(MOSAIC_DATA_DIR, 0770);
+    @chmod(STAVO_DATA_DIR, 0770);
 
-    if (!is_writable(MOSAIC_DATA_DIR)) {
+    if (!is_writable(STAVO_DATA_DIR)) {
         throw new RuntimeException('Verzeichnis data/ ist für den PHP-Prozess nicht beschreibbar.');
     }
 
@@ -120,7 +166,7 @@ function mosaicSaveConfig(array $cfg): void
     ], true);
 
     $php = "<?php\ndeclare(strict_types=1);\n\nreturn " . $export . ";\n";
-    $tmpFile = MOSAIC_CONFIG_FILE . '.tmp.' . bin2hex(random_bytes(4));
+    $tmpFile = STAVO_CONFIG_FILE . '.tmp.' . bin2hex(random_bytes(4));
 
     if (@file_put_contents($tmpFile, $php, LOCK_EX) === false) {
         throw new RuntimeException('Konfigurationsdatei data/config.php konnte nicht geschrieben werden.');
@@ -128,25 +174,25 @@ function mosaicSaveConfig(array $cfg): void
 
     @chmod($tmpFile, 0660);
 
-    if (!@rename($tmpFile, MOSAIC_CONFIG_FILE)) {
+    if (!@rename($tmpFile, STAVO_CONFIG_FILE)) {
         @unlink($tmpFile);
-        if (@file_put_contents(MOSAIC_CONFIG_FILE, $php, LOCK_EX) === false) {
+        if (@file_put_contents(STAVO_CONFIG_FILE, $php, LOCK_EX) === false) {
             throw new RuntimeException('Konfigurationsdatei data/config.php konnte nicht finalisiert werden.');
         }
     }
 
-    @chmod(MOSAIC_CONFIG_FILE, 0660);
+    @chmod(STAVO_CONFIG_FILE, 0660);
 
     if (function_exists('opcache_invalidate')) {
-        @opcache_invalidate(MOSAIC_CONFIG_FILE, true);
+        @opcache_invalidate(STAVO_CONFIG_FILE, true);
     }
 
-    if (mosaicLoadConfig() === null) {
+    if (stavoLoadConfig() === null) {
         throw new RuntimeException('Konfigurationsdatei data/config.php wurde geschrieben, ist aber nicht lesbar.');
     }
 }
 
-function mosaicCreatePdo(array $cfg, bool $includeDbName = true): PDO
+function stavoCreatePdo(array $cfg, bool $includeDbName = true): PDO
 {
     $host = trim((string) ($cfg['host'] ?? ''));
     $port = null;
@@ -174,46 +220,46 @@ function mosaicCreatePdo(array $cfg, bool $includeDbName = true): PDO
     ]);
 }
 
-function mosaicDb(): PDO
+function stavoDb(): PDO
 {
     static $pdo = null;
     if ($pdo instanceof PDO) {
         return $pdo;
     }
 
-    $cfg = mosaicLoadConfig();
+    $cfg = stavoLoadConfig();
     if ($cfg === null) {
         throw new RuntimeException('Datenbank ist noch nicht konfiguriert.');
     }
 
-    $pdo = mosaicCreatePdo($cfg, true);
+    $pdo = stavoCreatePdo($cfg, true);
     return $pdo;
 }
 
-function mosaicGetSchemaVersion(PDO $db): int
+function stavoGetSchemaVersion(PDO $db): int
 {
-    $stmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'schema_version' LIMIT 1");
+    $stmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'schema_version' LIMIT 1");
     $stmt->execute();
     $val = $stmt->fetchColumn();
     return is_string($val) && ctype_digit(trim($val)) ? (int) trim($val) : 0;
 }
 
-function mosaicSetSchemaVersion(PDO $db, int $version): void
+function stavoSetSchemaVersion(PDO $db, int $version): void
 {
     $stmt = $db->prepare(
-        "INSERT INTO `mosaic_meta` (`meta_key`, `meta_value`) VALUES ('schema_version', :v)
+        "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('schema_version', :v)
          ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
     );
     $stmt->execute([':v' => (string) $version]);
 }
 
-function mosaicGetSavedAppVersion(PDO $db): string
+function stavoGetSavedAppVersion(PDO $db): string
 {
-    $stmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'app_version' LIMIT 1");
+    $stmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'app_version' LIMIT 1");
     $stmt->execute();
     $val = $stmt->fetchColumn();
     if (!is_string($val) || trim($val) === '') {
-        return MOSAIC_APP_VERSION;
+        return STAVO_APP_VERSION;
     }
     $decoded = json_decode($val, true);
     if (is_array($decoded) && !empty($decoded['version'])) {
@@ -222,29 +268,29 @@ function mosaicGetSavedAppVersion(PDO $db): string
     return trim($val, "\" \t\n\r");
 }
 
-function mosaicSyncAppVersion(PDO $db, string $version = MOSAIC_APP_VERSION): string
+function stavoSyncAppVersion(PDO $db, string $version = STAVO_APP_VERSION): string
 {
-    $ver = trim($version) !== '' ? trim($version) : MOSAIC_APP_VERSION;
+    $ver = trim($version) !== '' ? trim($version) : STAVO_APP_VERSION;
     $payload = json_encode([
         'version' => $ver,
-        'schema_version' => MOSAIC_LATEST_SCHEMA_VERSION,
+        'schema_version' => STAVO_LATEST_SCHEMA_VERSION,
         'updated_at' => date('c'),
     ], JSON_UNESCAPED_UNICODE);
 
     $stmt = $db->prepare(
-        "INSERT INTO `mosaic_meta` (`meta_key`, `meta_value`) VALUES ('app_version', :v)
+        "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('app_version', :v)
          ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
     );
     $stmt->execute([':v' => $payload !== false ? $payload : $ver]);
 
-    $sStmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+    $sStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
     $sStmt->execute();
     $rawSettings = $sStmt->fetchColumn();
     if (is_string($rawSettings) && $rawSettings !== '') {
         $dec = json_decode($rawSettings, true);
         if (is_array($dec) && (($dec['app_version'] ?? '') !== $ver)) {
             $dec['app_version'] = $ver;
-            $uStmt = $db->prepare("UPDATE `mosaic_meta` SET `meta_value` = :v WHERE `meta_key` = 'settings'");
+            $uStmt = $db->prepare("UPDATE `stavo_meta` SET `meta_value` = :v WHERE `meta_key` = 'settings'");
             $uStmt->execute([':v' => json_encode($dec, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) ?: $rawSettings]);
         }
     }
@@ -252,47 +298,47 @@ function mosaicSyncAppVersion(PDO $db, string $version = MOSAIC_APP_VERSION): st
     return $ver;
 }
 
-function mosaicGetDataFingerprint(PDO $db): string
+function stavoGetDataFingerprint(PDO $db): string
 {
     $primaryKeys = [
-        'mosaic_appointments' => ['id'],
-        'mosaic_audit_logs' => ['id'],
-        'mosaic_blocks' => ['id'],
-        'mosaic_break_duty' => ['id'],
-        'mosaic_classbook_entries' => ['id'],
-        'mosaic_classes' => ['id'],
-        'mosaic_event_registrations' => ['id'],
-        'mosaic_events' => ['id'],
-        'mosaic_emergency_incidents' => ['id'],
-        'mosaic_emergency_plans' => ['id'],
-        'mosaic_emergency_updates' => ['id'],
-        'mosaic_access_groups' => ['id'],
-        'mosaic_group_members' => ['group_id', 'user_id'],
-        'mosaic_group_permissions' => ['group_id', 'perm_key'],
-        'mosaic_group_workspace_items' => ['id'],
-        'mosaic_messages' => ['id'],
-        'mosaic_meta' => ['meta_key'],
-        'mosaic_notifications' => ['id'],
-        'mosaic_parent_students' => ['id'],
-        'mosaic_permissions' => ['perm_key'],
-        'mosaic_period_times' => ['period_number'],
-        'mosaic_resources' => ['id'],
-        'mosaic_role_permissions' => ['role', 'perm_key'],
-        'mosaic_room_bookings' => ['id'],
-        'mosaic_rooms' => ['id'],
-        'mosaic_slides' => ['id'],
-        'mosaic_students' => ['id'],
-        'mosaic_support_requests' => ['id'],
-        'mosaic_substitutions' => ['id'],
-        'mosaic_teacher_absences' => ['id'],
-        'mosaic_task_comments' => ['id'],
-        'mosaic_tasks' => ['id'],
-        'mosaic_timetable_entries' => ['id'],
-        'mosaic_user_permissions' => ['user_id', 'perm_key'],
-        'mosaic_users' => ['id'],
+        'stavo_appointments' => ['id'],
+        'stavo_audit_logs' => ['id'],
+        'stavo_blocks' => ['id'],
+        'stavo_break_duty' => ['id'],
+        'stavo_classbook_entries' => ['id'],
+        'stavo_classes' => ['id'],
+        'stavo_event_registrations' => ['id'],
+        'stavo_events' => ['id'],
+        'stavo_emergency_incidents' => ['id'],
+        'stavo_emergency_plans' => ['id'],
+        'stavo_emergency_updates' => ['id'],
+        'stavo_access_groups' => ['id'],
+        'stavo_group_members' => ['group_id', 'user_id'],
+        'stavo_group_permissions' => ['group_id', 'perm_key'],
+        'stavo_group_workspace_items' => ['id'],
+        'stavo_messages' => ['id'],
+        'stavo_meta' => ['meta_key'],
+        'stavo_notifications' => ['id'],
+        'stavo_parent_students' => ['id'],
+        'stavo_permissions' => ['perm_key'],
+        'stavo_period_times' => ['period_number'],
+        'stavo_resources' => ['id'],
+        'stavo_role_permissions' => ['role', 'perm_key'],
+        'stavo_room_bookings' => ['id'],
+        'stavo_rooms' => ['id'],
+        'stavo_slides' => ['id'],
+        'stavo_students' => ['id'],
+        'stavo_support_requests' => ['id'],
+        'stavo_substitutions' => ['id'],
+        'stavo_teacher_absences' => ['id'],
+        'stavo_task_comments' => ['id'],
+        'stavo_tasks' => ['id'],
+        'stavo_timetable_entries' => ['id'],
+        'stavo_user_permissions' => ['user_id', 'perm_key'],
+        'stavo_users' => ['id'],
     ];
     $hash = hash_init('sha256');
-    hash_update($hash, MOSAIC_APP_VERSION . '|' . mosaicGetSchemaVersion($db));
+    hash_update($hash, STAVO_APP_VERSION . '|' . stavoGetSchemaVersion($db));
 
     foreach ($primaryKeys as $table => $keys) {
         hash_update($hash, '|' . $table . '|');
@@ -302,7 +348,7 @@ function mosaicGetDataFingerprint(PDO $db): string
             },
             $keys
         ));
-        $where = $table === 'mosaic_meta' ? " WHERE `meta_key` != 'app_version'" : '';
+        $where = $table === 'stavo_meta' ? " WHERE `meta_key` != 'app_version'" : '';
         $stmt = $db->query('SELECT * FROM `' . $table . '`' . $where . ' ORDER BY ' . $orderBy);
         while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
             $encoded = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
@@ -316,9 +362,9 @@ function mosaicGetDataFingerprint(PDO $db): string
     return hash_final($hash);
 }
 
-function mosaicRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $intervalMs = 15000, bool $autoReload = true): string
+function stavoRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $intervalMs = 15000, bool $autoReload = true): string
 {
-    $verEsc = htmlspecialchars(MOSAIC_APP_VERSION, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $verEsc = htmlspecialchars(STAVO_APP_VERSION, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $urlJson = json_encode($pollUrl, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG);
     $ms = max(5000, min(120000, $intervalMs));
     $reloadBool = $autoReload ? 'true' : 'false';
@@ -357,13 +403,13 @@ function mosaicRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $inter
 
       if (fp !== lastFingerprint || srvVer !== CLIENT_VERSION) {
         lastFingerprint = fp;
-        window.dispatchEvent(new CustomEvent('mosaic:data-updated', { detail: data }));
+        window.dispatchEvent(new CustomEvent('stavo:data-updated', { detail: data }));
         if (AUTO_RELOAD || forceReloadIfChanged) {
           window.location.reload();
         }
       }
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('mosaic:sync-error'));
+      window.dispatchEvent(new CustomEvent('stavo:sync-error'));
     } finally {
       syncing = false;
     }
@@ -384,7 +430,7 @@ function mosaicRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $inter
 HTML;
 }
 
-function mosaicHasColumn(PDO $db, string $table, string $column): bool
+function stavoHasColumn(PDO $db, string $table, string $column): bool
 {
     $stmt = $db->prepare(
         "SELECT COUNT(*) FROM `information_schema`.`COLUMNS`
@@ -394,13 +440,86 @@ function mosaicHasColumn(PDO $db, string $table, string $column): bool
     return (int) $stmt->fetchColumn() > 0;
 }
 
-function runMosaicMigrations(PDO $db): void
+function stavoUpgradeLegacyTableNames(PDO $db): void
 {
-    $current = mosaicGetSchemaVersion($db);
+    $legacyTables = [
+        'mosaic_access_groups' => 'stavo_access_groups',
+        'mosaic_appointments' => 'stavo_appointments',
+        'mosaic_audit_logs' => 'stavo_audit_logs',
+        'mosaic_blocks' => 'stavo_blocks',
+        'mosaic_break_duty' => 'stavo_break_duty',
+        'mosaic_classbook_entries' => 'stavo_classbook_entries',
+        'mosaic_classes' => 'stavo_classes',
+        'mosaic_emergency_incidents' => 'stavo_emergency_incidents',
+        'mosaic_emergency_plans' => 'stavo_emergency_plans',
+        'mosaic_emergency_updates' => 'stavo_emergency_updates',
+        'mosaic_event_registrations' => 'stavo_event_registrations',
+        'mosaic_events' => 'stavo_events',
+        'mosaic_group_members' => 'stavo_group_members',
+        'mosaic_group_permissions' => 'stavo_group_permissions',
+        'mosaic_group_workspace_items' => 'stavo_group_workspace_items',
+        'mosaic_messages' => 'stavo_messages',
+        'mosaic_meta' => 'stavo_meta',
+        'mosaic_notifications' => 'stavo_notifications',
+        'mosaic_parent_students' => 'stavo_parent_students',
+        'mosaic_period_times' => 'stavo_period_times',
+        'mosaic_permissions' => 'stavo_permissions',
+        'mosaic_resources' => 'stavo_resources',
+        'mosaic_role_permissions' => 'stavo_role_permissions',
+        'mosaic_room_bookings' => 'stavo_room_bookings',
+        'mosaic_rooms' => 'stavo_rooms',
+        'mosaic_slides' => 'stavo_slides',
+        'mosaic_students' => 'stavo_students',
+        'mosaic_substitutions' => 'stavo_substitutions',
+        'mosaic_support_requests' => 'stavo_support_requests',
+        'mosaic_task_comments' => 'stavo_task_comments',
+        'mosaic_tasks' => 'stavo_tasks',
+        'mosaic_teacher_absences' => 'stavo_teacher_absences',
+        'mosaic_timetable_entries' => 'stavo_timetable_entries',
+        'mosaic_user_permissions' => 'stavo_user_permissions',
+        'mosaic_users' => 'stavo_users',
+    ];
+    $existingTables = array_fill_keys(
+        $db->query(
+            "SELECT `TABLE_NAME` FROM `information_schema`.`TABLES` WHERE `TABLE_SCHEMA` = DATABASE()"
+        )->fetchAll(PDO::FETCH_COLUMN),
+        true
+    );
+    $renames = [];
+    foreach ($legacyTables as $legacyName => $newName) {
+        $hasLegacyTable = isset($existingTables[$legacyName]);
+        $hasNewTable = isset($existingTables[$newName]);
+        if ($hasLegacyTable && $hasNewTable) {
+            throw new RuntimeException(
+                'Sowohl die alte als auch die neue Tabelle "' . $legacyName . '" / "' . $newName
+                . '" existiert. Bitte Datenbank sichern und die Tabellen vor dem Update manuell zusammenführen.'
+            );
+        }
+        if ($hasLegacyTable) {
+            $renames[] = '`' . $legacyName . '` TO `' . $newName . '`';
+        }
+    }
+
+    if ($renames !== []) {
+        $db->exec('RENAME TABLE ' . implode(', ', $renames));
+    }
+}
+
+function runStavoMigrations(PDO $db): void
+{
+    stavoUpgradeLegacyTableNames($db);
+    $db->exec(
+        "CREATE TABLE IF NOT EXISTS `stavo_meta` (
+          `meta_key` VARCHAR(64) NOT NULL,
+          `meta_value` LONGTEXT NOT NULL,
+          PRIMARY KEY (`meta_key`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    $current = stavoGetSchemaVersion($db);
 
     if ($current < 1) {
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_users` (
+            "CREATE TABLE IF NOT EXISTS `stavo_users` (
               `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
               `username` VARCHAR(64) NOT NULL,
               `password_hash` VARCHAR(255) NOT NULL,
@@ -413,7 +532,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_events` (
+            "CREATE TABLE IF NOT EXISTS `stavo_events` (
               `id` VARCHAR(40) NOT NULL,
               `title` VARCHAR(200) NOT NULL,
               `event_date` DATE NOT NULL,
@@ -428,7 +547,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_blocks` (
+            "CREATE TABLE IF NOT EXISTS `stavo_blocks` (
               `id` VARCHAR(40) NOT NULL,
               `sort_order` INT NOT NULL DEFAULT 0,
               `block_type` VARCHAR(20) NOT NULL DEFAULT 'text',
@@ -443,20 +562,20 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_meta` (
+            "CREATE TABLE IF NOT EXISTS `stavo_meta` (
               `meta_key` VARCHAR(64) NOT NULL,
               `meta_value` LONGTEXT NOT NULL,
               PRIMARY KEY (`meta_key`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
-        mosaicSetSchemaVersion($db, 1);
+        stavoSetSchemaVersion($db, 1);
         $current = 1;
     }
 
     if ($current < 2) {
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_break_duty` (
+            "CREATE TABLE IF NOT EXISTS `stavo_break_duty` (
               `id` VARCHAR(40) NOT NULL,
               `duty_date` DATE NOT NULL,
               `break_slot` VARCHAR(60) NOT NULL DEFAULT '1. Pause',
@@ -470,7 +589,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_slides` (
+            "CREATE TABLE IF NOT EXISTS `stavo_slides` (
               `id` VARCHAR(40) NOT NULL,
               `sort_order` INT NOT NULL DEFAULT 0,
               `title` VARCHAR(200) NOT NULL,
@@ -485,10 +604,10 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
-        $slideCount = (int) $db->query("SELECT COUNT(*) FROM `mosaic_slides`")->fetchColumn();
+        $slideCount = (int) $db->query("SELECT COUNT(*) FROM `stavo_slides`")->fetchColumn();
         if ($slideCount === 0) {
             $sStmt = $db->prepare(
-                "INSERT INTO `mosaic_slides` (`id`, `sort_order`, `title`, `badge`, `body`, `image_url`, `duration_sec`, `audience`, `visible`)
+                "INSERT INTO `stavo_slides` (`id`, `sort_order`, `title`, `badge`, `body`, `image_url`, `duration_sec`, `audience`, `visible`)
                  VALUES (:id, :ord, :title, :badge, :body, :img, :dur, :aud, 1)"
             );
             $sStmt->execute([
@@ -513,13 +632,13 @@ function runMosaicMigrations(PDO $db): void
             ]);
         }
 
-        mosaicSetSchemaVersion($db, 2);
+        stavoSetSchemaVersion($db, 2);
         $current = 2;
     }
 
     if ($current < 3) {
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_students` (
+            "CREATE TABLE IF NOT EXISTS `stavo_students` (
               `id` VARCHAR(40) NOT NULL,
               `username` VARCHAR(64) DEFAULT NULL,
               `first_name` VARCHAR(80) NOT NULL DEFAULT '',
@@ -537,7 +656,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_parent_students` (
+            "CREATE TABLE IF NOT EXISTS `stavo_parent_students` (
               `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
               `parent_username` VARCHAR(64) NOT NULL,
               `student_id` VARCHAR(40) NOT NULL,
@@ -549,7 +668,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_classbook_entries` (
+            "CREATE TABLE IF NOT EXISTS `stavo_classbook_entries` (
               `id` VARCHAR(40) NOT NULL,
               `entry_date` DATE NOT NULL,
               `slot_label` VARCHAR(60) NOT NULL DEFAULT '1. Pause',
@@ -571,13 +690,13 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
-        mosaicSetSchemaVersion($db, 3);
+        stavoSetSchemaVersion($db, 3);
         $current = 3;
     }
 
     if ($current < 4) {
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_permissions` (
+            "CREATE TABLE IF NOT EXISTS `stavo_permissions` (
               `perm_key` VARCHAR(80) NOT NULL,
               `description` VARCHAR(200) NOT NULL DEFAULT '',
               PRIMARY KEY (`perm_key`)
@@ -585,7 +704,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_role_permissions` (
+            "CREATE TABLE IF NOT EXISTS `stavo_role_permissions` (
               `role` VARCHAR(32) NOT NULL,
               `perm_key` VARCHAR(80) NOT NULL,
               PRIMARY KEY (`role`, `perm_key`)
@@ -593,7 +712,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_user_permissions` (
+            "CREATE TABLE IF NOT EXISTS `stavo_user_permissions` (
               `user_id` INT UNSIGNED NOT NULL,
               `perm_key` VARCHAR(80) NOT NULL,
               `allowed` TINYINT(1) NOT NULL DEFAULT 1,
@@ -602,7 +721,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_audit_logs` (
+            "CREATE TABLE IF NOT EXISTS `stavo_audit_logs` (
               `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
               `actor_user` VARCHAR(64) NOT NULL DEFAULT '',
               `action_key` VARCHAR(80) NOT NULL,
@@ -616,7 +735,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_notifications` (
+            "CREATE TABLE IF NOT EXISTS `stavo_notifications` (
               `id` VARCHAR(40) NOT NULL,
               `recipient_user` VARCHAR(64) NOT NULL,
               `title` VARCHAR(180) NOT NULL,
@@ -630,7 +749,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_messages` (
+            "CREATE TABLE IF NOT EXISTS `stavo_messages` (
               `id` VARCHAR(40) NOT NULL,
               `sender_user` VARCHAR(64) NOT NULL,
               `recipient_user` VARCHAR(64) NOT NULL,
@@ -644,7 +763,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_tasks` (
+            "CREATE TABLE IF NOT EXISTS `stavo_tasks` (
               `id` VARCHAR(40) NOT NULL,
               `title` VARCHAR(200) NOT NULL,
               `project_area` VARCHAR(80) NOT NULL DEFAULT 'Schule',
@@ -660,7 +779,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_task_comments` (
+            "CREATE TABLE IF NOT EXISTS `stavo_task_comments` (
               `id` VARCHAR(40) NOT NULL,
               `task_id` VARCHAR(40) NOT NULL,
               `author_user` VARCHAR(64) NOT NULL,
@@ -672,7 +791,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_resources` (
+            "CREATE TABLE IF NOT EXISTS `stavo_resources` (
               `id` VARCHAR(40) NOT NULL,
               `category` VARCHAR(80) NOT NULL DEFAULT 'Allgemein',
               `title` VARCHAR(200) NOT NULL,
@@ -687,7 +806,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_rooms` (
+            "CREATE TABLE IF NOT EXISTS `stavo_rooms` (
               `id` VARCHAR(40) NOT NULL,
               `name` VARCHAR(120) NOT NULL,
               `location` VARCHAR(120) NOT NULL DEFAULT '',
@@ -699,7 +818,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_room_bookings` (
+            "CREATE TABLE IF NOT EXISTS `stavo_room_bookings` (
               `id` VARCHAR(40) NOT NULL,
               `room_id` VARCHAR(40) NOT NULL,
               `booking_date` DATE NOT NULL,
@@ -713,7 +832,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_event_registrations` (
+            "CREATE TABLE IF NOT EXISTS `stavo_event_registrations` (
               `id` VARCHAR(40) NOT NULL,
               `event_id` VARCHAR(40) NOT NULL,
               `participant_label` VARCHAR(140) NOT NULL,
@@ -726,7 +845,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_support_requests` (
+            "CREATE TABLE IF NOT EXISTS `stavo_support_requests` (
               `id` VARCHAR(40) NOT NULL,
               `requester_user` VARCHAR(64) DEFAULT NULL,
               `is_anonymous` TINYINT(1) NOT NULL DEFAULT 0,
@@ -742,7 +861,7 @@ function runMosaicMigrations(PDO $db): void
         );
 
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_appointments` (
+            "CREATE TABLE IF NOT EXISTS `stavo_appointments` (
               `id` VARCHAR(40) NOT NULL,
               `request_id` VARCHAR(40) DEFAULT NULL,
               `counselor_user` VARCHAR(64) NOT NULL,
@@ -776,7 +895,7 @@ function runMosaicMigrations(PDO $db): void
             ['audit.view', 'Audit-Protokoll einsehen'],
         ];
         $pStmt = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_permissions` (`perm_key`, `description`) VALUES (:k, :d)"
+            "INSERT IGNORE INTO `stavo_permissions` (`perm_key`, `description`) VALUES (:k, :d)"
         );
         foreach ($perms as [$pk, $pd]) {
             $pStmt->execute([':k' => $pk, ':d' => $pd]);
@@ -790,7 +909,7 @@ function runMosaicMigrations(PDO $db): void
             'parent' => ['calendar.view', 'classbook.view'],
         ];
         $rpStmt = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_role_permissions` (`role`, `perm_key`) VALUES (:r, :k)"
+            "INSERT IGNORE INTO `stavo_role_permissions` (`role`, `perm_key`) VALUES (:r, :k)"
         );
         foreach ($rolePerms as $rName => $rList) {
             foreach ($rList as $pk) {
@@ -798,13 +917,13 @@ function runMosaicMigrations(PDO $db): void
             }
         }
 
-        mosaicSetSchemaVersion($db, 4);
+        stavoSetSchemaVersion($db, 4);
         $current = 4;
     }
 
     if ($current < 5) {
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_classes` (
+            "CREATE TABLE IF NOT EXISTS `stavo_classes` (
               `id` VARCHAR(40) NOT NULL,
               `class_name` VARCHAR(60) NOT NULL,
               `grade_label` VARCHAR(40) NOT NULL DEFAULT '',
@@ -818,19 +937,19 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
-        if (!mosaicHasColumn($db, 'mosaic_students', 'first_name')) {
-            $db->exec("ALTER TABLE `mosaic_students` ADD COLUMN `first_name` VARCHAR(80) NOT NULL DEFAULT '' AFTER `username`");
+        if (!stavoHasColumn($db, 'stavo_students', 'first_name')) {
+            $db->exec("ALTER TABLE `stavo_students` ADD COLUMN `first_name` VARCHAR(80) NOT NULL DEFAULT '' AFTER `username`");
         }
-        if (!mosaicHasColumn($db, 'mosaic_students', 'last_name')) {
-            $db->exec("ALTER TABLE `mosaic_students` ADD COLUMN `last_name` VARCHAR(80) NOT NULL DEFAULT '' AFTER `first_name`");
+        if (!stavoHasColumn($db, 'stavo_students', 'last_name')) {
+            $db->exec("ALTER TABLE `stavo_students` ADD COLUMN `last_name` VARCHAR(80) NOT NULL DEFAULT '' AFTER `first_name`");
         }
-        if (!mosaicHasColumn($db, 'mosaic_classbook_entries', 'student_ids_json')) {
-            $db->exec("ALTER TABLE `mosaic_classbook_entries` ADD COLUMN `student_ids_json` LONGTEXT NOT NULL AFTER `attendees_json`");
+        if (!stavoHasColumn($db, 'stavo_classbook_entries', 'student_ids_json')) {
+            $db->exec("ALTER TABLE `stavo_classbook_entries` ADD COLUMN `student_ids_json` LONGTEXT NOT NULL AFTER `attendees_json`");
         }
 
-        $existingStudents = $db->query("SELECT `id`, `first_name`, `last_name`, `display_name` FROM `mosaic_students`")->fetchAll();
+        $existingStudents = $db->query("SELECT `id`, `first_name`, `last_name`, `display_name` FROM `stavo_students`")->fetchAll();
         $updStudent = $db->prepare(
-            "UPDATE `mosaic_students` SET `first_name` = :fn, `last_name` = :ln, `display_name` = :dn WHERE `id` = :id"
+            "UPDATE `stavo_students` SET `first_name` = :fn, `last_name` = :ln, `display_name` = :dn WHERE `id` = :id"
         );
         foreach ($existingStudents as $st) {
             $fn = trim((string) ($st['first_name'] ?? ''));
@@ -850,9 +969,9 @@ function runMosaicMigrations(PDO $db): void
             ]);
         }
 
-        $existingClasses = $db->query("SELECT DISTINCT TRIM(`class_label`) AS c FROM `mosaic_students` WHERE TRIM(`class_label`) != ''")->fetchAll();
+        $existingClasses = $db->query("SELECT DISTINCT TRIM(`class_label`) AS c FROM `stavo_students` WHERE TRIM(`class_label`) != ''")->fetchAll();
         $insClass = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_classes` (`id`, `class_name`, `grade_label`, `teacher_1`, `teacher_2`, `notes`, `sort_order`)
+            "INSERT IGNORE INTO `stavo_classes` (`id`, `class_name`, `grade_label`, `teacher_1`, `teacher_2`, `notes`, `sort_order`)
              VALUES (:id, :cname, :glabel, '', '', '', :ord)"
         );
         $ord = 1;
@@ -868,13 +987,13 @@ function runMosaicMigrations(PDO $db): void
             }
         }
 
-        mosaicSetSchemaVersion($db, 5);
+        stavoSetSchemaVersion($db, 5);
         $current = 5;
     }
 
     if ($current < 6) {
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_period_times` (
+            "CREATE TABLE IF NOT EXISTS `stavo_period_times` (
               `period_number` TINYINT UNSIGNED NOT NULL,
               `start_time` VARCHAR(5) NOT NULL DEFAULT '',
               `end_time` VARCHAR(5) NOT NULL DEFAULT '',
@@ -882,7 +1001,7 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_timetable_entries` (
+            "CREATE TABLE IF NOT EXISTS `stavo_timetable_entries` (
               `id` VARCHAR(40) NOT NULL,
               `class_name` VARCHAR(60) NOT NULL,
               `weekday` TINYINT UNSIGNED NOT NULL,
@@ -897,7 +1016,7 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_substitutions` (
+            "CREATE TABLE IF NOT EXISTS `stavo_substitutions` (
               `id` VARCHAR(40) NOT NULL,
               `substitute_date` DATE NOT NULL,
               `class_name` VARCHAR(60) NOT NULL,
@@ -916,31 +1035,31 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
         $periodStmt = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_period_times` (`period_number`, `start_time`, `end_time`)
+            "INSERT IGNORE INTO `stavo_period_times` (`period_number`, `start_time`, `end_time`)
              VALUES (:period, '', '')"
         );
         for ($period = 1; $period <= 9; $period++) {
             $periodStmt->execute([':period' => $period]);
         }
 
-        mosaicSetSchemaVersion($db, 6);
+        stavoSetSchemaVersion($db, 6);
         $current = 6;
     }
 
     if ($current < 7) {
-        if (!mosaicHasColumn($db, 'mosaic_timetable_entries', 'period_count')) {
-            $db->exec("ALTER TABLE `mosaic_timetable_entries` ADD COLUMN `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER `period_number`");
+        if (!stavoHasColumn($db, 'stavo_timetable_entries', 'period_count')) {
+            $db->exec("ALTER TABLE `stavo_timetable_entries` ADD COLUMN `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER `period_number`");
         }
-        if (!mosaicHasColumn($db, 'mosaic_substitutions', 'period_count')) {
-            $db->exec("ALTER TABLE `mosaic_substitutions` ADD COLUMN `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER `period_number`");
+        if (!stavoHasColumn($db, 'stavo_substitutions', 'period_count')) {
+            $db->exec("ALTER TABLE `stavo_substitutions` ADD COLUMN `period_count` TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER `period_number`");
         }
-        mosaicSetSchemaVersion($db, 7);
+        stavoSetSchemaVersion($db, 7);
         $current = 7;
     }
 
     if ($current < 8) {
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_emergency_incidents` (
+            "CREATE TABLE IF NOT EXISTS `stavo_emergency_incidents` (
               `id` VARCHAR(40) NOT NULL,
               `title` VARCHAR(160) NOT NULL,
               `status` VARCHAR(16) NOT NULL DEFAULT 'prepared',
@@ -957,7 +1076,7 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_emergency_updates` (
+            "CREATE TABLE IF NOT EXISTS `stavo_emergency_updates` (
               `id` VARCHAR(40) NOT NULL,
               `incident_id` VARCHAR(40) NOT NULL,
               `status` VARCHAR(16) NOT NULL,
@@ -969,18 +1088,19 @@ function runMosaicMigrations(PDO $db): void
               KEY `idx_emergency_update_incident` (`incident_id`, `created_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
-        mosaicSetSchemaVersion($db, 8);
+        stavoSetSchemaVersion($db, 8);
         $current = 8;
     }
 
     if ($current < 9) {
-        $db->exec("ALTER TABLE `mosaic_break_duty` ALTER COLUMN `room_or_area` SET DEFAULT 'Schulbereich'");
-        $db->exec("ALTER TABLE `mosaic_classbook_entries` ALTER COLUMN `group_or_class` SET DEFAULT 'Allgemein'");
-        $db->exec("ALTER TABLE `mosaic_classbook_entries` ALTER COLUMN `room_label` SET DEFAULT 'Schulbereich'");
-        $db->exec("ALTER TABLE `mosaic_tasks` ALTER COLUMN `project_area` SET DEFAULT 'Schule'");
+        $db->exec("ALTER TABLE `stavo_break_duty` ALTER COLUMN `room_or_area` SET DEFAULT 'Schulbereich'");
+        $db->exec("ALTER TABLE `stavo_classbook_entries` ALTER COLUMN `group_or_class` SET DEFAULT 'Allgemein'");
+        $db->exec("ALTER TABLE `stavo_classbook_entries` ALTER COLUMN `room_label` SET DEFAULT 'Schulbereich'");
+        $db->exec("ALTER TABLE `stavo_tasks` ALTER COLUMN `project_area` SET DEFAULT 'Schule'");
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_emergency_plans` (
+            "CREATE TABLE IF NOT EXISTS `stavo_emergency_plans` (
               `id` VARCHAR(40) NOT NULL,
+              `school_region` VARCHAR(12) NOT NULL DEFAULT '',
               `situation` VARCHAR(120) NOT NULL,
               `title` VARCHAR(160) NOT NULL,
               `official_source` VARCHAR(255) NOT NULL DEFAULT '',
@@ -998,17 +1118,17 @@ function runMosaicMigrations(PDO $db): void
               KEY `idx_emergency_plan_status` (`status`, `situation`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
-        if (!mosaicHasColumn($db, 'mosaic_emergency_incidents', 'plan_id')) {
-            $db->exec("ALTER TABLE `mosaic_emergency_incidents` ADD COLUMN `plan_id` VARCHAR(40) DEFAULT NULL AFTER `coordinator`");
-            $db->exec("ALTER TABLE `mosaic_emergency_incidents` ADD KEY `idx_emergency_incident_plan` (`plan_id`)");
+        if (!stavoHasColumn($db, 'stavo_emergency_incidents', 'plan_id')) {
+            $db->exec("ALTER TABLE `stavo_emergency_incidents` ADD COLUMN `plan_id` VARCHAR(40) DEFAULT NULL AFTER `coordinator`");
+            $db->exec("ALTER TABLE `stavo_emergency_incidents` ADD KEY `idx_emergency_incident_plan` (`plan_id`)");
         }
 
         $db->exec(
-            "INSERT IGNORE INTO `mosaic_permissions` (`perm_key`, `description`)
+            "INSERT IGNORE INTO `stavo_permissions` (`perm_key`, `description`)
              VALUES ('emergency.view', 'Freigegebene Notfallpläne und aktuelle Lageinformationen einsehen')"
         );
         $rolePermissionStmt = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_role_permissions` (`role`, `perm_key`) VALUES (:role, 'emergency.view')"
+            "INSERT IGNORE INTO `stavo_role_permissions` (`role`, `perm_key`) VALUES (:role, 'emergency.view')"
         );
         foreach (['editor', 'teacher'] as $role) {
             $rolePermissionStmt->execute([':role' => $role]);
@@ -1017,7 +1137,7 @@ function runMosaicMigrations(PDO $db): void
         $slideMigrations = [
             [
                 'id' => 'sld_welcome',
-                'old_title' => 'Willkommen im Mosaic Safe Space',
+                'old_title' => 'Willkommen im Stavo Safe Space',
                 'old_badge' => 'Safe Space',
                 'old_body' => 'Ruhe, offene Ohren und gemeinsame Aktionen an der Carl-Krämer-Realschule Hilchenbach.',
                 'old_image' => 'assets/mosaic-banner.png',
@@ -1039,7 +1159,7 @@ function runMosaicMigrations(PDO $db): void
             ],
         ];
         $updateSlide = $db->prepare(
-            "UPDATE `mosaic_slides`
+            "UPDATE `stavo_slides`
              SET `title` = :title, `badge` = :badge, `body` = :body, `image_url` = :image
              WHERE `id` = :id AND `title` = :old_title AND `badge` = :old_badge
                AND `body` = :old_body AND `image_url` = :old_image"
@@ -1059,7 +1179,7 @@ function runMosaicMigrations(PDO $db): void
         }
 
         $updateWelcomeBlock = $db->prepare(
-            "UPDATE `mosaic_blocks`
+            "UPDATE `stavo_blocks`
              SET `title` = :title, `subtitle` = :subtitle, `body` = :body
              WHERE `id` = 'blk_welcome' AND `title` = :old_title
                AND `subtitle` = :old_subtitle AND `body` = :old_body"
@@ -1068,7 +1188,7 @@ function runMosaicMigrations(PDO $db): void
             ':title' => 'Willkommen bei STAVO',
             ':subtitle' => 'Informationen rund um den Schulalltag',
             ':body' => "Hier bündelt die Schule aktuelle Informationen, Termine und digitale Angebote.\nSeitentitel, Inhalte und schulische Angaben lassen sich standortbezogen konfigurieren.",
-            ':old_title' => 'Willkommen im Mosaic',
+            ':old_title' => 'Willkommen im Stavo',
             ':old_subtitle' => 'Unser Safe Space an der Carl-Krämer-Realschule Hilchenbach',
             ':old_body' => "Ein geschützter Ort zum Durchatmen, Reden, Zuhören und Gemeinschaft erleben.\nAlle Gespräche bleiben vertraulich, respektvoll und wertschätzend.",
         ]);
@@ -1082,7 +1202,7 @@ function runMosaicMigrations(PDO $db): void
         ], JSON_UNESCAPED_UNICODE);
         if ($legacyOfferItems !== false && $schoolOfferItems !== false) {
             $updateOffersBlock = $db->prepare(
-                "UPDATE `mosaic_blocks`
+                "UPDATE `stavo_blocks`
                  SET `title` = :title, `subtitle` = :subtitle, `items_json` = :items
                  WHERE `id` = 'blk_offers' AND `title` = :old_title
                    AND `subtitle` = :old_subtitle AND `items_json` = :old_items"
@@ -1091,13 +1211,13 @@ function runMosaicMigrations(PDO $db): void
                 ':title' => 'Bereiche in STAVO',
                 ':subtitle' => 'Informationen und Werkzeuge für den Schulalltag',
                 ':items' => $schoolOfferItems,
-                ':old_title' => 'Was dich im Mosaic erwartet',
+                ':old_title' => 'Was dich im Stavo erwartet',
                 ':old_subtitle' => 'Angebote für Austausch, Ruhe und Miteinander',
                 ':old_items' => $legacyOfferItems,
             ]);
         }
 
-        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
         $settingsStmt->execute();
         $rawSettings = $settingsStmt->fetchColumn();
         if (is_string($rawSettings)) {
@@ -1105,7 +1225,7 @@ function runMosaicMigrations(PDO $db): void
             if (is_array($settings)) {
                 $legacyText = [
                     'site_title' => [
-                        'Mosaic – Safe Space',
+                        'Stavo – Safe Space',
                         'STAVO',
                     ],
                     'hero_eyebrow' => [
@@ -1117,15 +1237,15 @@ function runMosaicMigrations(PDO $db): void
                         'STAVO – dein Portal für die Schule',
                     ],
                     'hero_lead' => [
-                        'Im Mosaic findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.',
+                        'Im Stavo findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.',
                         'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
                     ],
                     'own_logo_label' => [
-                        'Mosaic',
+                        'Stavo',
                         'STAVO',
                     ],
                     'legal_note' => [
-                        'Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).',
+                        'Impressum & Datenschutz – Schulprojekt Stavo (Carl-Krämer-Realschule Hilchenbach).',
                         'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
                     ],
                 ];
@@ -1137,7 +1257,7 @@ function runMosaicMigrations(PDO $db): void
                     }
                 }
                 if ($settingsChanged) {
-                    $saveSettings = $db->prepare("UPDATE `mosaic_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'");
+                    $saveSettings = $db->prepare("UPDATE `stavo_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'");
                     $saveSettings->execute([
                         ':value' => json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
                     ]);
@@ -1145,24 +1265,24 @@ function runMosaicMigrations(PDO $db): void
             }
         }
 
-        mosaicSetSchemaVersion($db, 9);
+        stavoSetSchemaVersion($db, 9);
         $current = 9;
     }
 
     if ($current < 10) {
-        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
         $settingsStmt->execute();
         $rawSettings = $settingsStmt->fetchColumn();
         if (is_string($rawSettings)) {
             $settings = json_decode($rawSettings, true);
             if (is_array($settings)) {
                 $brandDefaults = [
-                    'site_title' => ['Schulportal', 'Mosaic – Safe Space'],
+                    'site_title' => ['Schulportal', 'Stavo – Safe Space'],
                     'hero_eyebrow' => ['Schulportal · Information · Organisation', 'Safe Space · Schule · Gemeinschaft'],
                     'hero_title' => ['Das digitale Schulportal', 'Ein geschützter Raum für dich im Schulalltag'],
-                    'hero_lead' => ['Im Mosaic findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.'],
-                    'own_logo_label' => ['Schulportal', 'Mosaic'],
-                    'legal_note' => ['Impressum & Datenschutz – Schulprojekt Mosaic (Carl-Krämer-Realschule Hilchenbach).'],
+                    'hero_lead' => ['Im Stavo findest du Ruhe, offene Ohren, vertraulichen Austausch und gemeinsame Aktionen – respektvoll und ohne Druck.'],
+                    'own_logo_label' => ['Schulportal', 'Stavo'],
+                    'legal_note' => ['Impressum & Datenschutz – Schulprojekt Stavo (Carl-Krämer-Realschule Hilchenbach).'],
                 ];
                 $settingsChanged = false;
                 foreach ($brandDefaults as $key => $legacyValues) {
@@ -1178,7 +1298,7 @@ function runMosaicMigrations(PDO $db): void
                     }
                 }
                 if ($settingsChanged) {
-                    $saveSettings = $db->prepare("UPDATE `mosaic_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'");
+                    $saveSettings = $db->prepare("UPDATE `stavo_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'");
                     $saveSettings->execute([
                         ':value' => json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
                     ]);
@@ -1187,7 +1307,7 @@ function runMosaicMigrations(PDO $db): void
         }
 
         $db->exec(
-            "UPDATE `mosaic_slides`
+            "UPDATE `stavo_slides`
              SET `title` = 'Willkommen bei STAVO', `image_url` = 'assets/STAVO Banner.png'
              WHERE `id` = 'sld_welcome'
                AND `title` = 'Willkommen im Schulportal'
@@ -1196,26 +1316,26 @@ function runMosaicMigrations(PDO $db): void
                AND `image_url` = ''"
         );
         $db->exec(
-            "UPDATE `mosaic_blocks`
+            "UPDATE `stavo_blocks`
              SET `title` = 'Willkommen bei STAVO'
              WHERE `id` = 'blk_welcome'
                AND `title` = 'Willkommen im Schulportal'
                AND `subtitle` = 'Informationen rund um den Schulalltag'"
         );
         $db->exec(
-            "UPDATE `mosaic_blocks`
+            "UPDATE `stavo_blocks`
              SET `title` = 'Bereiche in STAVO'
              WHERE `id` = 'blk_offers'
                AND `title` = 'Bereiche im Schulportal'
                AND `subtitle` = 'Informationen und Werkzeuge für den Schulalltag'"
         );
 
-        mosaicSetSchemaVersion($db, 10);
+        stavoSetSchemaVersion($db, 10);
         $current = 10;
     }
 
     if ($current < 11) {
-        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+        $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
         $settingsStmt->execute();
         $rawSettings = $settingsStmt->fetchColumn();
         if (is_string($rawSettings)) {
@@ -1282,7 +1402,7 @@ function runMosaicMigrations(PDO $db): void
                 }
 
                 if ($settingsChanged) {
-                    $saveSettings = $db->prepare("UPDATE `mosaic_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'");
+                    $saveSettings = $db->prepare("UPDATE `stavo_meta` SET `meta_value` = :value WHERE `meta_key` = 'settings'");
                     $saveSettings->execute([
                         ':value' => json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
                     ]);
@@ -1291,7 +1411,7 @@ function runMosaicMigrations(PDO $db): void
         }
 
         $db->exec(
-            "UPDATE `mosaic_slides`
+            "UPDATE `stavo_slides`
              SET `title` = 'Willkommen bei STAVO', `image_url` = 'assets/STAVO Banner.png'
              WHERE `id` = 'sld_welcome'
                AND `title` = 'Willkommen bei Stave'
@@ -1300,27 +1420,27 @@ function runMosaicMigrations(PDO $db): void
                AND `image_url` = ''"
         );
         $db->exec(
-            "UPDATE `mosaic_blocks`
+            "UPDATE `stavo_blocks`
              SET `title` = 'Willkommen bei STAVO'
              WHERE `id` = 'blk_welcome'
                AND `title` = 'Willkommen bei Stave'
                AND `subtitle` = 'Informationen rund um den Schulalltag'"
         );
         $db->exec(
-            "UPDATE `mosaic_blocks`
+            "UPDATE `stavo_blocks`
              SET `title` = 'Bereiche in STAVO'
              WHERE `id` = 'blk_offers'
                AND `title` = 'Bereiche in Stave'
                AND `subtitle` = 'Informationen und Werkzeuge für den Schulalltag'"
         );
 
-        mosaicSetSchemaVersion($db, 11);
+        stavoSetSchemaVersion($db, 11);
         $current = 11;
     }
 
     if ($current < 12) {
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_teacher_absences` (
+            "CREATE TABLE IF NOT EXISTS `stavo_teacher_absences` (
               `id` VARCHAR(40) NOT NULL,
               `absence_date` DATE NOT NULL,
               `teacher` VARCHAR(120) NOT NULL,
@@ -1335,13 +1455,13 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
-        mosaicSetSchemaVersion($db, 12);
+        stavoSetSchemaVersion($db, 12);
         $current = 12;
     }
 
     if ($current < 13) {
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_access_groups` (
+            "CREATE TABLE IF NOT EXISTS `stavo_access_groups` (
               `id` VARCHAR(40) NOT NULL,
               `group_key` VARCHAR(64) NOT NULL,
               `name` VARCHAR(120) NOT NULL,
@@ -1354,7 +1474,7 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_group_members` (
+            "CREATE TABLE IF NOT EXISTS `stavo_group_members` (
               `group_id` VARCHAR(40) NOT NULL,
               `user_id` INT UNSIGNED NOT NULL,
               `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1363,7 +1483,7 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_group_permissions` (
+            "CREATE TABLE IF NOT EXISTS `stavo_group_permissions` (
               `group_id` VARCHAR(40) NOT NULL,
               `perm_key` VARCHAR(80) NOT NULL,
               `allowed` TINYINT(1) NOT NULL DEFAULT 1,
@@ -1372,7 +1492,7 @@ function runMosaicMigrations(PDO $db): void
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
         $db->exec(
-            "CREATE TABLE IF NOT EXISTS `mosaic_group_workspace_items` (
+            "CREATE TABLE IF NOT EXISTS `stavo_group_workspace_items` (
               `id` VARCHAR(40) NOT NULL,
               `group_id` VARCHAR(40) NOT NULL,
               `item_type` VARCHAR(20) NOT NULL,
@@ -1407,7 +1527,7 @@ function runMosaicMigrations(PDO $db): void
             ['classbook.view_all', 'Alle Klassenbuch-Einträge im Team-Studio ansehen'],
         ];
         $permissionStmt = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_permissions` (`perm_key`, `description`) VALUES (:key, :description)"
+            "INSERT IGNORE INTO `stavo_permissions` (`perm_key`, `description`) VALUES (:key, :description)"
         );
         foreach ($newPermissions as [$key, $description]) {
             $permissionStmt->execute([':key' => $key, ':description' => $description]);
@@ -1428,7 +1548,7 @@ function runMosaicMigrations(PDO $db): void
             'parent' => ['hub.resources.view', 'requests.create'],
         ];
         $rolePermissionStmt = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_role_permissions` (`role`, `perm_key`) VALUES (:role, :perm_key)"
+            "INSERT IGNORE INTO `stavo_role_permissions` (`role`, `perm_key`) VALUES (:role, :perm_key)"
         );
         foreach ($additionalRolePermissions as $role => $permissions) {
             foreach ($permissions as $permission) {
@@ -1449,12 +1569,12 @@ function runMosaicMigrations(PDO $db): void
             ['grp_school_it', 'school_it', 'IT', 'IT-Verantwortliche der Schule', null],
         ];
         $groupStmt = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_access_groups` (`id`, `group_key`, `name`, `description`, `is_system`)
+            "INSERT IGNORE INTO `stavo_access_groups` (`id`, `group_key`, `name`, `description`, `is_system`)
              VALUES (:id, :group_key, :name, :description, 1)"
         );
         $membershipStmt = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_group_members` (`group_id`, `user_id`)
-             SELECT :group_id, `id` FROM `mosaic_users` WHERE `role` = :role"
+            "INSERT IGNORE INTO `stavo_group_members` (`group_id`, `user_id`)
+             SELECT :group_id, `id` FROM `stavo_users` WHERE `role` = :role"
         );
         foreach ($defaultGroups as [$id, $groupKey, $name, $description, $role]) {
             $groupStmt->execute([
@@ -1468,21 +1588,34 @@ function runMosaicMigrations(PDO $db): void
             }
         }
 
-        mosaicSetSchemaVersion($db, 13);
+        stavoSetSchemaVersion($db, 13);
         $current = 13;
     }
 
-    mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+    if ($current < 14) {
+        if (!stavoHasColumn($db, 'stavo_emergency_plans', 'school_region')) {
+            $db->exec("ALTER TABLE `stavo_emergency_plans` ADD COLUMN `school_region` VARCHAR(12) NOT NULL DEFAULT '' AFTER `id`");
+        }
+        stavoSetSchemaVersion($db, 14);
+        $current = 14;
+    }
+
+    if ($current < 15) {
+        stavoSetSchemaVersion($db, 15);
+        $current = 15;
+    }
+
+    stavoSyncAppVersion($db, STAVO_APP_VERSION);
 }
 
-function mosaicHasPermission(PDO $db, string $username, string $permKey): bool
+function stavoHasPermission(PDO $db, string $username, string $permKey): bool
 {
     $u = strtolower(trim($username));
     if ($u === '' || $permKey === '') {
         return false;
     }
 
-    $uStmt = $db->prepare("SELECT `id`, `role`, `active` FROM `mosaic_users` WHERE LOWER(`username`) = :u LIMIT 1");
+    $uStmt = $db->prepare("SELECT `id`, `role`, `active` FROM `stavo_users` WHERE LOWER(`username`) = :u LIMIT 1");
     $uStmt->execute([':u' => $u]);
     $userRow = $uStmt->fetch();
     if (!$userRow || (int) ($userRow['active'] ?? 0) !== 1) {
@@ -1492,7 +1625,7 @@ function mosaicHasPermission(PDO $db, string $username, string $permKey): bool
     $uid = (int) $userRow['id'];
     $role = strtolower((string) ($userRow['role'] ?? ''));
 
-    $upStmt = $db->prepare("SELECT `allowed` FROM `mosaic_user_permissions` WHERE `user_id` = :uid AND `perm_key` = :pk LIMIT 1");
+    $upStmt = $db->prepare("SELECT `allowed` FROM `stavo_user_permissions` WHERE `user_id` = :uid AND `perm_key` = :pk LIMIT 1");
     $upStmt->execute([':uid' => $uid, ':pk' => $permKey]);
     $override = $upStmt->fetchColumn();
     if ($override !== false) {
@@ -1505,8 +1638,8 @@ function mosaicHasPermission(PDO $db, string $username, string $permKey): bool
 
     $groupPermissionStmt = $db->prepare(
         "SELECT gp.`allowed`
-         FROM `mosaic_group_members` gm
-         INNER JOIN `mosaic_group_permissions` gp ON gp.`group_id` = gm.`group_id`
+         FROM `stavo_group_members` gm
+         INNER JOIN `stavo_group_permissions` gp ON gp.`group_id` = gm.`group_id`
          WHERE gm.`user_id` = :uid AND gp.`perm_key` = :pk"
     );
     $groupPermissionStmt->execute([':uid' => $uid, ':pk' => $permKey]);
@@ -1518,19 +1651,19 @@ function mosaicHasPermission(PDO $db, string $username, string $permKey): bool
         return true;
     }
 
-    $rpStmt = $db->prepare("SELECT 1 FROM `mosaic_role_permissions` WHERE `role` = :r AND `perm_key` = :pk LIMIT 1");
+    $rpStmt = $db->prepare("SELECT 1 FROM `stavo_role_permissions` WHERE `role` = :r AND `perm_key` = :pk LIMIT 1");
     $rpStmt->execute([':r' => $role, ':pk' => $permKey]);
     return (bool) $rpStmt->fetchColumn();
 }
 
-function mosaicHasGroupPermission(PDO $db, string $username, string $groupId, string $permKey): bool
+function stavoHasGroupPermission(PDO $db, string $username, string $groupId, string $permKey): bool
 {
     $u = strtolower(trim($username));
     if ($u === '' || $groupId === '' || $permKey === '') {
         return false;
     }
 
-    $userStmt = $db->prepare("SELECT `id`, `role`, `active` FROM `mosaic_users` WHERE LOWER(`username`) = :u LIMIT 1");
+    $userStmt = $db->prepare("SELECT `id`, `role`, `active` FROM `stavo_users` WHERE LOWER(`username`) = :u LIMIT 1");
     $userStmt->execute([':u' => $u]);
     $userRow = $userStmt->fetch();
     if (!$userRow || (int) ($userRow['active'] ?? 0) !== 1) {
@@ -1539,7 +1672,7 @@ function mosaicHasGroupPermission(PDO $db, string $username, string $groupId, st
 
     $userId = (int) $userRow['id'];
     $overrideStmt = $db->prepare(
-        "SELECT `allowed` FROM `mosaic_user_permissions` WHERE `user_id` = :uid AND `perm_key` = :pk LIMIT 1"
+        "SELECT `allowed` FROM `stavo_user_permissions` WHERE `user_id` = :uid AND `perm_key` = :pk LIMIT 1"
     );
     $overrideStmt->execute([':uid' => $userId, ':pk' => $permKey]);
     $override = $overrideStmt->fetchColumn();
@@ -1553,7 +1686,7 @@ function mosaicHasGroupPermission(PDO $db, string $username, string $groupId, st
     }
 
     $membershipStmt = $db->prepare(
-        "SELECT 1 FROM `mosaic_group_members` WHERE `group_id` = :group_id AND `user_id` = :user_id LIMIT 1"
+        "SELECT 1 FROM `stavo_group_members` WHERE `group_id` = :group_id AND `user_id` = :user_id LIMIT 1"
     );
     $membershipStmt->execute([':group_id' => $groupId, ':user_id' => $userId]);
     if (!$membershipStmt->fetchColumn()) {
@@ -1561,7 +1694,7 @@ function mosaicHasGroupPermission(PDO $db, string $username, string $groupId, st
     }
 
     $groupPermissionStmt = $db->prepare(
-        "SELECT `allowed` FROM `mosaic_group_permissions` WHERE `group_id` = :group_id AND `perm_key` = :pk LIMIT 1"
+        "SELECT `allowed` FROM `stavo_group_permissions` WHERE `group_id` = :group_id AND `perm_key` = :pk LIMIT 1"
     );
     $groupPermissionStmt->execute([':group_id' => $groupId, ':pk' => $permKey]);
     $groupPermission = $groupPermissionStmt->fetchColumn();
@@ -1570,13 +1703,13 @@ function mosaicHasGroupPermission(PDO $db, string $username, string $groupId, st
     }
 
     $rolePermissionStmt = $db->prepare(
-        "SELECT 1 FROM `mosaic_role_permissions` WHERE `role` = :role AND `perm_key` = :pk LIMIT 1"
+        "SELECT 1 FROM `stavo_role_permissions` WHERE `role` = :role AND `perm_key` = :pk LIMIT 1"
     );
     $rolePermissionStmt->execute([':role' => $role, ':pk' => $permKey]);
     return (bool) $rolePermissionStmt->fetchColumn();
 }
 
-function mosaicWriteAuditLog(
+function stavoWriteAuditLog(
     PDO $db,
     string $actorUser,
     string $actionKey,
@@ -1585,7 +1718,7 @@ function mosaicWriteAuditLog(
     string $details = ''
 ): void {
     $stmt = $db->prepare(
-        "INSERT INTO `mosaic_audit_logs` (`actor_user`, `action_key`, `target_type`, `target_id`, `details`)
+        "INSERT INTO `stavo_audit_logs` (`actor_user`, `action_key`, `target_type`, `target_id`, `details`)
          VALUES (:act, :key, :ttype, :tid, :det)"
     );
     $stmt->execute([
@@ -1597,7 +1730,7 @@ function mosaicWriteAuditLog(
     ]);
 }
 
-function mosaicNormalizeToken(string $val): string
+function stavoNormalizeToken(string $val): string
 {
     $s = mb_strtolower(trim($val), 'UTF-8');
     $s = str_replace(['ä', 'ö', 'ü', 'ß'], ['ae', 'oe', 'ue', 'ss'], $s);
@@ -1605,7 +1738,7 @@ function mosaicNormalizeToken(string $val): string
     return trim(preg_replace('/\s+/', ' ', $s) ?? $s);
 }
 
-function mosaicResolveStudentMentions(array $rawTokens, array $students): array
+function stavoResolveStudentMentions(array $rawTokens, array $students): array
 {
     $normStudents = [];
     foreach ($students as $st) {
@@ -1619,9 +1752,9 @@ function mosaicResolveStudentMentions(array $rawTokens, array $students): array
             $ln = trim($parts[1] ?? '');
         }
         $fullDisplay = trim($fn . ' ' . $ln) ?: $dn;
-        $nFirst = mosaicNormalizeToken($fn);
-        $nLast = mosaicNormalizeToken($ln);
-        $nFull = mosaicNormalizeToken($fullDisplay);
+        $nFirst = stavoNormalizeToken($fn);
+        $nLast = stavoNormalizeToken($ln);
+        $nFull = stavoNormalizeToken($fullDisplay);
         $firstInitial = $nFirst !== '' ? mb_substr($nFirst, 0, 1, 'UTF-8') : '';
         $lastInitial = $nLast !== '' ? mb_substr($nLast, 0, 1, 'UTF-8') : '';
 
@@ -1649,7 +1782,7 @@ function mosaicResolveStudentMentions(array $rawTokens, array $students): array
         if ($qOrig === '') {
             continue;
         }
-        $q = mosaicNormalizeToken($qOrig);
+        $q = stavoNormalizeToken($qOrig);
         if ($q === '') {
             continue;
         }
@@ -1727,17 +1860,17 @@ function mosaicResolveStudentMentions(array $rawTokens, array $students): array
     ];
 }
 
-function ensureMosaicSchema(): void
+function ensureStavoSchema(): void
 {
     static $initialized = false;
     if ($initialized) {
         return;
     }
 
-    $db = mosaicDb();
+    $db = stavoDb();
     $initialized = true;
 
-    runMosaicMigrations($db);
+    runStavoMigrations($db);
 
     $defaultAnnouncement = [
         'enabled' => false,
@@ -1749,8 +1882,8 @@ function ensureMosaicSchema(): void
     ];
     $defaultEvents = [];
 
-    if (is_file(MOSAIC_LEGACY_CONTENT_FILE)) {
-        $rawJson = @file_get_contents(MOSAIC_LEGACY_CONTENT_FILE);
+    if (is_file(STAVO_LEGACY_CONTENT_FILE)) {
+        $rawJson = @file_get_contents(STAVO_LEGACY_CONTENT_FILE);
         if (is_string($rawJson) && $rawJson !== '') {
             $decoded = json_decode($rawJson, true);
             if (is_array($decoded)) {
@@ -1764,7 +1897,7 @@ function ensureMosaicSchema(): void
         }
     }
 
-    $metaCount = (int) $db->query("SELECT COUNT(*) FROM `mosaic_meta` WHERE `meta_key` NOT IN ('schema_version', 'app_version')")->fetchColumn();
+    $metaCount = (int) $db->query("SELECT COUNT(*) FROM `stavo_meta` WHERE `meta_key` NOT IN ('schema_version', 'app_version')")->fetchColumn();
     if ($metaCount === 0) {
         $defaultsMeta = [
             'announcement' => json_encode($defaultAnnouncement, JSON_UNESCAPED_UNICODE),
@@ -1778,6 +1911,7 @@ function ensureMosaicSchema(): void
             'settings' => json_encode([
                 'site_title' => 'STAVO',
                 'school_line' => 'Schulname im Team-Studio eintragen',
+                'school_region' => '',
                 'hero_eyebrow' => 'STAVO · Information · Organisation',
                 'hero_title' => 'STAVO – dein Portal für die Schule',
                 'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
@@ -1788,17 +1922,17 @@ function ensureMosaicSchema(): void
                 'own_logo_label' => 'STAVO',
                 'school_logo_path' => '',
                 'school_logo_label' => 'Schule',
-                'app_version' => MOSAIC_APP_VERSION,
+                'app_version' => STAVO_APP_VERSION,
                 'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
             ], JSON_UNESCAPED_UNICODE),
         ];
-        $stmt = $db->prepare("INSERT IGNORE INTO `mosaic_meta` (`meta_key`, `meta_value`) VALUES (:k, :v)");
+        $stmt = $db->prepare("INSERT IGNORE INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES (:k, :v)");
         foreach ($defaultsMeta as $k => $v) {
             $stmt->execute([':k' => $k, ':v' => $v]);
         }
     } else {
         $db->prepare(
-            "INSERT IGNORE INTO `mosaic_meta` (`meta_key`, `meta_value`) VALUES ('display_config', :v)"
+            "INSERT IGNORE INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('display_config', :v)"
         )->execute([
             ':v' => json_encode([
                 'layout' => 'split',
@@ -1810,12 +1944,12 @@ function ensureMosaicSchema(): void
         ]);
     }
 
-    mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+    stavoSyncAppVersion($db, STAVO_APP_VERSION);
 
-    $eventCount = (int) $db->query("SELECT COUNT(*) FROM `mosaic_events`")->fetchColumn();
+    $eventCount = (int) $db->query("SELECT COUNT(*) FROM `stavo_events`")->fetchColumn();
     if ($eventCount === 0 && !empty($defaultEvents)) {
         $evStmt = $db->prepare(
-            "INSERT IGNORE INTO `mosaic_events` (`id`, `title`, `event_date`, `start_time`, `end_time`, `location`, `category`, `description`)
+            "INSERT IGNORE INTO `stavo_events` (`id`, `title`, `event_date`, `start_time`, `end_time`, `location`, `category`, `description`)
              VALUES (:id, :title, :ev_date, :st, :et, :loc, :cat, :desc)"
         );
         foreach ($defaultEvents as $idx => $ev) {
@@ -1835,10 +1969,10 @@ function ensureMosaicSchema(): void
         }
     }
 
-    $blockCount = (int) $db->query("SELECT COUNT(*) FROM `mosaic_blocks`")->fetchColumn();
+    $blockCount = (int) $db->query("SELECT COUNT(*) FROM `stavo_blocks`")->fetchColumn();
     if ($blockCount === 0) {
         $stmt = $db->prepare(
-            "INSERT INTO `mosaic_blocks` (`id`, `sort_order`, `block_type`, `title`, `subtitle`, `body`, `items_json`, `visible`)
+            "INSERT INTO `stavo_blocks` (`id`, `sort_order`, `block_type`, `title`, `subtitle`, `body`, `items_json`, `visible`)
              VALUES (:id, :ord, :type, :title, :sub, :body, :items, :vis)"
         );
         $stmt->execute([
@@ -1867,12 +2001,12 @@ function ensureMosaicSchema(): void
     }
 }
 
-function ensureMosaicConfiguredOrRenderSetup(): bool
+function ensureStavoConfiguredOrRenderSetup(): bool
 {
-    mosaicSendSecurityHeaders();
-    $cfg = mosaicLoadConfig();
+    stavoSendSecurityHeaders();
+    $cfg = stavoLoadConfig();
 
-    if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['setup_action'] ?? '') === 'init_mosaic') {
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['setup_action'] ?? '', ['init_stavo', 'init_mosaic'], true)) {
         $host = trim((string) ($_POST['db_host'] ?? '127.0.0.1'));
         $rawName = trim((string) ($_POST['db_name'] ?? 'stavo'));
         $name = preg_replace('/[^a-zA-Z0-9_]/', '', $rawName) ?: 'stavo';
@@ -1880,8 +2014,13 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
         $pass = (string) ($_POST['db_pass'] ?? '');
         $adminUser = strtolower(trim((string) ($_POST['admin_user'] ?? '')));
         $adminPass = (string) ($_POST['admin_pass'] ?? '');
+        $schoolRegion = $_POST['school_region'] ?? '';
 
         $setupErrors = [];
+        if (!is_string($schoolRegion) || !array_key_exists($schoolRegion, stavoSchoolRegionOptions())) {
+            $setupErrors[] = 'Bitte eine gültige Region auswählen.';
+            $schoolRegion = '';
+        }
         if ($host === '' || $name === '' || $user === '') {
             $setupErrors[] = 'Bitte Host, Datenbankname und Benutzername angeben.';
         }
@@ -1897,16 +2036,16 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
 
                 $dbConnectError = null;
                 try {
-                    mosaicCreatePdo($candidate, true);
+                    stavoCreatePdo($candidate, true);
                 } catch (PDOException $ex) {
                     $dbConnectError = $ex->getMessage();
                     try {
-                        $serverPdo = mosaicCreatePdo($candidate, false);
+                        $serverPdo = stavoCreatePdo($candidate, false);
                         $quotedDb = '`' . str_replace('`', '``', $name) . '`';
                         $serverPdo->exec(
                             "CREATE DATABASE IF NOT EXISTS " . $quotedDb . " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
                         );
-                        mosaicCreatePdo($candidate, true);
+                        stavoCreatePdo($candidate, true);
                         $dbConnectError = null;
                     } catch (PDOException $ex2) {
                         $dbConnectError = $ex2->getMessage();
@@ -1917,31 +2056,46 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
                     throw new RuntimeException('Datenbankverbindung fehlgeschlagen: ' . $dbConnectError);
                 }
 
-                mosaicSaveConfig($candidate);
-                ensureMosaicSchema();
+                stavoSaveConfig($candidate);
+                ensureStavoSchema();
 
-                $db = mosaicDb();
-                $existingUsers = (int) $db->query("SELECT COUNT(*) FROM `mosaic_users`")->fetchColumn();
+                $db = stavoDb();
+                $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+                $settingsStmt->execute();
+                $rawSettings = $settingsStmt->fetchColumn();
+                $schoolSettings = is_string($rawSettings) ? json_decode($rawSettings, true) : [];
+                if (!is_array($schoolSettings)) {
+                    $schoolSettings = [];
+                }
+                $schoolSettings['school_region'] = $schoolRegion;
+                $saveSettingsStmt = $db->prepare(
+                    "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('settings', :value)
+                     ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
+                );
+                $saveSettingsStmt->execute([
+                    ':value' => json_encode($schoolSettings, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+                ]);
+                $existingUsers = (int) $db->query("SELECT COUNT(*) FROM `stavo_users`")->fetchColumn();
                 if ($existingUsers === 0) {
                     if ($adminUser === '' || strlen($adminPass) < 8) {
                         $setupErrors[] = 'Für den ersten Admin-Account bitte einen Benutzernamen und ein Passwort mit mindestens 8 Zeichen angeben.';
                     } else {
                         $ins = $db->prepare(
-                            "INSERT INTO `mosaic_users` (`username`, `password_hash`, `role`, `active`)
+                            "INSERT INTO `stavo_users` (`username`, `password_hash`, `role`, `active`)
                              VALUES (:u, :h, 'admin', 1)"
                         );
                         $ins->execute([
                             ':u' => $adminUser,
                             ':h' => password_hash($adminPass, PASSWORD_DEFAULT),
                         ]);
-                        mosaicWriteAuditLog($db, $adminUser, 'setup.init_admin', 'user', $adminUser, 'Initialer Admin-Account angelegt');
+                        stavoWriteAuditLog($db, $adminUser, 'setup.init_admin', 'user', $adminUser, 'Initialer Admin-Account angelegt');
                     }
                 }
 
                 if (empty($setupErrors)) {
                     if (session_status() === PHP_SESSION_ACTIVE) {
                         session_regenerate_id(true);
-                        $_SESSION['mosaic_db_user'] = $adminUser !== '' ? $adminUser : 'admin';
+                        $_SESSION['stavo_db_user'] = $adminUser !== '' ? $adminUser : 'admin';
                     }
                     $target = (basename((string) ($_SERVER['PHP_SELF'] ?? '')) === 'admin.php') ? 'admin.php' : 'index.php';
                     header('Location: ' . $target);
@@ -1952,38 +2106,48 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
             }
         }
 
-        renderMosaicSetupPage(
+        renderStavoSetupPage(
             $setupErrors,
             $host,
             $name,
             $user,
-            $adminUser
+            $adminUser,
+            false,
+            $schoolRegion
         );
         return false;
     }
 
     if ($cfg === null) {
-        renderMosaicSetupPage([], '127.0.0.1', 'stavo', 'stavo', 'admin');
+        renderStavoSetupPage([], '127.0.0.1', 'stavo', 'stavo', 'admin');
         return false;
     }
 
     try {
-        ensureMosaicSchema();
-        $db = mosaicDb();
-        $userCount = (int) $db->query("SELECT COUNT(*) FROM `mosaic_users`")->fetchColumn();
+        ensureStavoSchema();
+        $db = stavoDb();
+        $userCount = (int) $db->query("SELECT COUNT(*) FROM `stavo_users`")->fetchColumn();
         if ($userCount === 0) {
-            renderMosaicSetupPage(
+            $regionStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+            $regionStmt->execute();
+            $settingsRaw = $regionStmt->fetchColumn();
+            $savedSettings = is_string($settingsRaw) ? json_decode($settingsRaw, true) : [];
+            $schoolRegion = is_array($savedSettings) && is_string($savedSettings['school_region'] ?? null)
+                ? (string) $savedSettings['school_region']
+                : '';
+            renderStavoSetupPage(
                 ['Datenbank ist bereit – bitte jetzt den ersten Team-Account anlegen.'],
                 $cfg['host'],
                 $cfg['name'],
                 $cfg['user'],
                 'admin',
-                true
+                true,
+                $schoolRegion
             );
             return false;
         }
     } catch (Throwable $e) {
-        renderMosaicSetupPage(
+        renderStavoSetupPage(
             ['Datenbankverbindung noch nicht aktiv: ' . $e->getMessage()],
             $cfg['host'],
             $cfg['name'],
@@ -1996,13 +2160,14 @@ function ensureMosaicConfiguredOrRenderSetup(): bool
     return true;
 }
 
-function renderMosaicSetupPage(
+function renderStavoSetupPage(
     array $errors,
     string $host,
     string $name,
     string $user,
     string $adminUser,
-    bool $onlyAdminStep = false
+    bool $onlyAdminStep = false,
+    string $schoolRegion = ''
 ): void {
     http_response_code(200);
     $esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -2012,13 +2177,17 @@ function renderMosaicSetupPage(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>STAVO v<?= $esc(MOSAIC_APP_VERSION) ?> – Automatische Ersteinrichtung</title>
+  <title>STAVO v<?= $esc(STAVO_APP_VERSION) ?> – Automatische Ersteinrichtung</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .setup-wrap { max-width: 560px; margin: 48px auto; }
     .setup-field { margin-bottom: 14px; }
     .setup-field label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 5px; }
     .setup-field input {
+      width: 100%; padding: 10px 12px; border: 1px solid #d5c7d0;
+      border-radius: 10px; font-size: 0.95rem; font-family: inherit; background: #fff;
+    }
+    .setup-field select {
       width: 100%; padding: 10px 12px; border: 1px solid #d5c7d0;
       border-radius: 10px; font-size: 0.95rem; font-family: inherit; background: #fff;
     }
@@ -2031,9 +2200,9 @@ function renderMosaicSetupPage(
 <body>
 <main class="container setup-wrap">
   <div class="surface">
-    <span class="tag">Erststart · v<?= $esc(MOSAIC_APP_VERSION) ?></span>
-    <h1 style="margin:10px 0 6px; color:var(--mosaic-plum); font-size:1.5rem;">STAVO automatisch einrichten</h1>
-    <p style="margin:0 0 18px; color:var(--mosaic-muted); font-size:0.94rem;">
+    <span class="tag">Erststart · v<?= $esc(STAVO_APP_VERSION) ?></span>
+    <h1 style="margin:10px 0 6px; color:var(--stavo-plum); font-size:1.5rem;">STAVO automatisch einrichten</h1>
+    <p style="margin:0 0 18px; color:var(--stavo-muted); font-size:0.94rem;">
       Beim ersten Start legt PHP die Konfiguration, Tabellen und Standardinhalte automatisch an.
     </p>
 
@@ -2042,7 +2211,7 @@ function renderMosaicSetupPage(
     <?php endforeach; ?>
 
     <form method="post">
-      <input type="hidden" name="setup_action" value="init_mosaic">
+      <input type="hidden" name="setup_action" value="init_stavo">
 
       <?php if (!$onlyAdminStep): ?>
         <div class="setup-field">
@@ -2065,10 +2234,21 @@ function renderMosaicSetupPage(
         <input type="hidden" name="db_host" value="<?= $esc($host) ?>">
         <input type="hidden" name="db_name" value="<?= $esc($name) ?>">
         <input type="hidden" name="db_user" value="<?= $esc($user) ?>">
-        <input type="hidden" name="db_pass" value="<?= $esc((string) (mosaicLoadConfig()['pass'] ?? '')) ?>">
+        <input type="hidden" name="db_pass" value="<?= $esc((string) (stavoLoadConfig()['pass'] ?? '')) ?>">
       <?php endif; ?>
 
-      <hr style="border:none; border-top:1px solid var(--mosaic-line); margin:18px 0;">
+      <div class="setup-field">
+        <label for="school_region">Bundesland / Region der Schule</label>
+        <select id="school_region" name="school_region" required>
+          <option value="">Bitte auswählen</option>
+          <?php foreach (stavoSchoolRegionOptions() as $regionCode => $regionLabel): ?>
+            <option value="<?= $esc($regionCode) ?>" <?= $schoolRegion === $regionCode ? 'selected' : '' ?>><?= $esc($regionLabel) ?></option>
+          <?php endforeach; ?>
+        </select>
+        <small>Die Schulnotfallpläne müssen danach von der Schule geprüft und freigegeben werden.</small>
+      </div>
+
+      <hr style="border:none; border-top:1px solid var(--stavo-line); margin:18px 0;">
       <div class="setup-field">
         <label for="admin_user">Erster Team-Benutzername</label>
         <input id="admin_user" name="admin_user" type="text" required value="<?= $esc($adminUser) ?>">
@@ -2078,7 +2258,7 @@ function renderMosaicSetupPage(
         <input id="admin_pass" name="admin_pass" type="password" required minlength="8" autocomplete="new-password">
       </div>
 
-      <button class="btn" style="width:100%; justify-content:center; background:var(--mosaic-wine); color:#fff;" type="submit">
+      <button class="btn" style="width:100%; justify-content:center; background:var(--stavo-wine); color:#fff;" type="submit">
         Jetzt automatisch einrichten
       </button>
     </form>
@@ -2091,14 +2271,14 @@ function renderMosaicSetupPage(
 
 function verifyDbCredentials(string $username, string $password): bool
 {
-    ensureMosaicSchema();
+    ensureStavoSchema();
     $user = strtolower(trim($username));
     if ($user === '' || $password === '') {
         return false;
     }
 
-    $stmt = mosaicDb()->prepare(
-        "SELECT `password_hash`, `active` FROM `mosaic_users` WHERE LOWER(`username`) = :u LIMIT 1"
+    $stmt = stavoDb()->prepare(
+        "SELECT `password_hash`, `active` FROM `stavo_users` WHERE LOWER(`username`) = :u LIMIT 1"
     );
     $stmt->execute([':u' => $user]);
     $row = $stmt->fetch();

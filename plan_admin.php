@@ -2,22 +2,22 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
-$db = mosaicDb();
-$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
-$currentUser = isset($_SESSION['mosaic_db_user']) && is_string($_SESSION['mosaic_db_user'])
-    ? strtolower(trim($_SESSION['mosaic_db_user']))
+$db = stavoDb();
+$savedAppVersion = stavoSyncAppVersion($db, STAVO_APP_VERSION);
+$currentUser = isset($_SESSION['stavo_db_user']) && is_string($_SESSION['stavo_db_user'])
+    ? strtolower(trim($_SESSION['stavo_db_user']))
     : '';
 if ($currentUser === '') {
     header('Location: admin.php');
     exit;
 }
-if (!mosaicHasPermission($db, $currentUser, 'timetable.manage') && !mosaicHasPermission($db, $currentUser, 'system.manage')) {
+if (!stavoHasPermission($db, $currentUser, 'timetable.manage') && !stavoHasPermission($db, $currentUser, 'system.manage')) {
     http_response_code(403);
     exit('Keine Berechtigung zum Verwalten des Stundenplans.');
 }
@@ -91,9 +91,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (($start === '') !== ($end === '') || ($start !== '' && (!$validTime($start) || !$validTime($end) || $start >= $end))) {
                     throw new InvalidArgumentException('Bitte gültige Anfangs- und Endzeiten angeben; die Endzeit muss später liegen.');
                 }
-                $stmt = $db->prepare("UPDATE `mosaic_period_times` SET `start_time` = :start, `end_time` = :end WHERE `period_number` = :period");
+                $stmt = $db->prepare("UPDATE `stavo_period_times` SET `start_time` = :start, `end_time` = :end WHERE `period_number` = :period");
                 $stmt->execute([':start' => $start, ':end' => $end, ':period' => $period]);
-                mosaicWriteAuditLog($db, $currentUser, 'timetable.period_time.save', 'period', (string) $period, $start . '–' . $end);
+                stavoWriteAuditLog($db, $currentUser, 'timetable.period_time.save', 'period', (string) $period, $start . '–' . $end);
             } elseif ($action === 'save_timetable_entry') {
                 $className = planAdminText('class_name', 60, true);
                 $weekday = planAdminInteger('weekday', 1, 5);
@@ -110,7 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $db->beginTransaction();
                 try {
                     $conflictStmt = $db->prepare(
-                        "SELECT 1 FROM `mosaic_timetable_entries`
+                        "SELECT 1 FROM `stavo_timetable_entries`
                          WHERE `class_name` = :class_name AND `weekday` = :weekday
                            AND `period_number` <= :last_period
                            AND (`period_number` + `period_count` - 1) >= :overlap_first
@@ -128,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         throw new InvalidArgumentException('Dieser Stundenblock überschneidet sich mit einem bestehenden Eintrag derselben Klasse.');
                     }
                     $stmt = $db->prepare(
-                        "INSERT INTO `mosaic_timetable_entries` (`id`, `class_name`, `weekday`, `period_number`, `period_count`, `subject`, `teacher`, `room`)
+                        "INSERT INTO `stavo_timetable_entries` (`id`, `class_name`, `weekday`, `period_number`, `period_count`, `subject`, `teacher`, `room`)
                          VALUES (:id, :class_name, :weekday, :period, :period_count, :subject, :teacher, :room)
                          ON DUPLICATE KEY UPDATE `period_count` = VALUES(`period_count`), `subject` = VALUES(`subject`), `teacher` = VALUES(`teacher`), `room` = VALUES(`room`)"
                     );
@@ -142,7 +142,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':teacher' => $teacher,
                         ':room' => $room,
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'timetable.entry.save', 'timetable', $className, 'Wochentag ' . $weekday . ', Stunden ' . $period . '–' . $lastPeriod);
+                    stavoWriteAuditLog($db, $currentUser, 'timetable.entry.save', 'timetable', $className, 'Wochentag ' . $weekday . ', Stunden ' . $period . '–' . $lastPeriod);
                     $db->commit();
                 } catch (Throwable $e) {
                     if ($db->inTransaction()) {
@@ -158,9 +158,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!preg_match('/^[a-f0-9]{32}$/', $id)) {
                     throw new InvalidArgumentException('Ungültiger Stundenplaneintrag.');
                 }
-                $stmt = $db->prepare("DELETE FROM `mosaic_timetable_entries` WHERE `id` = :id");
+                $stmt = $db->prepare("DELETE FROM `stavo_timetable_entries` WHERE `id` = :id");
                 $stmt->execute([':id' => $id]);
-                mosaicWriteAuditLog($db, $currentUser, 'timetable.entry.delete', 'timetable', $id, 'Stundenplaneintrag gelöscht');
+                stavoWriteAuditLog($db, $currentUser, 'timetable.entry.delete', 'timetable', $id, 'Stundenplaneintrag gelöscht');
             } elseif ($action === 'save_substitution') {
                 $date = $_POST['substitute_date'] ?? '';
                 if (!is_string($date)) {
@@ -198,7 +198,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $db->beginTransaction();
                 try {
                     $conflictStmt = $db->prepare(
-                        "SELECT 1 FROM `mosaic_substitutions`
+                        "SELECT 1 FROM `stavo_substitutions`
                          WHERE `substitute_date` = :sub_date AND `class_name` = :class_name
                            AND `period_number` <= :last_period
                            AND (`period_number` + `period_count` - 1) >= :overlap_first
@@ -216,7 +216,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         throw new InvalidArgumentException('Diese Vertretung überschneidet sich mit einem bestehenden Eintrag derselben Klasse.');
                     }
                     $stmt = $db->prepare(
-                        "INSERT INTO `mosaic_substitutions` (`id`, `substitute_date`, `class_name`, `period_number`, `period_count`, `status`, `subject`, `teacher`, `room`, `notes`, `updated_by`)
+                        "INSERT INTO `stavo_substitutions` (`id`, `substitute_date`, `class_name`, `period_number`, `period_count`, `status`, `subject`, `teacher`, `room`, `notes`, `updated_by`)
                          VALUES (:id, :sub_date, :class_name, :period, :period_count, :status, :subject, :teacher, :room, :notes, :updated_by)
                          ON DUPLICATE KEY UPDATE `period_count` = VALUES(`period_count`), `status` = VALUES(`status`), `subject` = VALUES(`subject`), `teacher` = VALUES(`teacher`), `room` = VALUES(`room`), `notes` = VALUES(`notes`), `updated_by` = VALUES(`updated_by`)"
                     );
@@ -233,7 +233,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':notes' => $notes,
                         ':updated_by' => $currentUser,
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'timetable.substitution.save', 'substitution', $className, $date . ', Stunden ' . $period . '–' . $lastPeriod);
+                    stavoWriteAuditLog($db, $currentUser, 'timetable.substitution.save', 'substitution', $className, $date . ', Stunden ' . $period . '–' . $lastPeriod);
                     $db->commit();
                 } catch (Throwable $e) {
                     if ($db->inTransaction()) {
@@ -261,7 +261,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $db->beginTransaction();
                 try {
                     $conflictStmt = $db->prepare(
-                        "SELECT 1 FROM `mosaic_teacher_absences`
+                        "SELECT 1 FROM `stavo_teacher_absences`
                          WHERE `absence_date` = :absence_date AND `teacher` = :teacher
                            AND `period_start` <= :period_end AND `period_end` >= :period_start
                            AND `period_start` != :same_start
@@ -279,7 +279,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     $stmt = $db->prepare(
-                        "INSERT INTO `mosaic_teacher_absences` (`id`, `absence_date`, `teacher`, `period_start`, `period_end`, `updated_by`)
+                        "INSERT INTO `stavo_teacher_absences` (`id`, `absence_date`, `teacher`, `period_start`, `period_end`, `updated_by`)
                          VALUES (:id, :absence_date, :teacher, :period_start, :period_end, :updated_by)
                          ON DUPLICATE KEY UPDATE `period_end` = VALUES(`period_end`), `updated_by` = VALUES(`updated_by`)"
                     );
@@ -291,7 +291,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':period_end' => $periodEnd,
                         ':updated_by' => $currentUser,
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'timetable.teacher_absence.save', 'teacher_absence', $date, 'Stunden ' . $periodStart . '–' . $periodEnd);
+                    stavoWriteAuditLog($db, $currentUser, 'timetable.teacher_absence.save', 'teacher_absence', $date, 'Stunden ' . $periodStart . '–' . $periodEnd);
                     $db->commit();
                 } catch (Throwable $e) {
                     if ($db->inTransaction()) {
@@ -307,17 +307,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!preg_match('/^[a-f0-9]{32}$/', $id)) {
                     throw new InvalidArgumentException('Ungültiger Vertretungseintrag.');
                 }
-                $stmt = $db->prepare("DELETE FROM `mosaic_substitutions` WHERE `id` = :id");
+                $stmt = $db->prepare("DELETE FROM `stavo_substitutions` WHERE `id` = :id");
                 $stmt->execute([':id' => $id]);
-                mosaicWriteAuditLog($db, $currentUser, 'timetable.substitution.delete', 'substitution', $id, 'Vertretung gelöscht');
+                stavoWriteAuditLog($db, $currentUser, 'timetable.substitution.delete', 'substitution', $id, 'Vertretung gelöscht');
             } elseif ($action === 'delete_teacher_absence') {
                 $id = $_POST['absence_id'] ?? '';
                 if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/', $id)) {
                     throw new InvalidArgumentException('Ungültiger Abwesenheitseintrag.');
                 }
-                $stmt = $db->prepare("DELETE FROM `mosaic_teacher_absences` WHERE `id` = :id");
+                $stmt = $db->prepare("DELETE FROM `stavo_teacher_absences` WHERE `id` = :id");
                 $stmt->execute([':id' => $id]);
-                mosaicWriteAuditLog($db, $currentUser, 'timetable.teacher_absence.delete', 'teacher_absence', $id, 'Abwesenheit gelöscht');
+                stavoWriteAuditLog($db, $currentUser, 'timetable.teacher_absence.delete', 'teacher_absence', $id, 'Abwesenheit gelöscht');
             } else {
                 throw new InvalidArgumentException('Unbekannte Aktion.');
             }
@@ -334,34 +334,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$periodTimes = $db->query("SELECT `period_number`, `start_time`, `end_time` FROM `mosaic_period_times` WHERE `period_number` BETWEEN 1 AND 9 ORDER BY `period_number`")->fetchAll();
+$periodTimes = $db->query("SELECT `period_number`, `start_time`, `end_time` FROM `stavo_period_times` WHERE `period_number` BETWEEN 1 AND 9 ORDER BY `period_number`")->fetchAll();
 $schedule = $db->query(
     "SELECT `id`, `class_name`, `weekday`, `period_number`, `period_count`, `subject`, `teacher`, `room`
-     FROM `mosaic_timetable_entries`
+     FROM `stavo_timetable_entries`
      ORDER BY `class_name`, `weekday`, `period_number`"
 )->fetchAll();
 $substitutions = $db->query(
     "SELECT `id`, `substitute_date`, `class_name`, `period_number`, `period_count`, `status`, `subject`, `teacher`, `room`, `notes`
-     FROM `mosaic_substitutions`
+     FROM `stavo_substitutions`
      WHERE `substitute_date` >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
      ORDER BY `substitute_date`, `class_name`, `period_number`
      LIMIT 200"
 )->fetchAll();
 $teacherAbsences = $db->query(
     "SELECT `id`, `absence_date`, `teacher`, `period_start`, `period_end`
-     FROM `mosaic_teacher_absences`
+     FROM `stavo_teacher_absences`
      WHERE `absence_date` >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
      ORDER BY `absence_date`, `teacher`, `period_start`
      LIMIT 200"
 )->fetchAll();
 $teachers = $db->query(
-    "SELECT DISTINCT `teacher` FROM `mosaic_timetable_entries`
+    "SELECT DISTINCT `teacher` FROM `stavo_timetable_entries`
      WHERE `teacher` != ''
      ORDER BY `teacher`"
 )->fetchAll(PDO::FETCH_COLUMN);
 $absenceSchedule = $db->query(
     "SELECT `class_name`, `weekday`, `period_number`, `period_count`, `subject`, `room`, `teacher`
-     FROM `mosaic_timetable_entries`
+     FROM `stavo_timetable_entries`
      WHERE `teacher` != ''
      ORDER BY `class_name`, `weekday`, `period_number`"
 )->fetchAll();
@@ -387,8 +387,8 @@ foreach ($teacherAbsences as $absence) {
     }
 }
 $classes = $db->query(
-    "SELECT `class_name` FROM `mosaic_classes`
-     UNION SELECT DISTINCT `class_name` FROM `mosaic_timetable_entries`
+    "SELECT `class_name` FROM `stavo_classes`
+     UNION SELECT DISTINCT `class_name` FROM `stavo_timetable_entries`
      ORDER BY `class_name`"
 )->fetchAll(PDO::FETCH_COLUMN);
 $weekdays = [1 => 'Montag', 2 => 'Dienstag', 3 => 'Mittwoch', 4 => 'Donnerstag', 5 => 'Freitag'];
@@ -406,25 +406,25 @@ $today = date('Y-m-d');
     .plan-admin-hero { padding:0; }
     .plan-admin-hero .hero-card { margin:0; }
     .plan-admin-section { min-width:0; }
-    .plan-admin-section h2 { margin:0 0 14px; color:var(--mosaic-plum); font-size:1.2rem; }
-    .plan-admin-intro { margin:0; color:var(--mosaic-muted); }
+    .plan-admin-section h2 { margin:0 0 14px; color:var(--stavo-plum); font-size:1.2rem; }
+    .plan-admin-intro { margin:0; color:var(--stavo-muted); }
     .plan-admin-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; }
     .plan-time-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
     .plan-time-card { margin:0; padding:14px; box-shadow:none; }
-    .plan-time-card strong { display:block; margin-bottom:8px; color:var(--mosaic-plum); }
+    .plan-time-card strong { display:block; margin-bottom:8px; color:var(--stavo-plum); }
     .plan-time-card .grid-2 { gap:8px; }
     .plan-admin-form .field { margin-bottom:0; }
     .plan-admin-form-actions { margin-top:14px; }
-    .plan-admin-help { margin:0 0 14px; color:var(--mosaic-muted); font-size:.9rem; }
+    .plan-admin-help { margin:0 0 14px; color:var(--stavo-muted); font-size:.9rem; }
     .plan-admin-warning { padding:10px 12px; border-left:4px solid #d59a2a; border-radius:8px; background:#fff7e6; color:#5c3b00; }
-    .plan-admin-table-wrap { overflow-x:auto; border:1px solid var(--mosaic-line); border-radius:12px; }
+    .plan-admin-table-wrap { overflow-x:auto; border:1px solid var(--stavo-line); border-radius:12px; }
     .plan-admin-table { width:100%; border-collapse:collapse; min-width:720px; }
-    .plan-admin-table th,.plan-admin-table td { border-bottom:1px solid var(--mosaic-line); padding:10px 12px; text-align:left; vertical-align:top; }
-    .plan-admin-table thead th { background:#f6effa; color:var(--mosaic-plum); font-size:.85rem; white-space:nowrap; }
+    .plan-admin-table th,.plan-admin-table td { border-bottom:1px solid var(--stavo-line); padding:10px 12px; text-align:left; vertical-align:top; }
+    .plan-admin-table thead th { background:#f6effa; color:var(--stavo-plum); font-size:.85rem; white-space:nowrap; }
     .plan-admin-table tbody tr:nth-child(even) { background:#fcfafc; }
     .plan-admin-table tbody tr:last-child > * { border-bottom:0; }
     .plan-admin-table td:last-child { white-space:nowrap; }
-    .plan-admin-status { display:inline-block; padding:3px 8px; border-radius:999px; background:#f4e8f0; color:var(--mosaic-wine); font-size:.78rem; font-weight:700; white-space:nowrap; }
+    .plan-admin-status { display:inline-block; padding:3px 8px; border-radius:999px; background:#f4e8f0; color:var(--stavo-wine); font-size:.78rem; font-weight:700; white-space:nowrap; }
     .plan-admin-status--cancelled { background:#fff0f3; color:#7d152b; }
   </style>
 </head>
@@ -628,6 +628,6 @@ $today = date('Y-m-d');
     <?php endif; ?>
   </section>
 </main>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, false) ?>
+<?= stavoRenderAutoSyncScript('api_sync.php', 60000, false) ?>
 </body>
 </html>

@@ -2,17 +2,17 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
-$db = mosaicDb();
-$currentUser = isset($_SESSION['mosaic_db_user']) && is_string($_SESSION['mosaic_db_user'])
-    ? strtolower(trim($_SESSION['mosaic_db_user']))
+$db = stavoDb();
+$currentUser = isset($_SESSION['stavo_db_user']) && is_string($_SESSION['stavo_db_user'])
+    ? strtolower(trim($_SESSION['stavo_db_user']))
     : '';
-if ($currentUser === '' || !mosaicHasPermission($db, $currentUser, 'system.manage')) {
+if ($currentUser === '' || !stavoHasPermission($db, $currentUser, 'system.manage')) {
     http_response_code(403);
     exit('Keine Berechtigung zur Verwaltung von Gruppen und Zugriffsrechten.');
 }
@@ -41,7 +41,7 @@ function accessAdminGroupId(): string
 
 function accessAdminRequireGroup(PDO $db, string $groupId): array
 {
-    $stmt = $db->prepare("SELECT `id`, `name`, `is_system` FROM `mosaic_access_groups` WHERE `id` = :id LIMIT 1");
+    $stmt = $db->prepare("SELECT `id`, `name`, `is_system` FROM `stavo_access_groups` WHERE `id` = :id LIMIT 1");
     $stmt->execute([':id' => $groupId]);
     $group = $stmt->fetch();
     if (!$group) {
@@ -87,7 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $db->beginTransaction();
                 try {
                     $db->prepare(
-                        "INSERT INTO `mosaic_access_groups` (`id`, `group_key`, `name`, `description`, `created_by`)
+                        "INSERT INTO `stavo_access_groups` (`id`, `group_key`, `name`, `description`, `created_by`)
                          VALUES (:id, :group_key, :name, :description, :created_by)"
                     )->execute([
                         ':id' => $groupId,
@@ -97,13 +97,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':created_by' => $currentUser,
                     ]);
                     $permissionStmt = $db->prepare(
-                        "INSERT INTO `mosaic_group_permissions` (`group_id`, `perm_key`, `allowed`)
+                        "INSERT INTO `stavo_group_permissions` (`group_id`, `perm_key`, `allowed`)
                          VALUES (:group_id, :perm_key, 1)"
                     );
                     foreach (['groups.workspace.view', 'groups.workspace.manage'] as $permission) {
                         $permissionStmt->execute([':group_id' => $groupId, ':perm_key' => $permission]);
                     }
-                    mosaicWriteAuditLog($db, $currentUser, 'access.group.create', 'access_group', $groupId, $name);
+                    stavoWriteAuditLog($db, $currentUser, 'access.group.create', 'access_group', $groupId, $name);
                     $db->commit();
                 } catch (Throwable $e) {
                     if ($db->inTransaction()) {
@@ -125,10 +125,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new InvalidArgumentException('Bitte einen Gruppennamen angeben und die Textlängen beachten.');
                 }
                 $stmt = $db->prepare(
-                    "UPDATE `mosaic_access_groups` SET `name` = :name, `description` = :description WHERE `id` = :id"
+                    "UPDATE `stavo_access_groups` SET `name` = :name, `description` = :description WHERE `id` = :id"
                 );
                 $stmt->execute([':name' => $name, ':description' => $description, ':id' => $groupId]);
-                mosaicWriteAuditLog($db, $currentUser, 'access.group.update', 'access_group', $groupId, $name);
+                stavoWriteAuditLog($db, $currentUser, 'access.group.update', 'access_group', $groupId, $name);
             } elseif ($action === 'save_group_members') {
                 $groupId = accessAdminGroupId();
                 accessAdminRequireGroup($db, $groupId);
@@ -138,7 +138,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $validUserIds = array_map(
                     'intval',
-                    $db->query("SELECT `id` FROM `mosaic_users`")->fetchAll(PDO::FETCH_COLUMN)
+                    $db->query("SELECT `id` FROM `stavo_users`")->fetchAll(PDO::FETCH_COLUMN)
                 );
                 $memberIds = [];
                 foreach ($members as $memberId) {
@@ -151,15 +151,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $memberIds = array_values(array_unique($memberIds));
                 $db->beginTransaction();
                 try {
-                    $db->prepare("DELETE FROM `mosaic_group_members` WHERE `group_id` = :group_id")
+                    $db->prepare("DELETE FROM `stavo_group_members` WHERE `group_id` = :group_id")
                         ->execute([':group_id' => $groupId]);
                     $memberStmt = $db->prepare(
-                        "INSERT INTO `mosaic_group_members` (`group_id`, `user_id`) VALUES (:group_id, :user_id)"
+                        "INSERT INTO `stavo_group_members` (`group_id`, `user_id`) VALUES (:group_id, :user_id)"
                     );
                     foreach ($memberIds as $memberId) {
                         $memberStmt->execute([':group_id' => $groupId, ':user_id' => $memberId]);
                     }
-                    mosaicWriteAuditLog($db, $currentUser, 'access.group.members', 'access_group', $groupId, count($memberIds) . ' Mitglieder');
+                    stavoWriteAuditLog($db, $currentUser, 'access.group.members', 'access_group', $groupId, count($memberIds) . ' Mitglieder');
                     $db->commit();
                 } catch (Throwable $e) {
                     if ($db->inTransaction()) {
@@ -174,17 +174,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!is_array($submittedPermissions)) {
                     throw new InvalidArgumentException('Ungültige Gruppenrechte.');
                 }
-                $knownPermissions = $db->query("SELECT `perm_key` FROM `mosaic_permissions`")->fetchAll(PDO::FETCH_COLUMN);
+                $knownPermissions = $db->query("SELECT `perm_key` FROM `stavo_permissions`")->fetchAll(PDO::FETCH_COLUMN);
                 $knownPermissionSet = array_fill_keys($knownPermissions, true);
                 $db->beginTransaction();
                 try {
                     $writeStmt = $db->prepare(
-                        "INSERT INTO `mosaic_group_permissions` (`group_id`, `perm_key`, `allowed`)
+                        "INSERT INTO `stavo_group_permissions` (`group_id`, `perm_key`, `allowed`)
                          VALUES (:group_id, :perm_key, :allowed)
                          ON DUPLICATE KEY UPDATE `allowed` = VALUES(`allowed`)"
                     );
                     $deleteStmt = $db->prepare(
-                        "DELETE FROM `mosaic_group_permissions` WHERE `group_id` = :group_id AND `perm_key` = :perm_key"
+                        "DELETE FROM `stavo_group_permissions` WHERE `group_id` = :group_id AND `perm_key` = :perm_key"
                     );
                     foreach ($submittedPermissions as $permissionKey => $value) {
                         if (!is_string($permissionKey) || !isset($knownPermissionSet[$permissionKey]) || !is_string($value)) {
@@ -202,7 +202,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             throw new InvalidArgumentException('Ungültige Gruppenberechtigung.');
                         }
                     }
-                    mosaicWriteAuditLog($db, $currentUser, 'access.group.permissions', 'access_group', $groupId, 'Gruppenrechte geändert');
+                    stavoWriteAuditLog($db, $currentUser, 'access.group.permissions', 'access_group', $groupId, 'Gruppenrechte geändert');
                     $db->commit();
                 } catch (Throwable $e) {
                     if ($db->inTransaction()) {
@@ -217,12 +217,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($userId === false || !is_string($permissionKey) || !is_string($decision)) {
                     throw new InvalidArgumentException('Ungültige Person oder Berechtigung.');
                 }
-                $permissionStmt = $db->prepare("SELECT 1 FROM `mosaic_permissions` WHERE `perm_key` = :pk LIMIT 1");
+                $permissionStmt = $db->prepare("SELECT 1 FROM `stavo_permissions` WHERE `perm_key` = :pk LIMIT 1");
                 $permissionStmt->execute([':pk' => $permissionKey]);
                 if (!$permissionStmt->fetchColumn()) {
                     throw new InvalidArgumentException('Unbekannte Berechtigung.');
                 }
-                $targetStmt = $db->prepare("SELECT `id`, `username`, `role` FROM `mosaic_users` WHERE `id` = :id LIMIT 1");
+                $targetStmt = $db->prepare("SELECT `id`, `username`, `role` FROM `stavo_users` WHERE `id` = :id LIMIT 1");
                 $targetStmt->execute([':id' => $userId]);
                 $targetUser = $targetStmt->fetch();
                 if (!$targetUser) {
@@ -241,11 +241,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if ($decision === 'inherit') {
                     $db->prepare(
-                        "DELETE FROM `mosaic_user_permissions` WHERE `user_id` = :user_id AND `perm_key` = :perm_key"
+                        "DELETE FROM `stavo_user_permissions` WHERE `user_id` = :user_id AND `perm_key` = :perm_key"
                     )->execute([':user_id' => $userId, ':perm_key' => $permissionKey]);
                 } else {
                     $db->prepare(
-                        "INSERT INTO `mosaic_user_permissions` (`user_id`, `perm_key`, `allowed`)
+                        "INSERT INTO `stavo_user_permissions` (`user_id`, `perm_key`, `allowed`)
                          VALUES (:user_id, :perm_key, :allowed)
                          ON DUPLICATE KEY UPDATE `allowed` = VALUES(`allowed`)"
                     )->execute([
@@ -254,7 +254,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':allowed' => $decision === 'allow' ? 1 : 0,
                     ]);
                 }
-                mosaicWriteAuditLog($db, $currentUser, 'access.user.permission', 'user', (string) $targetUser['username'], $permissionKey . ': ' . $decision);
+                stavoWriteAuditLog($db, $currentUser, 'access.user.permission', 'user', (string) $targetUser['username'], $permissionKey . ': ' . $decision);
             } elseif ($action === 'delete_user_permission') {
                 $userId = filter_var($_POST['user_id'] ?? null, FILTER_VALIDATE_INT);
                 $permissionKey = $_POST['permission_key'] ?? '';
@@ -262,9 +262,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new InvalidArgumentException('Ungültige Einzelberechtigung.');
                 }
                 $db->prepare(
-                    "DELETE FROM `mosaic_user_permissions` WHERE `user_id` = :user_id AND `perm_key` = :perm_key"
+                    "DELETE FROM `stavo_user_permissions` WHERE `user_id` = :user_id AND `perm_key` = :perm_key"
                 )->execute([':user_id' => $userId, ':perm_key' => $permissionKey]);
-                mosaicWriteAuditLog($db, $currentUser, 'access.user.permission', 'user', (string) $userId, $permissionKey . ': inherit');
+                stavoWriteAuditLog($db, $currentUser, 'access.user.permission', 'user', (string) $userId, $permissionKey . ': inherit');
             } elseif ($action === 'delete_group') {
                 $groupId = accessAdminGroupId();
                 $group = accessAdminRequireGroup($db, $groupId);
@@ -273,12 +273,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $db->beginTransaction();
                 try {
-                    foreach (['mosaic_group_workspace_items', 'mosaic_group_members', 'mosaic_group_permissions'] as $tableName) {
+                    foreach (['stavo_group_workspace_items', 'stavo_group_members', 'stavo_group_permissions'] as $tableName) {
                         $db->prepare('DELETE FROM `' . $tableName . '` WHERE `group_id` = :group_id')
                             ->execute([':group_id' => $groupId]);
                     }
-                    $db->prepare("DELETE FROM `mosaic_access_groups` WHERE `id` = :id")->execute([':id' => $groupId]);
-                    mosaicWriteAuditLog($db, $currentUser, 'access.group.delete', 'access_group', $groupId, (string) $group['name']);
+                    $db->prepare("DELETE FROM `stavo_access_groups` WHERE `id` = :id")->execute([':id' => $groupId]);
+                    stavoWriteAuditLog($db, $currentUser, 'access.group.delete', 'access_group', $groupId, (string) $group['name']);
                     $db->commit();
                 } catch (Throwable $e) {
                     if ($db->inTransaction()) {
@@ -301,27 +301,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$users = $db->query("SELECT `id`, `username`, `role`, `active` FROM `mosaic_users` ORDER BY `username`")->fetchAll();
+$users = $db->query("SELECT `id`, `username`, `role`, `active` FROM `stavo_users` ORDER BY `username`")->fetchAll();
 $groups = $db->query(
     "SELECT g.`id`, g.`name`, g.`description`, g.`is_system`, COUNT(gm.`user_id`) AS `member_count`
-     FROM `mosaic_access_groups` g
-     LEFT JOIN `mosaic_group_members` gm ON gm.`group_id` = g.`id`
+     FROM `stavo_access_groups` g
+     LEFT JOIN `stavo_group_members` gm ON gm.`group_id` = g.`id`
      GROUP BY g.`id`, g.`name`, g.`description`, g.`is_system`
      ORDER BY g.`is_system` DESC, g.`name`"
 )->fetchAll();
-$permissions = $db->query("SELECT `perm_key`, `description` FROM `mosaic_permissions` ORDER BY `perm_key`")->fetchAll();
+$permissions = $db->query("SELECT `perm_key`, `description` FROM `stavo_permissions` ORDER BY `perm_key`")->fetchAll();
 $memberMap = [];
-foreach ($db->query("SELECT `group_id`, `user_id` FROM `mosaic_group_members`")->fetchAll() as $membership) {
+foreach ($db->query("SELECT `group_id`, `user_id` FROM `stavo_group_members`")->fetchAll() as $membership) {
     $memberMap[(string) $membership['group_id']][(int) $membership['user_id']] = true;
 }
 $groupPermissionMap = [];
-foreach ($db->query("SELECT `group_id`, `perm_key`, `allowed` FROM `mosaic_group_permissions`")->fetchAll() as $groupPermission) {
+foreach ($db->query("SELECT `group_id`, `perm_key`, `allowed` FROM `stavo_group_permissions`")->fetchAll() as $groupPermission) {
     $groupPermissionMap[(string) $groupPermission['group_id']][(string) $groupPermission['perm_key']] = (int) $groupPermission['allowed'];
 }
 $userOverrides = $db->query(
     "SELECT up.`user_id`, up.`perm_key`, up.`allowed`, u.`username`
-     FROM `mosaic_user_permissions` up
-     INNER JOIN `mosaic_users` u ON u.`id` = up.`user_id`
+     FROM `stavo_user_permissions` up
+     INNER JOIN `stavo_users` u ON u.`id` = up.`user_id`
      ORDER BY u.`username`, up.`perm_key`"
 )->fetchAll();
 ?>
@@ -338,13 +338,13 @@ $userOverrides = $db->query(
     .access-card { margin:0; }
     .access-table-wrap { overflow-x:auto; }
     .access-table { width:100%; border-collapse:collapse; }
-    .access-table th,.access-table td { padding:8px 10px; text-align:left; border-bottom:1px solid var(--mosaic-line); vertical-align:middle; }
-    .access-table th { color:var(--mosaic-plum); font-size:.86rem; }
+    .access-table th,.access-table td { padding:8px 10px; text-align:left; border-bottom:1px solid var(--stavo-line); vertical-align:middle; }
+    .access-table th { color:var(--stavo-plum); font-size:.86rem; }
     .access-table select { min-width:130px; }
-    .access-member-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:6px 12px; max-height:220px; overflow:auto; padding:8px; border:1px solid var(--mosaic-line); border-radius:10px; }
+    .access-member-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:6px 12px; max-height:220px; overflow:auto; padding:8px; border:1px solid var(--stavo-line); border-radius:10px; }
     .access-member-list label { display:flex; gap:7px; align-items:center; font-size:.9rem; }
     .access-danger { border:1px solid #e6b7c0; background:#fff7f8; }
-    .access-help { margin:0 0 14px; color:var(--mosaic-muted); font-size:.9rem; }
+    .access-help { margin:0 0 14px; color:var(--stavo-muted); font-size:.9rem; }
   </style>
 </head>
 <body>

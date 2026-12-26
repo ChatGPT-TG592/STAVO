@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicSendSecurityHeaders();
+stavoSendSecurityHeaders();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
@@ -34,10 +34,10 @@ function resolveSafeDisplayImage(string $rawPath): ?string
     return $clean;
 }
 
-$db = mosaicDb();
-$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+$db = stavoDb();
+$savedAppVersion = stavoSyncAppVersion($db, STAVO_APP_VERSION);
 
-$metaRows = $db->query("SELECT `meta_key`, `meta_value` FROM `mosaic_meta`")->fetchAll();
+$metaRows = $db->query("SELECT `meta_key`, `meta_value` FROM `stavo_meta`")->fetchAll();
 $metaMap = [];
 foreach ($metaRows as $r) {
     $decoded = json_decode((string) $r['meta_value'], true);
@@ -122,7 +122,7 @@ $layout = in_array(strtolower((string) ($displayConfig['layout'] ?? 'split')), [
     : 'split';
 $autoRotate = !empty($displayConfig['auto_rotate']);
 
-$sql = "SELECT * FROM `mosaic_slides` WHERE `visible` = 1";
+$sql = "SELECT * FROM `stavo_slides` WHERE `visible` = 1";
 if ($audience === 'public') {
     $sql .= " AND `audience` IN ('both', 'public')";
 } elseif ($audience === 'teachers') {
@@ -136,13 +136,27 @@ $slides = $stmt->fetchAll();
 
 $evStmt = $db->prepare(
     "SELECT `id`, `title`, `event_date`, `start_time`, `end_time`, `location`, `category`
-     FROM `mosaic_events`
+     FROM `stavo_events`
      WHERE `event_date` >= :today
      ORDER BY `event_date` ASC, `start_time` ASC
      LIMIT 6"
 );
 $evStmt->execute([':today' => date('Y-m-d')]);
 $upcomingEvents = $evStmt->fetchAll();
+
+$emergencyAlerts = $db->query(
+    "SELECT i.`id`, i.`title`, i.`severity`, i.`affected_area`, i.`summary`,
+            (
+                SELECT u.`message`
+                FROM `stavo_emergency_updates` u
+                WHERE u.`incident_id` = i.`id`
+                ORDER BY u.`created_at` DESC, u.`id` DESC
+                LIMIT 1
+            ) AS `latest_message`
+     FROM `stavo_emergency_incidents` i
+     WHERE i.`status` = 'active' AND i.`severity` IN ('warning', 'critical')
+     ORDER BY CASE i.`severity` WHEN 'critical' THEN 0 ELSE 1 END, i.`updated_at` DESC, i.`id` ASC"
+)->fetchAll();
 
 $p1 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_primary']) ? (string) $settings['accent_primary'] : '#6e1d36';
 $p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) ? (string) $settings['accent_secondary'] : '#36163b';
@@ -188,8 +202,8 @@ foreach ($slides as $sl) {
   <link rel="stylesheet" href="assets/style.css">
   <style>
     :root {
-      --mosaic-wine: <?= dh($p1) ?>;
-      --mosaic-plum: <?= dh($p2) ?>;
+      --stavo-wine: <?= dh($p1) ?>;
+      --stavo-plum: <?= dh($p2) ?>;
       --ticker-duration: <?= (int) $tickerSpeedSec ?>s;
     }
     body.kiosk-body {
@@ -223,7 +237,7 @@ foreach ($slides as $sl) {
       height: 380px;
       top: -90px;
       left: -60px;
-      background: radial-gradient(circle, var(--mosaic-wine), transparent 72%);
+      background: radial-gradient(circle, var(--stavo-wine), transparent 72%);
     }
     .kiosk-orb--2 {
       width: 420px;
@@ -241,12 +255,13 @@ foreach ($slides as $sl) {
     }
     .kiosk-top,
     .kiosk-main,
-    .kiosk-footer {
+    .kiosk-footer,
+    .kiosk-emergency-alerts {
       position: relative;
       z-index: 1;
     }
     .kiosk-top {
-      background: linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
+      background: linear-gradient(135deg, var(--stavo-wine), var(--stavo-plum));
       padding: 14px 0;
       border-bottom: 1px solid rgba(255,255,255,0.16);
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
@@ -304,6 +319,85 @@ foreach ($slides as $sl) {
       gap: 20px;
       padding-top: 22px;
       padding-bottom: 24px;
+    }
+    .kiosk-emergency-alerts {
+      display: grid;
+      gap: 12px;
+      padding-top: 18px;
+      padding-bottom: 0;
+    }
+    .kiosk-emergency-alert {
+      padding: 18px 24px;
+      border: 2px solid;
+      border-radius: 18px;
+      color: #fff;
+      transform-origin: center;
+    }
+    .kiosk-emergency-alert--critical {
+      background: linear-gradient(120deg, #681827, #3e101c);
+      border-color: #ff8290;
+      animation: kioskEmergencyPulseCritical 2.4s ease-in-out infinite;
+    }
+    .kiosk-emergency-alert--warning {
+      background: linear-gradient(120deg, #60420b, #392908);
+      border-color: #ffd166;
+      animation: kioskEmergencyPulseWarning 2.8s ease-in-out infinite;
+    }
+    .kiosk-emergency-alert-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 5px;
+    }
+    .kiosk-emergency-alert-label {
+      display: inline-flex;
+      align-items: center;
+      padding: 5px 9px;
+      border-radius: 7px;
+      background: rgba(0, 0, 0, .35);
+      font-size: .78rem;
+      font-weight: 900;
+      letter-spacing: .08em;
+    }
+    .kiosk-emergency-alert-state {
+      font-size: .78rem;
+      font-weight: 800;
+      letter-spacing: .08em;
+      opacity: .9;
+    }
+    .kiosk-emergency-alert h2 {
+      margin: 0 0 5px;
+      font-size: clamp(1.45rem, 2.4vw, 2rem);
+      line-height: 1.15;
+      overflow-wrap: anywhere;
+    }
+    .kiosk-emergency-alert-area {
+      margin: 0 0 8px;
+      font-size: 1rem;
+      font-weight: 700;
+    }
+    .kiosk-emergency-alert p {
+      margin: 0;
+      font-size: clamp(1rem, 1.5vw, 1.2rem);
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+    .kiosk-emergency-alert-update {
+      margin-top: 8px !important;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255,255,255,.25);
+    }
+    @keyframes kioskEmergencyPulseCritical {
+      0%, 100% { transform: scale(1); box-shadow: 0 12px 30px rgba(0,0,0,.28); }
+      50% { transform: scale(1.006); box-shadow: 0 14px 36px rgba(255,70,90,.32); }
+    }
+    @keyframes kioskEmergencyPulseWarning {
+      0%, 100% { transform: scale(1); box-shadow: 0 12px 30px rgba(0,0,0,.25); }
+      50% { transform: scale(1.005); box-shadow: 0 14px 34px rgba(255,195,60,.27); }
+    }
+    @media (max-width: 600px) {
+      .kiosk-emergency-alert { padding: 15px 17px; }
     }
     @media (min-width: 960px) {
       .kiosk-main--split {
@@ -462,6 +556,7 @@ foreach ($slides as $sl) {
     }
     @media (prefers-reduced-motion: reduce) {
       .kiosk-orb,
+      .kiosk-emergency-alert,
       .slide-stage.is-animating {
         animation: none !important;
       }
@@ -513,6 +608,34 @@ foreach ($slides as $sl) {
     </div>
   </div>
 </header>
+
+<?php if ($emergencyAlerts !== []): ?>
+  <section class="container kiosk-emergency-alerts" aria-label="Aktive Notfallmeldungen" aria-live="assertive">
+    <?php foreach ($emergencyAlerts as $emergencyAlert):
+        $severity = (string) $emergencyAlert['severity'];
+        $severityLabel = $severity === 'critical' ? 'KRITISCH' : 'ERHÖHTE AUFMERKSAMKEIT';
+        $summary = trim((string) $emergencyAlert['summary']);
+        $latestMessage = trim((string) ($emergencyAlert['latest_message'] ?? ''));
+    ?>
+      <article class="kiosk-emergency-alert kiosk-emergency-alert--<?= dh($severity) ?>" role="alert">
+        <div class="kiosk-emergency-alert-head">
+          <span class="kiosk-emergency-alert-label"><?= dh($severityLabel) ?></span>
+          <span class="kiosk-emergency-alert-state">AKTIVE LAGE</span>
+        </div>
+        <h2><?= dh((string) $emergencyAlert['title']) ?></h2>
+        <?php if ((string) $emergencyAlert['affected_area'] !== ''): ?>
+          <p class="kiosk-emergency-alert-area">Betroffener Bereich: <?= dh((string) $emergencyAlert['affected_area']) ?></p>
+        <?php endif; ?>
+        <?php if ($summary !== ''): ?>
+          <p><?= nl2br(dh($summary)) ?></p>
+        <?php endif; ?>
+        <?php if ($latestMessage !== '' && $latestMessage !== $summary): ?>
+          <p class="kiosk-emergency-alert-update"><strong>Aktueller Stand:</strong> <?= nl2br(dh($latestMessage)) ?></p>
+        <?php endif; ?>
+      </article>
+    <?php endforeach; ?>
+  </section>
+<?php endif; ?>
 
 <main class="container <?= $layout === 'split' ? 'kiosk-main kiosk-main--split' : 'kiosk-main' ?>">
   <?php if (empty($slidesPayload)): ?>
@@ -735,6 +858,6 @@ foreach ($slides as $sl) {
   scheduleNext();
 })();
 </script>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, true) ?>
+<?= stavoRenderAutoSyncScript('api_sync.php', 60000, true) ?>
 </body>
 </html>

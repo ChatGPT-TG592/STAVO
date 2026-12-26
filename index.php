@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
@@ -57,10 +57,10 @@ function resolveSafeAssetPath(string $rawPath): ?string
     return $clean;
 }
 
-$db = mosaicDb();
-$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+$db = stavoDb();
+$savedAppVersion = stavoSyncAppVersion($db, STAVO_APP_VERSION);
 
-$metaRows = $db->query("SELECT `meta_key`, `meta_value` FROM `mosaic_meta`")->fetchAll();
+$metaRows = $db->query("SELECT `meta_key`, `meta_value` FROM `stavo_meta`")->fetchAll();
 $metaMap = [];
 foreach ($metaRows as $r) {
     $decoded = json_decode((string) $r['meta_value'], true);
@@ -120,14 +120,14 @@ if ($announcements === []) {
 
 $blocks = $db->query(
     "SELECT `id`, `block_type`, `title`, `subtitle`, `body`, `items_json`
-     FROM `mosaic_blocks`
+     FROM `stavo_blocks`
      WHERE `visible` = 1
      ORDER BY `sort_order` ASC, `id` ASC"
 )->fetchAll();
 
 $events = $db->query(
     "SELECT `id`, `title`, `event_date`, `start_time`, `end_time`, `location`, `category`, `description`
-     FROM `mosaic_events`
+     FROM `stavo_events`
      ORDER BY `event_date` ASC, `start_time` ASC"
 )->fetchAll();
 
@@ -153,7 +153,7 @@ $p2 = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_secondary']) 
 $faviconPath = $ownLogoFile ?? $schoolLogoFile;
 $socialImage = resolveSafeAssetPath('assets/STAVO Banner.png') ?? $ownLogoFile ?? $schoolLogoFile;
 
-$a11y = $_SESSION['mosaic_a11y'] ?? [];
+$a11y = $_SESSION['stavo_a11y'] ?? [];
 $bodyClasses = [];
 if (!empty($a11y['large_text'])) {
     $bodyClasses[] = 'a11y-large-text';
@@ -186,8 +186,8 @@ if (!empty($a11y['reduced_motion'])) {
   <?php endif; ?>
   <style>
     :root {
-      --mosaic-wine: <?= h($p1) ?>;
-      --mosaic-plum: <?= h($p2) ?>;
+      --stavo-wine: <?= h($p1) ?>;
+      --stavo-plum: <?= h($p2) ?>;
     }
     body.a11y-large-text { font-size: 1.12rem; }
     body.a11y-high-contrast .surface,
@@ -207,16 +207,16 @@ if (!empty($a11y['reduced_motion'])) {
     }
     .hero-card {
       background:
-        linear-gradient(90deg, var(--mosaic-plum) 0%, rgba(54, 22, 59, 0.96) 48%, rgba(18, 6, 30, 0.24) 100%),
+        linear-gradient(90deg, var(--stavo-plum) 0%, rgba(54, 22, 59, 0.96) 48%, rgba(18, 6, 30, 0.24) 100%),
         url("assets/STAVO Banner.png") right center / auto 100% no-repeat,
-        linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
+        linear-gradient(135deg, var(--stavo-wine), var(--stavo-plum));
     }
     @media (max-width: 640px) {
       .hero-card {
         background:
           linear-gradient(90deg, rgba(54, 22, 59, 0.97), rgba(54, 22, 59, 0.84)),
           url("assets/STAVO Banner.png") center / cover no-repeat,
-          linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
+          linear-gradient(135deg, var(--stavo-wine), var(--stavo-plum));
       }
     }
   </style>
@@ -249,7 +249,7 @@ if (!empty($a11y['reduced_motion'])) {
         <?php foreach ($blocks as $b): ?>
           <li><a href="#block-<?= h((string) $b['id']) ?>"><?= h((string) $b['title']) ?></a></li>
         <?php endforeach; ?>
-        <li><a href="mosaic_hub.php">Hilfe &amp; Hub</a></li>
+        <li><a href="stavo_hub.php">Hilfe &amp; Hub</a></li>
         <li><a href="student_parent.php">Schüler &amp; Eltern</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
         <li><a href="plan.php">Stunden- &amp; Vertretungsplan</a></li>
@@ -289,7 +289,7 @@ if (!empty($a11y['reduced_motion'])) {
       <div style="display:flex; gap:10px; flex-wrap:wrap;">
         <a class="btn btn-light" href="plan.php">Stunden- &amp; Vertretungsplan</a>
         <a class="btn btn-outline-light" href="#kalender">Termine ansehen</a>
-        <a class="btn btn-outline-light" href="mosaic_hub.php">Hilfe &amp; Gesprächsanfrage</a>
+        <a class="btn btn-outline-light" href="stavo_hub.php">Hilfe &amp; Gesprächsanfrage</a>
         <a class="btn btn-outline-light" href="student_parent.php">Schüler- &amp; Elternbereich</a>
       </div>
     </div>
@@ -304,11 +304,11 @@ if (!empty($a11y['reduced_motion'])) {
     <div class="calendar-layout">
       <div class="surface">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-          <strong><?= h(mosaicFormatMonthYear($firstTs)) ?></strong>
+          <strong><?= h(stavoFormatMonthYear($firstTs)) ?></strong>
           <div style="display:flex; gap:6px;">
-            <a class="btn btn-outline-light" style="color:var(--mosaic-ink); border-color:var(--mosaic-line); padding:5px 10px;" href="?ym=<?= h($prevYm) ?>#kalender">←</a>
-            <a class="btn btn-outline-light" style="color:var(--mosaic-ink); border-color:var(--mosaic-line); padding:5px 10px;" href="?ym=<?= h(date('Y-m')) ?>#kalender">Heute</a>
-            <a class="btn btn-outline-light" style="color:var(--mosaic-ink); border-color:var(--mosaic-line); padding:5px 10px;" href="?ym=<?= h($nextYm) ?>#kalender">→</a>
+            <a class="btn btn-outline-light" style="color:var(--stavo-ink); border-color:var(--stavo-line); padding:5px 10px;" href="?ym=<?= h($prevYm) ?>#kalender">←</a>
+            <a class="btn btn-outline-light" style="color:var(--stavo-ink); border-color:var(--stavo-line); padding:5px 10px;" href="?ym=<?= h(date('Y-m')) ?>#kalender">Heute</a>
+            <a class="btn btn-outline-light" style="color:var(--stavo-ink); border-color:var(--stavo-line); padding:5px 10px;" href="?ym=<?= h($nextYm) ?>#kalender">→</a>
           </div>
         </div>
 
@@ -333,14 +333,14 @@ if (!empty($a11y['reduced_motion'])) {
       <div style="min-width:0;">
         <?php if (empty($events)): ?>
           <div class="surface">
-            <p style="margin:0; color:var(--mosaic-muted);">Aktuell sind keine Termine eingetragen.</p>
+            <p style="margin:0; color:var(--stavo-muted);">Aktuell sind keine Termine eingetragen.</p>
           </div>
         <?php else: ?>
           <?php foreach ($events as $ev): ?>
             <article class="event-card">
               <div class="event-top">
                 <span class="tag"><?= h((string) $ev['category']) ?></span>
-                <small style="color:var(--mosaic-muted); font-weight:600;">
+                <small style="color:var(--stavo-muted); font-weight:600;">
                   <?= h((string) $ev['event_date']) ?>
                   <?php if ((string) $ev['start_time'] !== ''): ?>
                     · <?= h((string) $ev['start_time']) ?><?= (string) $ev['end_time'] !== '' ? '–' . h((string) $ev['end_time']) : '' ?>
@@ -349,7 +349,7 @@ if (!empty($a11y['reduced_motion'])) {
               </div>
               <h3 style="margin:0 0 4px; font-size:1.1rem;"><?= h((string) $ev['title']) ?></h3>
               <?php if ((string) $ev['location'] !== ''): ?>
-                <div style="font-size:0.88rem; color:var(--mosaic-muted); margin-bottom:6px;">Ort: <?= h((string) $ev['location']) ?></div>
+                <div style="font-size:0.88rem; color:var(--stavo-muted); margin-bottom:6px;">Ort: <?= h((string) $ev['location']) ?></div>
               <?php endif; ?>
               <?php if ((string) $ev['description'] !== ''): ?>
                 <p style="margin:0; font-size:0.95rem;"><?= nl2br(h((string) $ev['description'])) ?></p>
@@ -401,7 +401,7 @@ if (!empty($a11y['reduced_motion'])) {
           <?php foreach ($items as $it): ?>
             <details class="faq-item">
               <summary><?= h((string) ($it['title'] ?? '')) ?></summary>
-              <div style="margin-top:8px; color:var(--mosaic-muted);">
+              <div style="margin-top:8px; color:var(--stavo-muted);">
                 <?= nl2br(h((string) ($it['text'] ?? $it['meta'] ?? ''))) ?>
               </div>
             </details>
@@ -416,7 +416,7 @@ if (!empty($a11y['reduced_motion'])) {
   <div class="container footer-inner">
     <span><?= h((string) $settings['legal_note']) ?> · Version <?= h($savedAppVersion) ?></span>
     <div style="display:flex; gap:14px; flex-wrap:wrap;">
-      <a href="mosaic_hub.php">Hilfe &amp; Hub</a>
+      <a href="stavo_hub.php">Hilfe &amp; Hub</a>
       <a href="portal_insights.php">Barrierefreiheit &amp; Kennzahlen</a>
       <a href="student_parent.php">Schüler &amp; Eltern</a>
       <a href="teachers.php">Lehrer-Portal</a>
@@ -425,6 +425,6 @@ if (!empty($a11y['reduced_motion'])) {
     </div>
   </div>
 </footer>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, true) ?>
+<?= stavoRenderAutoSyncScript('api_sync.php', 60000, true) ?>
 </body>
 </html>

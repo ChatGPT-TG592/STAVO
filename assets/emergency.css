@@ -30,13 +30,13 @@
 .emergency-plans-section > h2,
 .staff-emergency section > h2 {
   margin: 0 0 16px;
-  color: var(--mosaic-plum);
+  color: var(--stavo-plum);
   font-size: clamp(1.15rem, 2vw, 1.35rem);
 }
 
 .emergency-intro,
 .emergency-muted {
-  color: var(--mosaic-muted);
+  color: var(--stavo-muted);
 }
 
 .emergency-grid,
@@ -62,7 +62,7 @@
 .emergency-plans-page .field label {
   display: block;
   margin-bottom: 6px;
-  color: var(--mosaic-ink);
+  color: var(--stavo-ink);
   font-size: 0.9rem;
   font-weight: 650;
 }
@@ -81,7 +81,7 @@
   border: 1px solid #d5c7d0;
   border-radius: 10px;
   background: #fff;
-  color: var(--mosaic-ink);
+  color: var(--stavo-ink);
   font: inherit;
 }
 
@@ -97,7 +97,7 @@
 .emergency-plans-page .field input:focus-visible,
 .emergency-plans-page .field select:focus-visible,
 .emergency-plans-page .field textarea:focus-visible {
-  border-color: var(--mosaic-wine);
+  border-color: var(--stavo-wine);
   outline: 3px solid rgba(110, 29, 54, 0.16);
 }
 
@@ -108,7 +108,7 @@
 
 .emergency-page .btn,
 .emergency-plans-page .btn {
-  background: linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
+  background: linear-gradient(135deg, var(--stavo-wine), var(--stavo-plum));
   color: #fff;
   font-family: inherit;
 }
@@ -193,7 +193,7 @@
 .staff-emergency-plan {
   min-width: 0;
   padding: clamp(16px, 2vw, 22px);
-  border: 1px solid var(--mosaic-line);
+  border: 1px solid var(--stavo-line);
   border-radius: 16px;
   background: #fff;
   box-shadow: 0 4px 14px rgba(54, 22, 59, 0.045);
@@ -201,7 +201,7 @@
 }
 
 .emergency-card {
-  border-left: 4px solid var(--mosaic-rose);
+  border-left: 4px solid var(--stavo-rose);
 }
 
 .emergency-card-head,
@@ -217,7 +217,7 @@
 .staff-emergency-card h3,
 .staff-emergency-plan h3 {
   margin: 0 0 8px;
-  color: var(--mosaic-plum);
+  color: var(--stavo-plum);
   font-size: 1.12rem;
   line-height: 1.35;
 }
@@ -237,7 +237,7 @@
   border: 1px solid #e7d7e4;
   border-radius: 999px;
   background: #f7eff6;
-  color: var(--mosaic-wine);
+  color: var(--stavo-wine);
   font-size: 0.78rem;
   font-weight: 700;
 }
@@ -272,7 +272,7 @@
   flex-wrap: wrap;
   gap: 7px 16px;
   margin: 10px 0 14px;
-  color: var(--mosaic-muted);
+  color: var(--stavo-muted);
   font-size: 0.88rem;
 }
 
@@ -301,7 +301,7 @@
 .emergency-timeline li,
 .staff-emergency-timeline li {
   padding: 10px 12px;
-  border-left: 3px solid var(--mosaic-line);
+  border-left: 3px solid var(--stavo-line);
   border-radius: 0 10px 10px 0;
   background: #fbf9fc;
   overflow-wrap: anywhere;
@@ -311,18 +311,18 @@
 .staff-emergency-timeline time {
   display: block;
   margin-bottom: 4px;
-  color: var(--mosaic-muted);
+  color: var(--stavo-muted);
   font-size: 0.82rem;
 }
 
 .emergency-update-details {
   margin-top: 16px;
-  border-top: 1px solid var(--mosaic-line);
+  border-top: 1px solid var(--stavo-line);
 }
 
 .emergency-update-details > summary {
   padding: 14px 0 2px;
-  color: var(--mosaic-wine);
+  color: var(--stavo-wine);
   font-weight: 700;
   cursor: pointer;
 }
@@ -333,7 +333,7 @@
 
 .emergency-update-form {
   padding-top: 14px;
-  border-top: 1px solid var(--mosaic-line);
+  border-top: 1px solid var(--stavo-line);
 }
 
 .emergency-plan-row {
@@ -353,7 +353,7 @@
 
 .emergency-plan-meta,
 .staff-emergency-meta {
-  color: var(--mosaic-muted);
+  color: var(--stavo-muted);
   font-size: 0.88rem;
   line-height: 1.55;
 }
@@ -371,7 +371,7 @@
 }
 
 .staff-emergency-plan {
-  border-left: 4px solid var(--mosaic-wine);
+  border-left: 4px solid var(--stavo-wine);
 }
 
 .staff-emergency-plan h3 {
@@ -380,13 +380,13 @@
 
 .staff-emergency-plan h4 {
   margin: 18px 0 7px;
-  color: var(--mosaic-plum);
+  color: var(--stavo-plum);
   font-size: 0.96rem;
 }
 
 .staff-emergency-plan-body {
   padding: 12px 14px;
-  border: 1px solid var(--mosaic-line);
+  border: 1px solid var(--stavo-line);
   border-radius: 10px;
   background: #fbf9fc;
   white-space: pre-wrap;

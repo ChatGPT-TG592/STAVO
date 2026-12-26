@@ -2,17 +2,17 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
-$db = mosaicDb();
-$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+$db = stavoDb();
+$savedAppVersion = stavoSyncAppVersion($db, STAVO_APP_VERSION);
 $currentUser = '';
 $currentSessionKey = '';
-foreach (['mosaic_teacher_user', 'mosaic_db_user'] as $sessionKey) {
+foreach (['stavo_teacher_user', 'stavo_db_user'] as $sessionKey) {
     if (isset($_SESSION[$sessionKey]) && is_string($_SESSION[$sessionKey]) && trim($_SESSION[$sessionKey]) !== '') {
         $currentUser = strtolower(trim($_SESSION[$sessionKey]));
         $currentSessionKey = $sessionKey;
@@ -23,40 +23,50 @@ if ($currentUser === '') {
     header('Location: teachers.php');
     exit;
 }
-if (!mosaicHasPermission($db, $currentUser, 'emergency.view')) {
+if (!stavoHasPermission($db, $currentUser, 'emergency.view')) {
     http_response_code(403);
     exit('Keine Berechtigung für das Mitarbeiter-Lagebild.');
 }
 header('Cache-Control: no-store, private, max-age=0');
-$logoutUrl = $currentSessionKey === 'mosaic_db_user' ? 'admin.php?logout=1' : 'teachers.php?logout=1';
+$logoutUrl = $currentSessionKey === 'stavo_db_user' ? 'admin.php?logout=1' : 'teachers.php?logout=1';
+$settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+$settingsStmt->execute();
+$settingsRaw = $settingsStmt->fetchColumn();
+$schoolSettings = is_string($settingsRaw) ? json_decode($settingsRaw, true) : [];
+$schoolSettings = is_array($schoolSettings) ? $schoolSettings : [];
+$schoolRegionCode = is_string($schoolSettings['school_region'] ?? null) ? $schoolSettings['school_region'] : '';
 
 function emergencyDisplayEscape(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-$plans = $db->query(
+$plansStmt = $db->prepare(
     "SELECT `situation`, `title`, `official_source`, `purpose`, `procedure_text`, `communication`, `approved_by`, `approved_at`
-     FROM `mosaic_emergency_plans`
-     WHERE `status` = 'approved'
+     FROM `stavo_emergency_plans`
+     WHERE `status` = 'approved' AND `school_region` = :region
      ORDER BY `situation`, `title`"
-)->fetchAll();
-$incidents = $db->query(
+);
+$plansStmt->execute([':region' => $schoolRegionCode]);
+$plans = $plansStmt->fetchAll();
+$incidentsStmt = $db->prepare(
     "SELECT i.`id`, i.`title`, i.`status`, i.`severity`, i.`affected_area`, i.`summary`, i.`coordinator`,
             i.`updated_at`, p.`title` AS `plan_title`, p.`status` AS `plan_status`
-     FROM `mosaic_emergency_incidents` i
-     LEFT JOIN `mosaic_emergency_plans` p ON p.`id` = i.`plan_id`
+     FROM `stavo_emergency_incidents` i
+     LEFT JOIN `stavo_emergency_plans` p ON p.`id` = i.`plan_id` AND p.`school_region` = :region
      WHERE i.`status` != 'resolved'
      ORDER BY i.`updated_at` DESC
      LIMIT 50"
-)->fetchAll();
+);
+$incidentsStmt->execute([':region' => $schoolRegionCode]);
+$incidents = $incidentsStmt->fetchAll();
 $updatesByIncident = [];
 if ($incidents !== []) {
     $ids = array_column($incidents, 'id');
     $placeholders = implode(', ', array_fill(0, count($ids), '?'));
     $updatesStmt = $db->prepare(
         "SELECT `incident_id`, `message`, `created_by`, `created_at`
-         FROM `mosaic_emergency_updates`
+         FROM `stavo_emergency_updates`
          WHERE `incident_id` IN (" . $placeholders . ")
          ORDER BY `created_at` DESC
          LIMIT 500"
@@ -89,7 +99,7 @@ $severityLabels = ['information' => 'Information', 'warning' => 'Erhöhte Aufmer
     <nav aria-label="Mitarbeiter-Lagebild-Navigation">
       <ul class="nav-list">
         <li><a href="teachers.php">Lehrkräfte-Portal</a></li>
-        <?php if (mosaicHasPermission($db, $currentUser, 'system.manage')): ?><li><a href="emergency_admin.php">Lageverwaltung</a></li><?php endif; ?>
+        <?php if (stavoHasPermission($db, $currentUser, 'system.manage')): ?><li><a href="emergency_admin.php">Lageverwaltung</a></li><?php endif; ?>
         <li><a href="<?= emergencyDisplayEscape($logoutUrl) ?>">Abmelden</a></li>
       </ul>
     </nav>
@@ -99,7 +109,7 @@ $severityLabels = ['information' => 'Information', 'warning' => 'Erhöhte Aufmer
   <section class="hero"><div class="hero-card">
     <span class="hero-eyebrow">Nur für berechtigte Mitarbeitende</span>
     <h1>Mitarbeiter-Lagebild</h1>
-    <p>Zeigt freigegebene, standortspezifische Pläne und die derzeit erfassten Lagen. Die offiziellen schulischen Alarm- und Notfallabläufe haben immer Vorrang.</p>
+    <p>Zeigt freigegebene Pläne für die konfigurierte Schulregion und die derzeit erfassten Lagen. Die offiziellen schulischen Alarm- und Notfallabläufe haben immer Vorrang.</p>
   </div></section>
 
   <section class="surface">
@@ -142,7 +152,7 @@ $severityLabels = ['information' => 'Information', 'warning' => 'Erhöhte Aufmer
   <section class="surface">
     <h2>Freigegebene Notfallpläne</h2>
     <?php if ($plans === []): ?>
-      <p>Für diesen Schulstandort sind noch keine Pläne freigegeben. Maßgeblich bleiben die offiziellen schulischen Unterlagen.</p>
+      <p><?= $schoolRegionCode === '' ? 'Die Schulregion ist noch nicht konfiguriert.' : 'Für diese Schulregion sind noch keine Pläne freigegeben.' ?> Maßgeblich bleiben die offiziellen schulischen Unterlagen.</p>
     <?php else: ?>
       <div class="staff-emergency-list">
         <?php foreach ($plans as $plan): ?>

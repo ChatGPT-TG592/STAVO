@@ -2,14 +2,14 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicSendSecurityHeaders();
+stavoSendSecurityHeaders();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
-$db = mosaicDb();
-$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+$db = stavoDb();
+$savedAppVersion = stavoSyncAppVersion($db, STAVO_APP_VERSION);
 $date = is_string($_GET['date'] ?? null) ? $_GET['date'] : date('Y-m-d');
 if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
     $date = date('Y-m-d');
@@ -20,9 +20,9 @@ if (!checkdate($month, $day, $year)) {
 }
 
 $classes = $db->query(
-    "SELECT `class_name` FROM `mosaic_classes`
-     UNION SELECT DISTINCT `class_name` FROM `mosaic_timetable_entries`
-     UNION SELECT DISTINCT `class_name` FROM `mosaic_substitutions`
+    "SELECT `class_name` FROM `stavo_classes`
+     UNION SELECT DISTINCT `class_name` FROM `stavo_timetable_entries`
+     UNION SELECT DISTINCT `class_name` FROM `stavo_substitutions`
      ORDER BY `class_name`"
 )->fetchAll(PDO::FETCH_COLUMN);
 $className = is_string($_GET['class'] ?? null) ? trim($_GET['class']) : '';
@@ -31,7 +31,7 @@ if (!in_array($className, $classes, true)) {
 }
 
 $periodTimes = [];
-foreach ($db->query("SELECT `period_number`, `start_time`, `end_time` FROM `mosaic_period_times` WHERE `period_number` BETWEEN 1 AND 9")->fetchAll() as $row) {
+foreach ($db->query("SELECT `period_number`, `start_time`, `end_time` FROM `stavo_period_times` WHERE `period_number` BETWEEN 1 AND 9")->fetchAll() as $row) {
     $periodTimes[(int) $row['period_number']] = $row;
 }
 
@@ -41,7 +41,7 @@ $allSubstitutions = [];
 if ($className !== '') {
     $stmt = $db->prepare(
         "SELECT `weekday`, `period_number`, `period_count`, `subject`, `teacher`, `room`
-         FROM `mosaic_timetable_entries`
+         FROM `stavo_timetable_entries`
          WHERE `class_name` = :class_name
          ORDER BY `weekday`, `period_number`"
     );
@@ -57,7 +57,7 @@ if ($className !== '') {
 
  $stmt = $db->prepare(
     "SELECT `class_name`, `period_number`, `period_count`, `status`, `subject`, `teacher`, `room`, `notes`
-     FROM `mosaic_substitutions`
+     FROM `stavo_substitutions`
      WHERE `substitute_date` = :date
      ORDER BY `class_name`, `period_number`"
 );
@@ -100,19 +100,19 @@ function planEscape(string $value): string
     .plan-filter .field { margin:0; }
     .plan-filter .btn { margin-bottom:0; }
     .plan-section-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin:0 0 14px; }
-    .plan-section-heading h2 { margin:0; color:var(--mosaic-plum); font-size:1.2rem; }
-    .plan-section-heading p { margin:4px 0 0; color:var(--mosaic-muted); font-size:.9rem; }
-    .plan-table-wrap { overflow-x:auto; border:1px solid var(--mosaic-line); border-radius:12px; }
+    .plan-section-heading h2 { margin:0; color:var(--stavo-plum); font-size:1.2rem; }
+    .plan-section-heading p { margin:4px 0 0; color:var(--stavo-muted); font-size:.9rem; }
+    .plan-table-wrap { overflow-x:auto; border:1px solid var(--stavo-line); border-radius:12px; }
     .plan-table { width:100%; min-width:720px; border-collapse:collapse; }
-    .plan-table th,.plan-table td { border-bottom:1px solid var(--mosaic-line); padding:11px 12px; text-align:left; vertical-align:top; }
-    .plan-table thead th { background:#f6effa; color:var(--mosaic-plum); font-size:.85rem; }
+    .plan-table th,.plan-table td { border-bottom:1px solid var(--stavo-line); padding:11px 12px; text-align:left; vertical-align:top; }
+    .plan-table thead th { background:#f6effa; color:var(--stavo-plum); font-size:.85rem; }
     .plan-table tbody tr:last-child > * { border-bottom:0; }
     .plan-table tbody tr:nth-child(even) { background:#fcfafc; }
     .plan-table .selected-day { background:#fff7e6; }
-    .plan-table-time { display:block; margin-top:3px; color:var(--mosaic-muted); font-size:.82rem; white-space:nowrap; }
+    .plan-table-time { display:block; margin-top:3px; color:var(--stavo-muted); font-size:.82rem; white-space:nowrap; }
     .plan-change-badge { display:inline-block; margin-bottom:5px; padding:3px 8px; border:1px solid #f3b6c2; border-radius:999px; background:#fff0f3; color:#7d152b; font-size:.72rem; font-weight:800; letter-spacing:.03em; }
-    .plan-empty-state { margin:0; padding:14px 16px; border-radius:12px; background:#f8f3f8; color:var(--mosaic-muted); }
-    .plan-disclaimer { margin:0; color:var(--mosaic-muted); font-size:.84rem; }
+    .plan-empty-state { margin:0; padding:14px 16px; border-radius:12px; background:#f8f3f8; color:var(--stavo-muted); }
+    .plan-disclaimer { margin:0; color:var(--stavo-muted); font-size:.84rem; }
     @media (max-width:639px) {
       .plan-table th,.plan-table td { padding:9px; }
       .plan-section-heading h2 { font-size:1.08rem; }
@@ -276,6 +276,6 @@ function planEscape(string $value): string
   <?php endif; ?>
   <p class="plan-disclaimer">Öffentliche Anzeige. Bitte keine personenbezogenen oder vertraulichen Angaben in Vertretungshinweisen eintragen.</p>
 </main>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, true) ?>
+<?= stavoRenderAutoSyncScript('api_sync.php', 60000, true) ?>
 </body>
 </html>

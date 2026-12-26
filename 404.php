@@ -14,11 +14,11 @@ http_response_code(404);
 <main class="container" style="padding:72px 20px;">
   <div class="surface" style="max-width:560px; margin:0 auto; text-align:center;">
     <span class="tag">404</span>
-    <h1 style="margin:12px 0 8px; color:var(--mosaic-plum);">Diese Seite gibt es hier nicht</h1>
-    <p style="color:var(--mosaic-muted); margin:0 0 22px;">
+    <h1 style="margin:12px 0 8px; color:var(--stavo-plum);">Diese Seite gibt es hier nicht</h1>
+    <p style="color:var(--stavo-muted); margin:0 0 22px;">
       Der aufgerufene Link ist veraltet oder falsch geschrieben. Über die Startseite gelangst du zurück zu STAVO.
     </p>
-    <a class="btn btn-primary" style="background:var(--mosaic-wine); color:#fff;" href="index.php">Zur Startseite</a>
+    <a class="btn btn-primary" style="background:var(--stavo-wine); color:#fff;" href="index.php">Zur Startseite</a>
   </div>
 </main>
 </body>

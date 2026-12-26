@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
@@ -27,14 +27,14 @@ function verifySpCsrf(): bool
     return is_string($token) && hash_equals(spCsrfToken(), $token);
 }
 
-$db = mosaicDb();
+$db = stavoDb();
 $errors = [];
 
 if (isset($_GET['logout'])) {
-    if (!empty($_SESSION['mosaic_sp_user'])) {
-        mosaicWriteAuditLog($db, (string) $_SESSION['mosaic_sp_user'], 'auth.sp_logout', 'session', '', 'Logout Schüler/Eltern');
+    if (!empty($_SESSION['stavo_sp_user'])) {
+        stavoWriteAuditLog($db, (string) $_SESSION['stavo_sp_user'], 'auth.sp_logout', 'session', '', 'Logout Schüler/Eltern');
     }
-    unset($_SESSION['mosaic_sp_user'], $_SESSION['mosaic_sp_role']);
+    unset($_SESSION['stavo_sp_user'], $_SESSION['stavo_sp_role']);
     header('Location: student_parent.php');
     exit;
 }
@@ -48,32 +48,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sp_lo
         if (!verifyDbCredentials($u, $p)) {
             $errors[] = 'Benutzername oder Passwort ungültig.';
         } else {
-            $rStmt = $db->prepare("SELECT `role` FROM `mosaic_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
+            $rStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
             $rStmt->execute([':u' => $u]);
             $role = strtolower((string) ($rStmt->fetchColumn() ?? ''));
             session_regenerate_id(true);
-            $_SESSION['mosaic_sp_user'] = $u;
-            $_SESSION['mosaic_sp_role'] = $role !== '' ? $role : 'student';
-            mosaicWriteAuditLog($db, $u, 'auth.sp_login', 'session', $u, 'Login Schüler/Eltern');
+            $_SESSION['stavo_sp_user'] = $u;
+            $_SESSION['stavo_sp_role'] = $role !== '' ? $role : 'student';
+            stavoWriteAuditLog($db, $u, 'auth.sp_login', 'session', $u, 'Login Schüler/Eltern');
             header('Location: student_parent.php');
             exit;
         }
     }
 }
 
-$spUser = isset($_SESSION['mosaic_sp_user']) && is_string($_SESSION['mosaic_sp_user']) && $_SESSION['mosaic_sp_user'] !== ''
-    ? strtolower(trim($_SESSION['mosaic_sp_user']))
+$spUser = isset($_SESSION['stavo_sp_user']) && is_string($_SESSION['stavo_sp_user']) && $_SESSION['stavo_sp_user'] !== ''
+    ? strtolower(trim($_SESSION['stavo_sp_user']))
     : null;
 $spRole = '';
 if ($spUser !== null) {
-    $accountStmt = $db->prepare("SELECT `role` FROM `mosaic_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
+    $accountStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
     $accountStmt->execute([':u' => $spUser]);
     $spRole = strtolower((string) ($accountStmt->fetchColumn() ?? ''));
     if ($spRole === '') {
-        unset($_SESSION['mosaic_sp_user'], $_SESSION['mosaic_sp_role']);
+        unset($_SESSION['stavo_sp_user'], $_SESSION['stavo_sp_role']);
         $spUser = null;
     } else {
-        $_SESSION['mosaic_sp_role'] = $spRole;
+        $_SESSION['stavo_sp_role'] = $spRole;
     }
 }
 
@@ -82,8 +82,8 @@ $classbookEntries = [];
 $hasStudentParentAccess = false;
 
 if ($spUser !== null) {
-    $canViewAllStudents = mosaicHasPermission($db, $spUser, 'students.view');
-    $canViewClassbook = mosaicHasPermission($db, $spUser, 'classbook.view');
+    $canViewAllStudents = stavoHasPermission($db, $spUser, 'students.view');
+    $canViewClassbook = stavoHasPermission($db, $spUser, 'classbook.view');
     $hasStudentParentAccess = $canViewAllStudents
         || $canViewClassbook
         || in_array($spRole, ['student', 'parent'], true);
@@ -91,8 +91,8 @@ if ($spUser !== null) {
     if ($spRole === 'parent' && !$canViewAllStudents) {
         $stStmt = $db->prepare(
             "SELECT s.*, ps.relation_label
-             FROM `mosaic_parent_students` ps
-             INNER JOIN `mosaic_students` s ON s.id = ps.student_id
+             FROM `stavo_parent_students` ps
+             INNER JOIN `stavo_students` s ON s.id = ps.student_id
              WHERE LOWER(ps.parent_username) = :u AND s.active = 1 AND s.share_with_parents = 1
              ORDER BY s.display_name ASC"
         );
@@ -101,7 +101,7 @@ if ($spUser !== null) {
 
         if ($canViewClassbook) {
             $cbStmt = $db->query(
-                "SELECT * FROM `mosaic_classbook_entries`
+                "SELECT * FROM `stavo_classbook_entries`
                  WHERE `visible_to_parents` = 1
                  ORDER BY `entry_date` DESC, `created_at` DESC
                  LIMIT 30"
@@ -110,7 +110,7 @@ if ($spUser !== null) {
         }
     } elseif ($spRole === 'student' && !$canViewAllStudents) {
         $stStmt = $db->prepare(
-            "SELECT * FROM `mosaic_students`
+            "SELECT * FROM `stavo_students`
              WHERE LOWER(`username`) = :u AND `active` = 1"
         );
         $stStmt->execute([':u' => $spUser]);
@@ -118,7 +118,7 @@ if ($spUser !== null) {
 
         if ($canViewClassbook) {
             $cbStmt = $db->query(
-                "SELECT * FROM `mosaic_classbook_entries`
+                "SELECT * FROM `stavo_classbook_entries`
                  WHERE `visible_to_students` = 1
                  ORDER BY `entry_date` DESC, `created_at` DESC
                  LIMIT 30"
@@ -127,10 +127,10 @@ if ($spUser !== null) {
         }
     } else {
         if ($canViewAllStudents) {
-            $students = $db->query("SELECT * FROM `mosaic_students` WHERE `active` = 1 ORDER BY `class_label` ASC, `display_name` ASC LIMIT 30")->fetchAll();
+            $students = $db->query("SELECT * FROM `stavo_students` WHERE `active` = 1 ORDER BY `class_label` ASC, `display_name` ASC LIMIT 30")->fetchAll();
         }
         if ($canViewClassbook) {
-            $classbookEntries = $db->query("SELECT * FROM `mosaic_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 30")->fetchAll();
+            $classbookEntries = $db->query("SELECT * FROM `stavo_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 30")->fetchAll();
         }
     }
 }
@@ -170,7 +170,7 @@ if ($spUser !== null) {
     <nav aria-label="Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
-        <li><a href="mosaic_hub.php">Hilfe &amp; Hub</a></li>
+        <li><a href="stavo_hub.php">Hilfe &amp; Hub</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
         <?php if ($spUser !== null): ?>
@@ -188,8 +188,8 @@ if ($spUser !== null) {
 
   <?php if ($spUser === null): ?>
     <div class="surface" style="max-width:440px; margin:36px auto;">
-      <h1 style="margin:0 0 6px; font-size:1.3rem; color:var(--mosaic-plum);">Schüler- &amp; Eltern-Login</h1>
-      <p style="margin:0 0 16px; color:var(--mosaic-muted); font-size:0.92rem;">
+      <h1 style="margin:0 0 6px; font-size:1.3rem; color:var(--stavo-plum);">Schüler- &amp; Eltern-Login</h1>
+      <p style="margin:0 0 16px; color:var(--stavo-muted); font-size:0.92rem;">
         Zugriff auf dein Profil und freigegebene Klassenbuch-Einträge.
       </p>
       <form method="post">
@@ -203,7 +203,7 @@ if ($spUser !== null) {
           <label for="sp_p">Passwort</label>
           <input id="sp_p" name="password" type="password" required autocomplete="current-password">
         </div>
-        <button class="btn" style="width:100%; justify-content:center; background:var(--mosaic-wine); color:#fff;" type="submit">Einloggen</button>
+        <button class="btn" style="width:100%; justify-content:center; background:var(--stavo-wine); color:#fff;" type="submit">Einloggen</button>
       </form>
     </div>
   <?php else: ?>
@@ -212,21 +212,21 @@ if ($spUser !== null) {
     <?php else: ?>
     <div class="grid-2" style="margin-top:20px;">
       <section class="surface">
-        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Freigegebene Profile</h2>
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Freigegebene Profile</h2>
         <?php if (empty($students)): ?>
-          <p style="margin:0; color:var(--mosaic-muted);">Keine freigegebenen Profile für diesen Account hinterlegt.</p>
+          <p style="margin:0; color:var(--stavo-muted);">Keine freigegebenen Profile für diesen Account hinterlegt.</p>
         <?php else: ?>
           <?php foreach ($students as $st): ?>
             <div class="event-card">
               <div class="event-top">
                 <span class="tag"><?= sph((string) $st['group_tag']) ?></span>
                 <?php if ((string) $st['class_label'] !== ''): ?>
-                  <small style="color:var(--mosaic-muted);">Klasse <?= sph((string) $st['class_label']) ?></small>
+                  <small style="color:var(--stavo-muted);">Klasse <?= sph((string) $st['class_label']) ?></small>
                 <?php endif; ?>
               </div>
               <strong><?= sph((string) $st['display_name']) ?></strong>
               <?php if (!empty($st['relation_label'])): ?>
-                <div style="font-size:0.84rem; color:var(--mosaic-muted);">Bezug: <?= sph((string) $st['relation_label']) ?></div>
+                <div style="font-size:0.84rem; color:var(--stavo-muted);">Bezug: <?= sph((string) $st['relation_label']) ?></div>
               <?php endif; ?>
               <?php if ((string) $st['support_note'] !== ''): ?>
                 <p style="margin:6px 0 0; font-size:0.92rem;"><?= nl2br(sph((string) $st['support_note'])) ?></p>
@@ -237,25 +237,25 @@ if ($spUser !== null) {
       </section>
 
       <section class="surface">
-        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Freigegebene Klassenbuch-Einträge</h2>
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Freigegebene Klassenbuch-Einträge</h2>
         <?php if (empty($classbookEntries)): ?>
-          <p style="margin:0; color:var(--mosaic-muted);">Keine freigegebenen Einträge vorhanden.</p>
+          <p style="margin:0; color:var(--stavo-muted);">Keine freigegebenen Einträge vorhanden.</p>
         <?php else: ?>
           <?php foreach ($classbookEntries as $cb): ?>
             <article class="event-card">
               <div class="event-top">
                 <span class="tag"><?= sph((string) $cb['entry_date']) ?> · <?= sph((string) $cb['slot_label']) ?></span>
-                <small style="color:var(--mosaic-muted);"><?= sph((string) $cb['mood_tag']) ?></small>
+                <small style="color:var(--stavo-muted);"><?= sph((string) $cb['mood_tag']) ?></small>
               </div>
               <h3 style="margin:0 0 4px; font-size:1.05rem;"><?= sph((string) $cb['topic_summary']) ?></h3>
-              <div style="font-size:0.84rem; color:var(--mosaic-muted); margin-bottom:4px;">
+              <div style="font-size:0.84rem; color:var(--stavo-muted); margin-bottom:4px;">
                 <?= sph((string) $cb['group_or_class']) ?> · <?= sph((string) $cb['room_label']) ?>
               </div>
               <?php if ((string) $cb['notes'] !== ''): ?>
                 <p style="margin:0; font-size:0.92rem;"><?= nl2br(sph((string) $cb['notes'])) ?></p>
               <?php endif; ?>
               <?php if ((string) $cb['follow_up'] !== ''): ?>
-                <div style="font-size:0.86rem; color:var(--mosaic-wine); margin-top:6px;">
+                <div style="font-size:0.86rem; color:var(--stavo-wine); margin-top:6px;">
                   <strong>Nachfassen:</strong> <?= sph((string) $cb['follow_up']) ?>
                 </div>
               <?php endif; ?>

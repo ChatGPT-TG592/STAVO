@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
@@ -27,16 +27,16 @@ function verifyTCsrf(): bool
     return is_string($token) && hash_equals(tCsrfToken(), $token);
 }
 
-$db = mosaicDb();
+$db = stavoDb();
 $notices = [];
 $errors = [];
 $disambiguationPrompt = null;
 
 if (isset($_GET['logout'])) {
-    if (!empty($_SESSION['mosaic_teacher_user'])) {
-        mosaicWriteAuditLog($db, (string) $_SESSION['mosaic_teacher_user'], 'auth.teacher_logout', 'session', '', 'Logout Lehrer-Portal');
+    if (!empty($_SESSION['stavo_teacher_user'])) {
+        stavoWriteAuditLog($db, (string) $_SESSION['stavo_teacher_user'], 'auth.teacher_logout', 'session', '', 'Logout Lehrer-Portal');
     }
-    unset($_SESSION['mosaic_teacher_user'], $_SESSION['mosaic_teacher_role']);
+    unset($_SESSION['stavo_teacher_user'], $_SESSION['stavo_teacher_role']);
     header('Location: teachers.php');
     exit;
 }
@@ -50,16 +50,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
         if (!verifyDbCredentials($u, $p)) {
             $errors[] = 'Benutzername oder Passwort ungültig.';
         } else {
-            $rStmt = $db->prepare("SELECT `role` FROM `mosaic_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
+            $rStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
             $rStmt->execute([':u' => $u]);
             $role = strtolower((string) ($rStmt->fetchColumn() ?? ''));
-            if ($role === '' || !mosaicHasPermission($db, $u, 'teacher.portal.view')) {
+            if ($role === '' || !stavoHasPermission($db, $u, 'teacher.portal.view')) {
                 $errors[] = 'Dieser Account hat keinen Zugang zum Lehrer-Portal.';
             } else {
                 session_regenerate_id(true);
-                $_SESSION['mosaic_teacher_user'] = $u;
-                $_SESSION['mosaic_teacher_role'] = $role;
-                mosaicWriteAuditLog($db, $u, 'auth.teacher_login', 'session', $u, 'Login Lehrer-Portal');
+                $_SESSION['stavo_teacher_user'] = $u;
+                $_SESSION['stavo_teacher_role'] = $role;
+                stavoWriteAuditLog($db, $u, 'auth.teacher_login', 'session', $u, 'Login Lehrer-Portal');
                 header('Location: teachers.php');
                 exit;
             }
@@ -67,33 +67,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
     }
 }
 
-$tUser = isset($_SESSION['mosaic_teacher_user']) && is_string($_SESSION['mosaic_teacher_user']) && $_SESSION['mosaic_teacher_user'] !== ''
-    ? strtolower(trim($_SESSION['mosaic_teacher_user']))
+$tUser = isset($_SESSION['stavo_teacher_user']) && is_string($_SESSION['stavo_teacher_user']) && $_SESSION['stavo_teacher_user'] !== ''
+    ? strtolower(trim($_SESSION['stavo_teacher_user']))
     : null;
 $tRole = '';
 if ($tUser !== null) {
-    $accountStmt = $db->prepare("SELECT `role` FROM `mosaic_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
+    $accountStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
     $accountStmt->execute([':u' => $tUser]);
     $tRole = strtolower((string) ($accountStmt->fetchColumn() ?? ''));
-    if ($tRole === '' || !mosaicHasPermission($db, $tUser, 'teacher.portal.view')) {
-        unset($_SESSION['mosaic_teacher_user'], $_SESSION['mosaic_teacher_role']);
+    if ($tRole === '' || !stavoHasPermission($db, $tUser, 'teacher.portal.view')) {
+        unset($_SESSION['stavo_teacher_user'], $_SESSION['stavo_teacher_role']);
         $tUser = null;
     } else {
-        $_SESSION['mosaic_teacher_role'] = $tRole;
+        $_SESSION['stavo_teacher_role'] = $tRole;
     }
 }
 
-$allStudents = $tUser !== null && mosaicHasPermission($db, $tUser, 'students.view')
-    ? $db->query("SELECT `id`, `first_name`, `last_name`, `display_name`, `class_label` FROM `mosaic_students` WHERE `active` = 1 ORDER BY `class_label` ASC, `last_name` ASC, `first_name` ASC")->fetchAll()
+$allStudents = $tUser !== null && stavoHasPermission($db, $tUser, 'students.view')
+    ? $db->query("SELECT `id`, `first_name`, `last_name`, `display_name`, `class_label` FROM `stavo_students` WHERE `active` = 1 ORDER BY `class_label` ASC, `last_name` ASC, `first_name` ASC")->fetchAll()
     : [];
-$allClasses = $tUser !== null && mosaicHasPermission($db, $tUser, 'students.view')
-    ? $db->query("SELECT * FROM `mosaic_classes` ORDER BY `sort_order` ASC, `class_name` ASC")->fetchAll()
+$allClasses = $tUser !== null && stavoHasPermission($db, $tUser, 'students.view')
+    ? $db->query("SELECT * FROM `stavo_classes` ORDER BY `sort_order` ASC, `class_name` ASC")->fetchAll()
     : [];
 
 if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'quick_classbook') {
     if (!verifyTCsrf()) {
         $errors[] = 'Sicherheitstoken abgelaufen.';
-    } elseif (!mosaicHasPermission($db, $tUser, 'classbook.create')) {
+    } elseif (!stavoHasPermission($db, $tUser, 'classbook.create')) {
         $errors[] = 'Keine Berechtigung zum Anlegen von Klassenbuch-Einträgen.';
     } else {
         $topic = trim((string) ($_POST['topic_summary'] ?? ''));
@@ -131,7 +131,7 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
                 explode(',', (string) ($_POST['attendees_csv'] ?? ''))
             ), static fn(string $s): bool => $s !== ''));
 
-            $resolved = mosaicResolveStudentMentions($rawTokens, $allStudents);
+            $resolved = stavoResolveStudentMentions($rawTokens, $allStudents);
             foreach ($resolved['resolved_student_ids'] as $rSid) {
                 if (isset($byId[$rSid])) {
                     $selectedStudentIds[$rSid] = $rSid;
@@ -195,7 +195,7 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
 
                 $cbId = 'cb_' . bin2hex(random_bytes(5));
                 $db->prepare(
-                    "INSERT INTO `mosaic_classbook_entries`
+                    "INSERT INTO `stavo_classbook_entries`
                       (`id`, `entry_date`, `slot_label`, `group_or_class`, `room_label`, `author_user`, `mood_tag`, `topic_summary`, `notes`, `follow_up`, `attendees_json`, `student_ids_json`, `visible_to_students`, `visible_to_parents`)
                      VALUES
                       (:id, :d, :slot, :grp, :room, :auth, :mood, :topic, :notes, :follow, :att, :sids, :vis_s, :vis_p)"
@@ -215,7 +215,7 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
                     ':vis_s' => !empty($_POST['visible_to_students']) ? 1 : 0,
                     ':vis_p' => !empty($_POST['visible_to_parents']) ? 1 : 0,
                 ]);
-                mosaicWriteAuditLog($db, $tUser, 'classbook.create', 'classbook', $cbId, $topic);
+                stavoWriteAuditLog($db, $tUser, 'classbook.create', 'classbook', $cbId, $topic);
                 $notices[] = 'Klassenbuch-Eintrag gespeichert & zugeordnet.';
             }
         }
@@ -223,11 +223,11 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
 }
 
 $duties = $tUser !== null
-    ? $db->query("SELECT * FROM `mosaic_break_duty` ORDER BY `duty_date` DESC, `break_slot` ASC, `person_name` ASC LIMIT 30")->fetchAll()
+    ? $db->query("SELECT * FROM `stavo_break_duty` ORDER BY `duty_date` DESC, `break_slot` ASC, `person_name` ASC LIMIT 30")->fetchAll()
     : [];
 $recentClassbook = $tUser !== null
-    && (mosaicHasPermission($db, $tUser, 'classbook.view_all') || mosaicHasPermission($db, $tUser, 'classbook.edit'))
-    ? $db->query("SELECT * FROM `mosaic_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 20")->fetchAll()
+    && (stavoHasPermission($db, $tUser, 'classbook.view_all') || stavoHasPermission($db, $tUser, 'classbook.edit'))
+    ? $db->query("SELECT * FROM `stavo_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC LIMIT 20")->fetchAll()
     : [];
 
 $qForm = $disambiguationPrompt['form_data'] ?? [
@@ -269,7 +269,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
     .t-alert--ok { background: #eaf7ef; color: #165b33; border: 1px solid #b7e4c7; }
     .t-alert--err { background: #fdecec; color: #8c1c23; border: 1px solid #f5c2c7; }
     .t-picker {
-      border: 1px solid var(--mosaic-line);
+      border: 1px solid var(--stavo-line);
       border-radius: 12px;
       padding: 10px;
       background: #fcf9fb;
@@ -320,9 +320,9 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
     <nav aria-label="Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
-        <li><a href="mosaic_hub.php">Team &amp; Hilfe</a></li>
+        <li><a href="stavo_hub.php">Team &amp; Hilfe</a></li>
         <li><a href="display.php?audience=teachers">Lehrer-Monitor</a></li>
-        <?php if ($tUser !== null && mosaicHasPermission($db, $tUser, 'emergency.view')): ?><li><a href="emergency_display.php">Mitarbeiter-Lagebild</a></li><?php endif; ?>
+        <?php if ($tUser !== null && stavoHasPermission($db, $tUser, 'emergency.view')): ?><li><a href="emergency_display.php">Mitarbeiter-Lagebild</a></li><?php endif; ?>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
         <?php if ($tUser !== null): ?>
           <li><a href="teachers.php?logout=1">Logout (<?= th($tUser) ?>)</a></li>
@@ -342,8 +342,8 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
 
   <?php if ($tUser === null): ?>
     <div class="surface" style="max-width:440px; margin:36px auto;">
-      <h1 style="margin:0 0 6px; font-size:1.3rem; color:var(--mosaic-plum);">Lehrer- &amp; Team-Login</h1>
-      <p style="margin:0 0 16px; color:var(--mosaic-muted); font-size:0.92rem;">
+      <h1 style="margin:0 0 6px; font-size:1.3rem; color:var(--stavo-plum);">Lehrer- &amp; Team-Login</h1>
+      <p style="margin:0 0 16px; color:var(--stavo-muted); font-size:0.92rem;">
         Zugang für Lehrkräfte, Redaktion und Administration.
       </p>
       <form method="post">
@@ -357,15 +357,15 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
           <label for="tp">Passwort</label>
           <input id="tp" name="password" type="password" required autocomplete="current-password">
         </div>
-        <button class="btn" style="width:100%; justify-content:center; background:var(--mosaic-wine); color:#fff;" type="submit">Einloggen</button>
+        <button class="btn" style="width:100%; justify-content:center; background:var(--stavo-wine); color:#fff;" type="submit">Einloggen</button>
       </form>
     </div>
   <?php else: ?>
     <div class="grid-2" style="margin-top:20px;">
       <section class="surface">
-        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Schnelleintrag ins Klassenbuch</h2>
-        <?php if (!mosaicHasPermission($db, $tUser, 'classbook.create')): ?>
-          <p style="margin:0; color:var(--mosaic-muted);">Du hast keine Berechtigung, Klassenbuch-Einträge anzulegen.</p>
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Schnelleintrag ins Klassenbuch</h2>
+        <?php if (!stavoHasPermission($db, $tUser, 'classbook.create')): ?>
+          <p style="margin:0; color:var(--stavo-muted);">Du hast keine Berechtigung, Klassenbuch-Einträge anzulegen.</p>
         <?php else: ?>
         <form method="post">
           <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
@@ -450,22 +450,22 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
               Für Eltern sichtbar
             </label>
           </div>
-          <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Eintrag speichern</button>
+          <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Eintrag speichern</button>
         </form>
         <?php endif; ?>
       </section>
 
       <section class="surface">
-        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Klassen &amp; zuständige Lehrkräfte</h2>
-        <?php if (!mosaicHasPermission($db, $tUser, 'students.view')): ?>
-          <p style="margin:0 0 14px; color:var(--mosaic-muted); font-size:0.9rem;">Du hast keine Berechtigung, Klassen- und Schülerdaten anzusehen.</p>
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Klassen &amp; zuständige Lehrkräfte</h2>
+        <?php if (!stavoHasPermission($db, $tUser, 'students.view')): ?>
+          <p style="margin:0 0 14px; color:var(--stavo-muted); font-size:0.9rem;">Du hast keine Berechtigung, Klassen- und Schülerdaten anzusehen.</p>
         <?php elseif (empty($allClasses)): ?>
-          <p style="margin:0 0 14px; color:var(--mosaic-muted); font-size:0.9rem;">Noch keine Klassen hinterlegt.</p>
+          <p style="margin:0 0 14px; color:var(--stavo-muted); font-size:0.9rem;">Noch keine Klassen hinterlegt.</p>
         <?php else: ?>
           <?php foreach ($allClasses as $cl): ?>
             <div class="event-card">
               <strong>Klasse <?= th((string) $cl['class_name']) ?></strong>
-              <div style="font-size:0.86rem; color:var(--mosaic-muted);">
+              <div style="font-size:0.86rem; color:var(--stavo-muted);">
                 Lehrkraft 1: <?= th((string) ($cl['teacher_1'] !== '' ? $cl['teacher_1'] : '–')) ?>
                 · Lehrkraft 2: <?= th((string) ($cl['teacher_2'] !== '' ? $cl['teacher_2'] : '–')) ?>
               </div>
@@ -473,18 +473,18 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
           <?php endforeach; ?>
         <?php endif; ?>
 
-        <h2 style="margin:18px 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Pausenplan</h2>
+        <h2 style="margin:18px 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Pausenplan</h2>
         <?php if (empty($duties)): ?>
-          <p style="margin:0; color:var(--mosaic-muted);">Keine Pausen-Einträge vorhanden.</p>
+          <p style="margin:0; color:var(--stavo-muted);">Keine Pausen-Einträge vorhanden.</p>
         <?php else: ?>
           <?php foreach ($duties as $d): ?>
             <div class="event-card">
               <div class="event-top">
                 <span class="tag"><?= th((string) $d['break_slot']) ?></span>
-                <small style="color:var(--mosaic-muted);"><?= th((string) $d['duty_date']) ?></small>
+                <small style="color:var(--stavo-muted);"><?= th((string) $d['duty_date']) ?></small>
               </div>
               <strong><?= th((string) $d['person_name']) ?></strong>
-              <div style="font-size:0.84rem; color:var(--mosaic-muted);">
+              <div style="font-size:0.84rem; color:var(--stavo-muted);">
                 <?= th((string) $d['person_role']) ?> · <?= th((string) $d['room_or_area']) ?>
               </div>
               <?php if ((string) $d['notes'] !== ''): ?>
@@ -494,9 +494,9 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
           <?php endforeach; ?>
         <?php endif; ?>
 
-        <h3 style="margin:18px 0 10px; font-size:1.05rem; color:var(--mosaic-plum);">Aktuelle Klassenbuch-Einträge</h3>
+        <h3 style="margin:18px 0 10px; font-size:1.05rem; color:var(--stavo-plum);">Aktuelle Klassenbuch-Einträge</h3>
         <?php if (empty($recentClassbook)): ?>
-          <p style="margin:0; color:var(--mosaic-muted); font-size:0.9rem;">Keine Einträge vorhanden.</p>
+          <p style="margin:0; color:var(--stavo-muted); font-size:0.9rem;">Keine Einträge vorhanden.</p>
         <?php else: ?>
           <?php foreach ($recentClassbook as $cb):
               $attList = json_decode((string) ($cb['attendees_json'] ?? '[]'), true);
@@ -504,11 +504,11 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
             <div class="event-card">
               <div class="event-top">
                 <span class="tag"><?= th((string) $cb['entry_date']) ?> · <?= th((string) $cb['slot_label']) ?></span>
-                <small style="color:var(--mosaic-muted);"><?= th((string) $cb['author_user']) ?></small>
+                <small style="color:var(--stavo-muted);"><?= th((string) $cb['author_user']) ?></small>
               </div>
               <strong><?= th((string) $cb['topic_summary']) ?></strong>
               <?php if (is_array($attList) && !empty($attList)): ?>
-                <div style="font-size:0.84rem; color:var(--mosaic-wine); margin-top:3px;">Zugeordnet: <?= th(implode(', ', array_map('strval', $attList))) ?></div>
+                <div style="font-size:0.84rem; color:var(--stavo-wine); margin-top:3px;">Zugeordnet: <?= th(implode(', ', array_map('strval', $attList))) ?></div>
               <?php endif; ?>
               <?php if ((string) $cb['notes'] !== ''): ?>
                 <div style="font-size:0.88rem; margin-top:4px;"><?= nl2br(th((string) $cb['notes'])) ?></div>
@@ -526,8 +526,8 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
     <div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tDisambigTitle">
       <div class="modal-card">
         <span class="tag">Mehrere Treffer gefunden</span>
-        <h2 id="tDisambigTitle" style="margin:10px 0 6px; font-size:1.2rem; color:var(--mosaic-plum);">Bitte Schüler*in auswählen</h2>
-        <p style="margin:0 0 12px; font-size:0.88rem; color:var(--mosaic-muted);">
+        <h2 id="tDisambigTitle" style="margin:10px 0 6px; font-size:1.2rem; color:var(--stavo-plum);">Bitte Schüler*in auswählen</h2>
+        <p style="margin:0 0 12px; font-size:0.88rem; color:var(--stavo-muted);">
           Zu einer Eingabe gibt es mehrere passende Schüler*innen. Bitte die gewünschte Person auswählen:
         </p>
         <form method="post">
@@ -553,7 +553,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
           <?php endforeach; ?>
 
           <?php foreach ($disambiguationPrompt['ambiguous_groups'] as $grp): ?>
-            <div style="border:1px solid var(--mosaic-line); border-radius:12px; padding:10px; margin-bottom:10px; background:#fcf9fb;">
+            <div style="border:1px solid var(--stavo-line); border-radius:12px; padding:10px; margin-bottom:10px; background:#fcf9fb;">
               <div style="font-weight:700; margin-bottom:6px;">Eingabe: „<?= th((string) $grp['query']) ?>“</div>
               <?php foreach (($grp['candidates'] ?? []) as $cand): ?>
                 <label style="display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer;">
@@ -565,8 +565,8 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
           <?php endforeach; ?>
 
           <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap;">
-            <a class="btn" style="border:1px solid var(--mosaic-line); padding:8px 12px;" href="teachers.php">Abbrechen</a>
-            <button class="btn" style="background:var(--mosaic-wine); color:#fff; padding:8px 14px;" type="submit">Übernehmen &amp; speichern</button>
+            <a class="btn" style="border:1px solid var(--stavo-line); padding:8px 12px;" href="teachers.php">Abbrechen</a>
+            <button class="btn" style="background:var(--stavo-wine); color:#fff; padding:8px 14px;" type="submit">Übernehmen &amp; speichern</button>
           </div>
         </form>
       </div>

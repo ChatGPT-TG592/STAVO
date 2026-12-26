@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
@@ -29,7 +29,7 @@ function verifyCsrf(): bool
 
 function getMeta(string $key, array $fallback): array
 {
-    $stmt = mosaicDb()->prepare("SELECT `meta_value` FROM `mosaic_meta` WHERE `meta_key` = :k LIMIT 1");
+    $stmt = stavoDb()->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = :k LIMIT 1");
     $stmt->execute([':k' => $key]);
     $raw = $stmt->fetchColumn();
     if (!is_string($raw) || $raw === '') {
@@ -42,8 +42,8 @@ function getMeta(string $key, array $fallback): array
 function setMeta(string $key, array $value): void
 {
     $json = json_encode($value, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    $stmt = mosaicDb()->prepare(
-        "INSERT INTO `mosaic_meta` (`meta_key`, `meta_value`) VALUES (:k, :v)
+    $stmt = stavoDb()->prepare(
+        "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES (:k, :v)
          ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
     );
     $stmt->execute([':k' => $key, ':v' => $json !== false ? $json : '{}']);
@@ -82,8 +82,8 @@ function isValidId(string $id): bool
     return (bool) preg_match('/^[a-zA-Z0-9_-]{1,40}$/', $id);
 }
 
-$db = mosaicDb();
-$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+$db = stavoDb();
+$savedAppVersion = stavoSyncAppVersion($db, STAVO_APP_VERSION);
 $notices = [];
 $errors = [];
 $disambiguationPrompt = null;
@@ -92,8 +92,8 @@ if (($_GET['status'] ?? '') === 'school_reset') {
 }
 
 if (isset($_GET['logout'])) {
-    if (!empty($_SESSION['mosaic_db_user'])) {
-        mosaicWriteAuditLog($db, (string) $_SESSION['mosaic_db_user'], 'auth.logout', 'session', '', 'Admin-Logout');
+    if (!empty($_SESSION['stavo_db_user'])) {
+        stavoWriteAuditLog($db, (string) $_SESSION['stavo_db_user'], 'auth.logout', 'session', '', 'Admin-Logout');
     }
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
@@ -123,26 +123,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
             $errors[] = 'Benutzername oder Passwort ungültig (oder Account inaktiv).';
         } else {
             session_regenerate_id(true);
-            $_SESSION['mosaic_db_user'] = $u;
-            mosaicWriteAuditLog($db, $u, 'auth.login', 'session', $u, 'Admin-Login');
+            $_SESSION['stavo_db_user'] = $u;
+            stavoWriteAuditLog($db, $u, 'auth.login', 'session', $u, 'Admin-Login');
             header('Location: admin.php');
             exit;
         }
     }
 }
 
-$currentUser = isset($_SESSION['mosaic_db_user']) && is_string($_SESSION['mosaic_db_user']) && $_SESSION['mosaic_db_user'] !== ''
-    ? strtolower(trim($_SESSION['mosaic_db_user']))
+$currentUser = isset($_SESSION['stavo_db_user']) && is_string($_SESSION['stavo_db_user']) && $_SESSION['stavo_db_user'] !== ''
+    ? strtolower(trim($_SESSION['stavo_db_user']))
     : null;
 $currentUserId = null;
 $currentUserRole = '';
 
 if ($currentUser !== null) {
-    $uChk = $db->prepare("SELECT `id`, `role`, `active` FROM `mosaic_users` WHERE LOWER(`username`) = :u LIMIT 1");
+    $uChk = $db->prepare("SELECT `id`, `role`, `active` FROM `stavo_users` WHERE LOWER(`username`) = :u LIMIT 1");
     $uChk->execute([':u' => $currentUser]);
     $currentUserRow = $uChk->fetch();
     if (!$currentUserRow || (int) $currentUserRow['active'] !== 1) {
-        unset($_SESSION['mosaic_db_user']);
+        unset($_SESSION['stavo_db_user']);
         $currentUser = null;
     } else {
         $currentUserId = (int) $currentUserRow['id'];
@@ -150,23 +150,23 @@ if ($currentUser !== null) {
     }
 }
 
-$canManageSystem = $currentUser !== null && mosaicHasPermission($db, $currentUser, 'system.manage');
-$canManageTeam = $currentUser !== null && mosaicHasPermission($db, $currentUser, 'team.manage');
+$canManageSystem = $currentUser !== null && stavoHasPermission($db, $currentUser, 'system.manage');
+$canManageTeam = $currentUser !== null && stavoHasPermission($db, $currentUser, 'team.manage');
 $canManageTimetable = $currentUser !== null
-    && (mosaicHasPermission($db, $currentUser, 'timetable.manage') || $canManageSystem);
+    && (stavoHasPermission($db, $currentUser, 'timetable.manage') || $canManageSystem);
 $canManageEmergency = $currentUser !== null
-    && (mosaicHasPermission($db, $currentUser, 'emergency.manage') || $canManageSystem);
-$canViewEmergency = $currentUser !== null && mosaicHasPermission($db, $currentUser, 'emergency.view');
+    && (stavoHasPermission($db, $currentUser, 'emergency.manage') || $canManageSystem);
+$canViewEmergency = $currentUser !== null && stavoHasPermission($db, $currentUser, 'emergency.view');
 $canViewDashboard = $currentUser !== null
-    && (mosaicHasPermission($db, $currentUser, 'dashboard.view') || $canManageSystem);
+    && (stavoHasPermission($db, $currentUser, 'dashboard.view') || $canManageSystem);
 $canViewCalendar = $currentUser !== null
-    && (mosaicHasPermission($db, $currentUser, 'calendar.view') || $canManageSystem);
+    && (stavoHasPermission($db, $currentUser, 'calendar.view') || $canManageSystem);
 $canViewStudents = $currentUser !== null
-    && (mosaicHasPermission($db, $currentUser, 'students.view') || $canManageSystem);
+    && (stavoHasPermission($db, $currentUser, 'students.view') || $canManageSystem);
 $canViewClassbookAdmin = $currentUser !== null
     && (
-        mosaicHasPermission($db, $currentUser, 'classbook.view_all')
-        || mosaicHasPermission($db, $currentUser, 'classbook.edit')
+        stavoHasPermission($db, $currentUser, 'classbook.view_all')
+        || stavoHasPermission($db, $currentUser, 'classbook.edit')
         || $canManageSystem
     );
 $isAdministrator = $currentUserRole === 'admin';
@@ -175,20 +175,20 @@ $tabAccess = [
     'overview' => $canViewDashboard,
     'calendar' => $currentUser !== null && (
         $canViewCalendar
-        || mosaicHasPermission($db, $currentUser, 'calendar.create')
-        || mosaicHasPermission($db, $currentUser, 'calendar.edit')
-        || mosaicHasPermission($db, $currentUser, 'calendar.delete')
+        || stavoHasPermission($db, $currentUser, 'calendar.create')
+        || stavoHasPermission($db, $currentUser, 'calendar.edit')
+        || stavoHasPermission($db, $currentUser, 'calendar.delete')
     ),
     'teachers' => $canManageTimetable,
     'students' => $currentUser !== null && (
         $canViewStudents
-        || mosaicHasPermission($db, $currentUser, 'students.create')
-        || mosaicHasPermission($db, $currentUser, 'students.edit')
+        || stavoHasPermission($db, $currentUser, 'students.create')
+        || stavoHasPermission($db, $currentUser, 'students.edit')
     ),
     'classbook' => $currentUser !== null && (
         $canViewClassbookAdmin
-        || mosaicHasPermission($db, $currentUser, 'classbook.create')
-        || mosaicHasPermission($db, $currentUser, 'classbook.export')
+        || stavoHasPermission($db, $currentUser, 'classbook.create')
+        || stavoHasPermission($db, $currentUser, 'classbook.export')
     ),
     'monitors' => $canManageSystem,
     'announcement' => $canManageSystem,
@@ -209,44 +209,44 @@ if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
         $errors[] = 'Keine Berechtigung für den JSON-Export (system.manage erforderlich).';
     } else {
         $exportTables = [
-            'meta' => "SELECT `meta_key`, `meta_value` FROM `mosaic_meta`",
-            'events' => "SELECT * FROM `mosaic_events`",
-            'blocks' => "SELECT * FROM `mosaic_blocks`",
-            'break_duty' => "SELECT * FROM `mosaic_break_duty`",
-            'slides' => "SELECT * FROM `mosaic_slides`",
-            'classes' => "SELECT * FROM `mosaic_classes`",
-            'students' => "SELECT * FROM `mosaic_students`",
-            'parent_students' => "SELECT * FROM `mosaic_parent_students`",
-            'classbook_entries' => "SELECT * FROM `mosaic_classbook_entries`",
-            'tasks' => "SELECT * FROM `mosaic_tasks`",
-            'resources' => "SELECT * FROM `mosaic_resources`",
-            'rooms' => "SELECT * FROM `mosaic_rooms`",
-            'room_bookings' => "SELECT * FROM `mosaic_room_bookings`",
-            'period_times' => "SELECT * FROM `mosaic_period_times`",
-            'timetable_entries' => "SELECT * FROM `mosaic_timetable_entries`",
-            'substitutions' => "SELECT * FROM `mosaic_substitutions`",
-            'teacher_absences' => "SELECT * FROM `mosaic_teacher_absences`",
-            'accounts' => "SELECT `id`, `username`, `role`, `active`, `created_at` FROM `mosaic_users`",
-            'user_permissions' => "SELECT * FROM `mosaic_user_permissions`",
-            'access_groups' => "SELECT * FROM `mosaic_access_groups`",
-            'group_members' => "SELECT * FROM `mosaic_group_members`",
-            'group_permissions' => "SELECT * FROM `mosaic_group_permissions`",
-            'group_workspace_items' => "SELECT * FROM `mosaic_group_workspace_items`",
-            'emergency_incidents' => "SELECT * FROM `mosaic_emergency_incidents`",
-            'emergency_plans' => "SELECT * FROM `mosaic_emergency_plans`",
-            'emergency_updates' => "SELECT * FROM `mosaic_emergency_updates`",
+            'meta' => "SELECT `meta_key`, `meta_value` FROM `stavo_meta`",
+            'events' => "SELECT * FROM `stavo_events`",
+            'blocks' => "SELECT * FROM `stavo_blocks`",
+            'break_duty' => "SELECT * FROM `stavo_break_duty`",
+            'slides' => "SELECT * FROM `stavo_slides`",
+            'classes' => "SELECT * FROM `stavo_classes`",
+            'students' => "SELECT * FROM `stavo_students`",
+            'parent_students' => "SELECT * FROM `stavo_parent_students`",
+            'classbook_entries' => "SELECT * FROM `stavo_classbook_entries`",
+            'tasks' => "SELECT * FROM `stavo_tasks`",
+            'resources' => "SELECT * FROM `stavo_resources`",
+            'rooms' => "SELECT * FROM `stavo_rooms`",
+            'room_bookings' => "SELECT * FROM `stavo_room_bookings`",
+            'period_times' => "SELECT * FROM `stavo_period_times`",
+            'timetable_entries' => "SELECT * FROM `stavo_timetable_entries`",
+            'substitutions' => "SELECT * FROM `stavo_substitutions`",
+            'teacher_absences' => "SELECT * FROM `stavo_teacher_absences`",
+            'accounts' => "SELECT `id`, `username`, `role`, `active`, `created_at` FROM `stavo_users`",
+            'user_permissions' => "SELECT * FROM `stavo_user_permissions`",
+            'access_groups' => "SELECT * FROM `stavo_access_groups`",
+            'group_members' => "SELECT * FROM `stavo_group_members`",
+            'group_permissions' => "SELECT * FROM `stavo_group_permissions`",
+            'group_workspace_items' => "SELECT * FROM `stavo_group_workspace_items`",
+            'emergency_incidents' => "SELECT * FROM `stavo_emergency_incidents`",
+            'emergency_plans' => "SELECT * FROM `stavo_emergency_plans`",
+            'emergency_updates' => "SELECT * FROM `stavo_emergency_updates`",
         ];
         $snapshot = [
             'exported_at' => date('c'),
-            'app_version' => mosaicSyncAppVersion($db, MOSAIC_APP_VERSION),
-            'schema_version' => mosaicGetSchemaVersion($db),
+            'app_version' => stavoSyncAppVersion($db, STAVO_APP_VERSION),
+            'schema_version' => stavoGetSchemaVersion($db),
         ];
         foreach ($exportTables as $key => $sql) {
             $snapshot[$key] = $db->query($sql)->fetchAll();
         }
-        mosaicWriteAuditLog($db, $currentUser, 'system.export_json', 'snapshot', '', 'JSON-Backup exportiert');
+        stavoWriteAuditLog($db, $currentUser, 'system.export_json', 'snapshot', '', 'JSON-Backup exportiert');
         header('Content-Type: application/json; charset=utf-8');
-        header('Content-Disposition: attachment; filename="mosaic-backup-' . date('Y-m-d-His') . '.json"');
+        header('Content-Disposition: attachment; filename="stavo-backup-' . date('Y-m-d-His') . '.json"');
         echo json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
         exit;
     }
@@ -298,7 +298,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         'ticker_enabled' => !empty($_POST['disp_ticker_enabled']),
                         'ticker_speed' => $dSpeed,
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'display_config.save', 'meta', 'display_config', 'Monitor-Einstellungen gespeichert');
+                    stavoWriteAuditLog($db, $currentUser, 'display_config.save', 'meta', 'display_config', 'Monitor-Einstellungen gespeichert');
                     $notices[] = 'Monitor-Board-Einstellungen gespeichert (werden auf display.php automatisch übernommen).';
                 }
             } elseif ($action === 'save_announcement') {
@@ -333,7 +333,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         'cta_url' => '',
                     ];
                     setMeta('announcement', array_merge($legacy, ['announcements' => $announcements]));
-                    mosaicWriteAuditLog($db, $currentUser, 'announcement.save', 'meta', 'announcement', 'Sonderankündigung gespeichert');
+                    stavoWriteAuditLog($db, $currentUser, 'announcement.save', 'meta', 'announcement', 'Sonderankündigung gespeichert');
                     $notices[] = 'Sonderankündigungen gespeichert.';
                 }
             } elseif ($action === 'delete_announcement') {
@@ -349,7 +349,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         'cta_url' => '',
                         'announcements' => [],
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'announcement.delete', 'meta', 'announcement', 'Sonderankündigung gelöscht');
+                    stavoWriteAuditLog($db, $currentUser, 'announcement.delete', 'meta', 'announcement', 'Sonderankündigung gelöscht');
                     $notices[] = 'Sonderankündigung gelöscht.';
                 }
             } elseif ($action === 'save_event') {
@@ -358,9 +358,9 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $date = trim((string) ($_POST['ev_date'] ?? ''));
                 $isUpdate = ($id !== '');
 
-                if ($isUpdate && !mosaicHasPermission($db, $currentUser, 'calendar.edit')) {
+                if ($isUpdate && !stavoHasPermission($db, $currentUser, 'calendar.edit')) {
                     $errors[] = 'Keine Berechtigung zum Bearbeiten von Terminen.';
-                } elseif (!$isUpdate && !mosaicHasPermission($db, $currentUser, 'calendar.create')) {
+                } elseif (!$isUpdate && !stavoHasPermission($db, $currentUser, 'calendar.create')) {
                     $errors[] = 'Keine Berechtigung zum Anlegen von Terminen.';
                 } elseif ($title === '' || !isValidIsoDate($date)) {
                     $errors[] = 'Bitte einen gültigen Titel und ein gültiges Datum (JJJJ-MM-TT) angeben.';
@@ -369,7 +369,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $eventId = $isUpdate ? $id : 'ev_' . bin2hex(random_bytes(5));
                     $stmt = $db->prepare(
-                        "INSERT INTO `mosaic_events` (`id`, `title`, `event_date`, `start_time`, `end_time`, `location`, `category`, `description`)
+                        "INSERT INTO `stavo_events` (`id`, `title`, `event_date`, `start_time`, `end_time`, `location`, `category`, `description`)
                          VALUES (:id, :title, :ev_date, :st, :et, :loc, :cat, :desc)
                          ON DUPLICATE KEY UPDATE
                            `title` = VALUES(`title`),
@@ -390,19 +390,19 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':cat' => trim((string) ($_POST['ev_category'] ?? 'Offener Treff')) ?: 'Offener Treff',
                         ':desc' => trim((string) ($_POST['ev_description'] ?? '')),
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, $isUpdate ? 'event.update' : 'event.create', 'event', $eventId, $title);
+                    stavoWriteAuditLog($db, $currentUser, $isUpdate ? 'event.update' : 'event.create', 'event', $eventId, $title);
                     $notices[] = $isUpdate ? 'Termin aktualisiert.' : 'Termin gespeichert.';
                 }
             } elseif ($action === 'delete_event') {
                 $delId = (string) ($_POST['event_id'] ?? '');
-                if (!mosaicHasPermission($db, $currentUser, 'calendar.delete')) {
+                if (!stavoHasPermission($db, $currentUser, 'calendar.delete')) {
                     $errors[] = 'Keine Berechtigung zum Löschen von Terminen.';
                 } elseif (!isValidId($delId)) {
                     $errors[] = 'Ungültige Termin-ID.';
                 } else {
-                    $stmt = $db->prepare("DELETE FROM `mosaic_events` WHERE `id` = :id");
+                    $stmt = $db->prepare("DELETE FROM `stavo_events` WHERE `id` = :id");
                     $stmt->execute([':id' => $delId]);
-                    mosaicWriteAuditLog($db, $currentUser, 'event.delete', 'event', $delId, 'Termin gelöscht');
+                    stavoWriteAuditLog($db, $currentUser, 'event.delete', 'event', $delId, 'Termin gelöscht');
                     $notices[] = 'Termin gelöscht.';
                 }
             } elseif ($action === 'add_duty') {
@@ -415,7 +415,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $did = 'brk_' . bin2hex(random_bytes(5));
                     $stmt = $db->prepare(
-                        "INSERT INTO `mosaic_break_duty` (`id`, `duty_date`, `break_slot`, `person_name`, `person_role`, `room_or_area`, `notes`)
+                        "INSERT INTO `stavo_break_duty` (`id`, `duty_date`, `break_slot`, `person_name`, `person_role`, `room_or_area`, `notes`)
                          VALUES (:id, :d, :slot, :name, :role, :room, :notes)"
                     );
                     $stmt->execute([
@@ -427,7 +427,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':room' => trim((string) ($_POST['room_or_area'] ?? 'Schulbereich')) ?: 'Schulbereich',
                         ':notes' => trim((string) ($_POST['notes'] ?? '')),
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'duty.create', 'break_duty', $did, $person);
+                    stavoWriteAuditLog($db, $currentUser, 'duty.create', 'break_duty', $did, $person);
                     $notices[] = 'Pausen-/Lehrer-Eintrag gespeichert.';
                 }
             } elseif ($action === 'delete_duty') {
@@ -437,13 +437,13 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!isValidId($dutyId)) {
                     $errors[] = 'Ungültige Eintrags-ID.';
                 } else {
-                    $stmt = $db->prepare("DELETE FROM `mosaic_break_duty` WHERE `id` = :id");
+                    $stmt = $db->prepare("DELETE FROM `stavo_break_duty` WHERE `id` = :id");
                     $stmt->execute([':id' => $dutyId]);
-                    mosaicWriteAuditLog($db, $currentUser, 'duty.delete', 'break_duty', $dutyId, 'Pausen-Eintrag entfernt');
+                    stavoWriteAuditLog($db, $currentUser, 'duty.delete', 'break_duty', $dutyId, 'Pausen-Eintrag entfernt');
                     $notices[] = 'Eintrag entfernt.';
                 }
             } elseif ($action === 'save_class') {
-                if (!mosaicHasPermission($db, $currentUser, 'students.edit')) {
+                if (!stavoHasPermission($db, $currentUser, 'students.edit')) {
                     $errors[] = 'Keine Berechtigung zum Anlegen oder Bearbeiten von Klassen.';
                 } else {
                     $className = trim((string) ($_POST['class_name'] ?? ''));
@@ -456,7 +456,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     } else {
                         $cid = 'cls_' . substr(md5(mb_strtolower($className)), 0, 12);
                         $stmt = $db->prepare(
-                            "INSERT INTO `mosaic_classes` (`id`, `class_name`, `grade_label`, `teacher_1`, `teacher_2`, `notes`, `sort_order`)
+                            "INSERT INTO `stavo_classes` (`id`, `class_name`, `grade_label`, `teacher_1`, `teacher_2`, `notes`, `sort_order`)
                              VALUES (:id, :cname, :glabel, :t1, :t2, :notes, 0)
                              ON DUPLICATE KEY UPDATE
                                `grade_label` = VALUES(`grade_label`),
@@ -472,26 +472,26 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':t2' => $t2,
                             ':notes' => $cNotes,
                         ]);
-                        mosaicWriteAuditLog($db, $currentUser, 'class.save', 'class', $cid, $className . ' (' . $t1 . ' / ' . $t2 . ')');
+                        stavoWriteAuditLog($db, $currentUser, 'class.save', 'class', $cid, $className . ' (' . $t1 . ' / ' . $t2 . ')');
                         $notices[] = 'Klasse "' . $className . '" mit zuständigen Lehrkräften gespeichert.';
                     }
                 }
             } elseif ($action === 'delete_class') {
                 $cid = (string) ($_POST['class_id'] ?? '');
-                if (!mosaicHasPermission($db, $currentUser, 'students.edit')) {
+                if (!stavoHasPermission($db, $currentUser, 'students.edit')) {
                     $errors[] = 'Keine Berechtigung zum Löschen von Klassen.';
                 } elseif (!isValidId($cid)) {
                     $errors[] = 'Ungültige Klassen-ID.';
                 } else {
-                    $db->prepare("DELETE FROM `mosaic_classes` WHERE `id` = :id")->execute([':id' => $cid]);
-                    mosaicWriteAuditLog($db, $currentUser, 'class.delete', 'class', $cid, 'Klasse entfernt');
+                    $db->prepare("DELETE FROM `stavo_classes` WHERE `id` = :id")->execute([':id' => $cid]);
+                    stavoWriteAuditLog($db, $currentUser, 'class.delete', 'class', $cid, 'Klasse entfernt');
                     $notices[] = 'Klasse entfernt.';
                 }
             } elseif ($action === 'add_student') {
                 $firstName = trim((string) ($_POST['first_name'] ?? ''));
                 $lastName = trim((string) ($_POST['last_name'] ?? ''));
                 $classLabel = trim((string) ($_POST['class_label'] ?? ''));
-                if (!mosaicHasPermission($db, $currentUser, 'students.create')) {
+                if (!stavoHasPermission($db, $currentUser, 'students.create')) {
                     $errors[] = 'Keine Berechtigung zum Anlegen von Schülerprofilen.';
                 } elseif ($firstName === '' || $lastName === '') {
                     $errors[] = 'Bitte Vor- und Nachnamen für den Schülerprofil-Eintrag angeben.';
@@ -503,7 +503,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($classLabel !== '') {
                         $cId = 'cls_' . substr(md5(mb_strtolower($classLabel)), 0, 12);
                         $db->prepare(
-                            "INSERT IGNORE INTO `mosaic_classes` (`id`, `class_name`, `grade_label`, `teacher_1`, `teacher_2`, `notes`, `sort_order`)
+                            "INSERT IGNORE INTO `stavo_classes` (`id`, `class_name`, `grade_label`, `teacher_1`, `teacher_2`, `notes`, `sort_order`)
                              VALUES (:id, :cname, :glabel, '', '', '', 0)"
                         )->execute([
                             ':id' => $cId,
@@ -513,7 +513,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     $stmt = $db->prepare(
-                        "INSERT INTO `mosaic_students` (`id`, `username`, `first_name`, `last_name`, `display_name`, `class_label`, `group_tag`, `support_note`, `share_with_parents`, `active`)
+                        "INSERT INTO `stavo_students` (`id`, `username`, `first_name`, `last_name`, `display_name`, `class_label`, `group_tag`, `support_note`, `share_with_parents`, `active`)
                          VALUES (:id, :u, :fn, :ln, :name, :cls, :grp, :note, :share_p, 1)"
                     );
                     $stmt->execute([
@@ -527,19 +527,19 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':note' => trim((string) ($_POST['support_note'] ?? '')),
                         ':share_p' => !empty($_POST['share_with_parents']) ? 1 : 0,
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'student.create', 'student', $sid, $fullName . ' (' . $classLabel . ')');
+                    stavoWriteAuditLog($db, $currentUser, 'student.create', 'student', $sid, $fullName . ' (' . $classLabel . ')');
                     $notices[] = 'Schülerprofil "' . $fullName . '" gespeichert.';
                 }
             } elseif ($action === 'link_parent_student') {
                 $parentUser = strtolower(trim((string) ($_POST['parent_username'] ?? '')));
                 $studentId = trim((string) ($_POST['student_id'] ?? ''));
-                if (!mosaicHasPermission($db, $currentUser, 'students.edit')) {
+                if (!stavoHasPermission($db, $currentUser, 'students.edit')) {
                     $errors[] = 'Keine Berechtigung zum Verknüpfen von Elternprofilen.';
                 } elseif ($parentUser === '' || !isValidId($studentId)) {
                     $errors[] = 'Bitte Eltern-Account und gültiges Schülerprofil auswählen.';
                 } else {
                     $stmt = $db->prepare(
-                        "INSERT IGNORE INTO `mosaic_parent_students` (`parent_username`, `student_id`, `relation_label`)
+                        "INSERT IGNORE INTO `stavo_parent_students` (`parent_username`, `student_id`, `relation_label`)
                          VALUES (:pu, :sid, :rel)"
                     );
                     $stmt->execute([
@@ -547,25 +547,25 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':sid' => $studentId,
                         ':rel' => trim((string) ($_POST['relation_label'] ?? 'Erziehungsberechtigte/r')) ?: 'Erziehungsberechtigte/r',
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'parent_student.link', 'student', $studentId, $parentUser);
+                    stavoWriteAuditLog($db, $currentUser, 'parent_student.link', 'student', $studentId, $parentUser);
                     $notices[] = 'Eltern-Zuordnung gespeichert.';
                 }
             } elseif ($action === 'delete_student') {
                 $sid = (string) ($_POST['student_id'] ?? '');
-                if (!mosaicHasPermission($db, $currentUser, 'students.edit')) {
+                if (!stavoHasPermission($db, $currentUser, 'students.edit')) {
                     $errors[] = 'Keine Berechtigung zum Löschen von Schülerprofilen.';
                 } elseif (!isValidId($sid)) {
                     $errors[] = 'Ungültige Schüler-ID.';
                 } else {
-                    $db->prepare("DELETE FROM `mosaic_parent_students` WHERE `student_id` = :id")->execute([':id' => $sid]);
-                    $db->prepare("DELETE FROM `mosaic_students` WHERE `id` = :id")->execute([':id' => $sid]);
-                    mosaicWriteAuditLog($db, $currentUser, 'student.delete', 'student', $sid, 'Schülerprofil entfernt');
+                    $db->prepare("DELETE FROM `stavo_parent_students` WHERE `student_id` = :id")->execute([':id' => $sid]);
+                    $db->prepare("DELETE FROM `stavo_students` WHERE `id` = :id")->execute([':id' => $sid]);
+                    stavoWriteAuditLog($db, $currentUser, 'student.delete', 'student', $sid, 'Schülerprofil entfernt');
                     $notices[] = 'Schülerprofil entfernt.';
                 }
             } elseif ($action === 'add_classbook') {
                 $topic = trim((string) ($_POST['topic_summary'] ?? ''));
                 $entryDate = trim((string) ($_POST['entry_date'] ?? date('Y-m-d')));
-                if (!mosaicHasPermission($db, $currentUser, 'classbook.create')) {
+                if (!stavoHasPermission($db, $currentUser, 'classbook.create')) {
                     $errors[] = 'Keine Berechtigung zum Anlegen von Klassenbuch-Einträgen.';
                 } elseif ($topic === '' || !isValidIsoDate($entryDate)) {
                     $errors[] = 'Bitte ein gültiges Datum und ein Thema für den Klassenbuch-Eintrag angeben.';
@@ -573,7 +573,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $allStudentsForMatch = $canViewStudents
                         ? $db->query(
                             "SELECT `id`, `first_name`, `last_name`, `display_name`, `class_label`
-                             FROM `mosaic_students` WHERE `active` = 1"
+                             FROM `stavo_students` WHERE `active` = 1"
                         )->fetchAll()
                         : [];
                     $byId = [];
@@ -606,7 +606,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         explode(',', (string) ($_POST['attendees_csv'] ?? ''))
                     ), static fn(string $s): bool => $s !== ''));
 
-                    $resolved = mosaicResolveStudentMentions($rawTokens, $allStudentsForMatch);
+                    $resolved = stavoResolveStudentMentions($rawTokens, $allStudentsForMatch);
                     foreach ($resolved['resolved_student_ids'] as $rSid) {
                         if (isset($byId[$rSid])) {
                             $selectedStudentIds[$rSid] = $rSid;
@@ -670,7 +670,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
                         $cbId = 'cb_' . bin2hex(random_bytes(5));
                         $stmt = $db->prepare(
-                            "INSERT INTO `mosaic_classbook_entries`
+                            "INSERT INTO `stavo_classbook_entries`
                               (`id`, `entry_date`, `slot_label`, `group_or_class`, `room_label`, `author_user`, `mood_tag`, `topic_summary`, `notes`, `follow_up`, `attendees_json`, `student_ids_json`, `visible_to_students`, `visible_to_parents`)
                              VALUES
                               (:id, :d, :slot, :grp, :room, :auth, :mood, :topic, :notes, :follow, :att, :sids, :vis_s, :vis_p)"
@@ -691,20 +691,20 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':vis_s' => !empty($_POST['visible_to_students']) ? 1 : 0,
                             ':vis_p' => !empty($_POST['visible_to_parents']) ? 1 : 0,
                         ]);
-                        mosaicWriteAuditLog($db, $currentUser, 'classbook.create', 'classbook', $cbId, $topic);
+                        stavoWriteAuditLog($db, $currentUser, 'classbook.create', 'classbook', $cbId, $topic);
                         $notices[] = 'Klassenbucheintrag gespeichert und zugeordnet.';
                     }
                 }
             } elseif ($action === 'delete_classbook') {
                 $cbDel = (string) ($_POST['entry_id'] ?? '');
-                if (!mosaicHasPermission($db, $currentUser, 'classbook.edit')) {
+                if (!stavoHasPermission($db, $currentUser, 'classbook.edit')) {
                     $errors[] = 'Keine Berechtigung zum Löschen von Klassenbuch-Einträgen.';
                 } elseif (!isValidId($cbDel)) {
                     $errors[] = 'Ungültige Eintrags-ID.';
                 } else {
-                    $stmt = $db->prepare("DELETE FROM `mosaic_classbook_entries` WHERE `id` = :id");
+                    $stmt = $db->prepare("DELETE FROM `stavo_classbook_entries` WHERE `id` = :id");
                     $stmt->execute([':id' => $cbDel]);
-                    mosaicWriteAuditLog($db, $currentUser, 'classbook.delete', 'classbook', $cbDel, 'Klassenbuch-Eintrag gelöscht');
+                    stavoWriteAuditLog($db, $currentUser, 'classbook.delete', 'classbook', $cbDel, 'Klassenbuch-Eintrag gelöscht');
                     $notices[] = 'Klassenbuch-Eintrag gelöscht.';
                 }
             } elseif ($action === 'add_slide') {
@@ -714,14 +714,14 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif ($title === '') {
                     $errors[] = 'Bitte einen Titel für die Monitor-Folie angeben.';
                 } else {
-                    $maxOrd = (int) $db->query("SELECT COALESCE(MAX(`sort_order`), 0) FROM `mosaic_slides`")->fetchColumn();
+                    $maxOrd = (int) $db->query("SELECT COALESCE(MAX(`sort_order`), 0) FROM `stavo_slides`")->fetchColumn();
                     $sldId = 'sld_' . bin2hex(random_bytes(4));
                     $dur = max(4, min(120, (int) ($_POST['slide_duration'] ?? 12)));
                     $aud = in_array($_POST['slide_audience'] ?? 'both', ['both', 'public', 'teachers'], true)
                         ? (string) $_POST['slide_audience']
                         : 'both';
                     $stmt = $db->prepare(
-                        "INSERT INTO `mosaic_slides` (`id`, `sort_order`, `title`, `badge`, `body`, `image_url`, `duration_sec`, `audience`, `visible`)
+                        "INSERT INTO `stavo_slides` (`id`, `sort_order`, `title`, `badge`, `body`, `image_url`, `duration_sec`, `audience`, `visible`)
                          VALUES (:id, :ord, :title, :badge, :body, :img, :dur, :aud, 1)"
                     );
                     $stmt->execute([
@@ -734,7 +734,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':dur' => $dur,
                         ':aud' => $aud,
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'slide.create', 'slide', $sldId, $title);
+                    stavoWriteAuditLog($db, $currentUser, 'slide.create', 'slide', $sldId, $title);
                     $notices[] = 'Monitor-Folie hinzugefügt.';
                 }
             } elseif ($action === 'toggle_slide') {
@@ -744,9 +744,9 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!isValidId($sid)) {
                     $errors[] = 'Ungültige Folien-ID.';
                 } else {
-                    $stmt = $db->prepare("UPDATE `mosaic_slides` SET `visible` = IF(`visible` = 1, 0, 1) WHERE `id` = :id");
+                    $stmt = $db->prepare("UPDATE `stavo_slides` SET `visible` = IF(`visible` = 1, 0, 1) WHERE `id` = :id");
                     $stmt->execute([':id' => $sid]);
-                    mosaicWriteAuditLog($db, $currentUser, 'slide.toggle', 'slide', $sid, 'Folie umgeschaltet');
+                    stavoWriteAuditLog($db, $currentUser, 'slide.toggle', 'slide', $sid, 'Folie umgeschaltet');
                     $notices[] = 'Sichtbarkeit der Folie geändert.';
                 }
             } elseif ($action === 'delete_slide') {
@@ -756,21 +756,21 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!isValidId($sid)) {
                     $errors[] = 'Ungültige Folien-ID.';
                 } else {
-                    $stmt = $db->prepare("DELETE FROM `mosaic_slides` WHERE `id` = :id");
+                    $stmt = $db->prepare("DELETE FROM `stavo_slides` WHERE `id` = :id");
                     $stmt->execute([':id' => $sid]);
-                    mosaicWriteAuditLog($db, $currentUser, 'slide.delete', 'slide', $sid, 'Folie gelöscht');
+                    stavoWriteAuditLog($db, $currentUser, 'slide.delete', 'slide', $sid, 'Folie gelöscht');
                     $notices[] = 'Monitor-Folie gelöscht.';
                 }
             } elseif ($action === 'add_block') {
                 if (!$canManageSystem) {
                     $errors[] = 'Keine Berechtigung zum Anlegen von Baukasten-Blöcken.';
                 } else {
-                    $maxOrd = (int) $db->query("SELECT COALESCE(MAX(`sort_order`), 0) FROM `mosaic_blocks`")->fetchColumn();
+                    $maxOrd = (int) $db->query("SELECT COALESCE(MAX(`sort_order`), 0) FROM `stavo_blocks`")->fetchColumn();
                     $blkId = 'blk_' . bin2hex(random_bytes(4));
                     $bType = in_array($_POST['block_type'] ?? '', ['text', 'cards', 'faq'], true) ? $_POST['block_type'] : 'text';
                     $items = ($bType !== 'text') ? parseLinesToItems((string) ($_POST['block_items_raw'] ?? '')) : [];
                     $stmt = $db->prepare(
-                        "INSERT INTO `mosaic_blocks` (`id`, `sort_order`, `block_type`, `title`, `subtitle`, `body`, `items_json`, `visible`)
+                        "INSERT INTO `stavo_blocks` (`id`, `sort_order`, `block_type`, `title`, `subtitle`, `body`, `items_json`, `visible`)
                          VALUES (:id, :ord, :type, :title, :sub, :body, :items, 1)"
                     );
                     $stmt->execute([
@@ -782,7 +782,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':body' => trim((string) ($_POST['block_body'] ?? '')),
                         ':items' => json_encode($items, JSON_UNESCAPED_UNICODE),
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'block.create', 'block', $blkId, $bType);
+                    stavoWriteAuditLog($db, $currentUser, 'block.create', 'block', $blkId, $bType);
                     $notices[] = 'Baukasten-Block hinzugefügt.';
                 }
             } elseif ($action === 'update_block') {
@@ -792,7 +792,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!isValidId($id)) {
                     $errors[] = 'Ungültige Block-ID.';
                 } else {
-                    $curStmt = $db->prepare("SELECT `block_type`, `items_json` FROM `mosaic_blocks` WHERE `id` = :id LIMIT 1");
+                    $curStmt = $db->prepare("SELECT `block_type`, `items_json` FROM `stavo_blocks` WHERE `id` = :id LIMIT 1");
                     $curStmt->execute([':id' => $id]);
                     $cur = $curStmt->fetch();
                     if ($cur) {
@@ -801,7 +801,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             : (string) $cur['items_json'];
 
                         $upd = $db->prepare(
-                            "UPDATE `mosaic_blocks`
+                            "UPDATE `stavo_blocks`
                              SET `title` = :title, `subtitle` = :sub, `body` = :body, `items_json` = :items, `visible` = :vis
                              WHERE `id` = :id"
                         );
@@ -813,7 +813,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':items' => $itemsJson,
                             ':vis' => !empty($_POST['blk_visible']) ? 1 : 0,
                         ]);
-                        mosaicWriteAuditLog($db, $currentUser, 'block.update', 'block', $id, 'Block aktualisiert');
+                        stavoWriteAuditLog($db, $currentUser, 'block.update', 'block', $id, 'Block aktualisiert');
                         $notices[] = 'Block aktualisiert.';
                     }
                 }
@@ -823,7 +823,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!$canManageSystem) {
                     $errors[] = 'Keine Berechtigung zum Sortieren von Blöcken.';
                 } elseif (isValidId($id)) {
-                    $all = $db->query("SELECT `id`, `sort_order` FROM `mosaic_blocks` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll();
+                    $all = $db->query("SELECT `id`, `sort_order` FROM `stavo_blocks` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll();
                     foreach ($all as $i => $row) {
                         if ((string) $row['id'] === $id) {
                             $swap = $dir === 'up' ? $i - 1 : $i + 1;
@@ -834,7 +834,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                                     $ordA = $i + 1;
                                     $ordB = $swap + 1;
                                 }
-                                $u = $db->prepare("UPDATE `mosaic_blocks` SET `sort_order` = :o WHERE `id` = :id");
+                                $u = $db->prepare("UPDATE `stavo_blocks` SET `sort_order` = :o WHERE `id` = :id");
                                 $u->execute([':o' => $ordB, ':id' => $all[$i]['id']]);
                                 $u->execute([':o' => $ordA, ':id' => $all[$swap]['id']]);
                             }
@@ -850,39 +850,46 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!isValidId($blkDel)) {
                     $errors[] = 'Ungültige Block-ID.';
                 } else {
-                    $stmt = $db->prepare("DELETE FROM `mosaic_blocks` WHERE `id` = :id");
+                    $stmt = $db->prepare("DELETE FROM `stavo_blocks` WHERE `id` = :id");
                     $stmt->execute([':id' => $blkDel]);
-                    mosaicWriteAuditLog($db, $currentUser, 'block.delete', 'block', $blkDel, 'Block entfernt');
+                    stavoWriteAuditLog($db, $currentUser, 'block.delete', 'block', $blkDel, 'Block entfernt');
                     $notices[] = 'Block entfernt.';
                 }
             } elseif ($action === 'save_settings') {
                 if (!$canManageSystem) {
                     $errors[] = 'Keine Berechtigung zum Ändern der Systemeinstellungen.';
                 } else {
-                    $curSettings = getMeta('settings', []);
-                    $p1 = trim((string) ($_POST['accent_primary'] ?? '#6e1d36'));
-                    $p2 = trim((string) ($_POST['accent_secondary'] ?? '#36163b'));
-                    $logoMode = in_array($_POST['logo_mode'] ?? 'none', ['both', 'own', 'school', 'none'], true)
-                        ? (string) $_POST['logo_mode']
-                        : 'none';
-                    $curSettings['site_title'] = trim((string) ($_POST['site_title'] ?? 'STAVO'));
-                    $curSettings['school_line'] = trim((string) ($_POST['school_line'] ?? ''));
-                    $curSettings['hero_eyebrow'] = trim((string) ($_POST['hero_eyebrow'] ?? ''));
-                    $curSettings['hero_title'] = trim((string) ($_POST['hero_title'] ?? ''));
-                    $curSettings['hero_lead'] = trim((string) ($_POST['hero_lead'] ?? ''));
-                    $curSettings['accent_primary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p1) ? $p1 : '#6e1d36';
-                    $curSettings['accent_secondary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p2) ? $p2 : '#36163b';
-                    $curSettings['logo_mode'] = $logoMode;
-                    $curSettings['own_logo_path'] = trim((string) ($_POST['own_logo_path'] ?? ''));
-                    $curSettings['own_logo_label'] = trim((string) ($_POST['own_logo_label'] ?? 'STAVO')) ?: 'STAVO';
-                    $curSettings['school_logo_path'] = trim((string) ($_POST['school_logo_path'] ?? ''));
-                    $curSettings['school_logo_label'] = trim((string) ($_POST['school_logo_label'] ?? 'Schule')) ?: 'Schule';
-                    $curSettings['legal_note'] = trim((string) ($_POST['legal_note'] ?? ''));
-                    $curSettings['app_version'] = MOSAIC_APP_VERSION;
-                    setMeta('settings', $curSettings);
-                    mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
-                    mosaicWriteAuditLog($db, $currentUser, 'settings.save', 'meta', 'settings', 'Einstellungen & Logos gespeichert');
-                    $notices[] = 'Einstellungen & Logo-Auswahl gespeichert (Version ' . MOSAIC_APP_VERSION . ').';
+                    $schoolRegion = $_POST['school_region'] ?? '';
+                    $schoolRegions = stavoSchoolRegionOptions();
+                    if (!is_string($schoolRegion) || !array_key_exists($schoolRegion, $schoolRegions)) {
+                        $errors[] = 'Bitte ein gültiges Bundesland bzw. eine gültige Region auswählen.';
+                    } else {
+                        $curSettings = getMeta('settings', []);
+                        $p1 = trim((string) ($_POST['accent_primary'] ?? '#6e1d36'));
+                        $p2 = trim((string) ($_POST['accent_secondary'] ?? '#36163b'));
+                        $logoMode = in_array($_POST['logo_mode'] ?? 'none', ['both', 'own', 'school', 'none'], true)
+                            ? (string) $_POST['logo_mode']
+                            : 'none';
+                        $curSettings['site_title'] = trim((string) ($_POST['site_title'] ?? 'STAVO'));
+                        $curSettings['school_line'] = trim((string) ($_POST['school_line'] ?? ''));
+                        $curSettings['school_region'] = $schoolRegion;
+                        $curSettings['hero_eyebrow'] = trim((string) ($_POST['hero_eyebrow'] ?? ''));
+                        $curSettings['hero_title'] = trim((string) ($_POST['hero_title'] ?? ''));
+                        $curSettings['hero_lead'] = trim((string) ($_POST['hero_lead'] ?? ''));
+                        $curSettings['accent_primary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p1) ? $p1 : '#6e1d36';
+                        $curSettings['accent_secondary'] = preg_match('/^#[0-9a-fA-F]{6}$/', $p2) ? $p2 : '#36163b';
+                        $curSettings['logo_mode'] = $logoMode;
+                        $curSettings['own_logo_path'] = trim((string) ($_POST['own_logo_path'] ?? ''));
+                        $curSettings['own_logo_label'] = trim((string) ($_POST['own_logo_label'] ?? 'STAVO')) ?: 'STAVO';
+                        $curSettings['school_logo_path'] = trim((string) ($_POST['school_logo_path'] ?? ''));
+                        $curSettings['school_logo_label'] = trim((string) ($_POST['school_logo_label'] ?? 'Schule')) ?: 'Schule';
+                        $curSettings['legal_note'] = trim((string) ($_POST['legal_note'] ?? ''));
+                        $curSettings['app_version'] = STAVO_APP_VERSION;
+                        setMeta('settings', $curSettings);
+                        stavoSyncAppVersion($db, STAVO_APP_VERSION);
+                        stavoWriteAuditLog($db, $currentUser, 'settings.save', 'meta', 'settings', 'Einstellungen & Logos gespeichert');
+                        $notices[] = 'Einstellungen & Logo-Auswahl gespeichert (Version ' . STAVO_APP_VERSION . ').';
+                    }
                 }
             } elseif ($action === 'add_user') {
                 if (!$canManageTeam) {
@@ -896,7 +903,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $errors[] = 'Gültigen Benutzernamen (2–64 Zeichen: a-z, 0-9, _, ., -) und Passwort mit mindestens 8 Zeichen angeben.';
                     } else {
                         $ins = $db->prepare(
-                            "INSERT INTO `mosaic_users` (`username`, `password_hash`, `role`, `active`)
+                            "INSERT INTO `stavo_users` (`username`, `password_hash`, `role`, `active`)
                              VALUES (:u, :h, :r, 1)"
                         );
                         $ins->execute([
@@ -915,10 +922,10 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $groupId = $defaultGroupKeys[$newRole] ?? '';
                         if ($groupId !== '') {
                             $db->prepare(
-                                "INSERT IGNORE INTO `mosaic_group_members` (`group_id`, `user_id`) VALUES (:group_id, :user_id)"
+                                "INSERT IGNORE INTO `stavo_group_members` (`group_id`, `user_id`) VALUES (:group_id, :user_id)"
                             )->execute([':group_id' => $groupId, ':user_id' => $newUserId]);
                         }
-                        mosaicWriteAuditLog($db, $currentUser, 'user.create', 'user', $newUser, 'Rolle: ' . $newRole);
+                        stavoWriteAuditLog($db, $currentUser, 'user.create', 'user', $newUser, 'Rolle: ' . $newRole);
                         $notices[] = 'Account angelegt (' . $newRole . ').';
                     }
                 }
@@ -927,7 +934,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'Keine Berechtigung zum Ändern von Accounts (team.manage erforderlich).';
                 } else {
                     $uid = (int) ($_POST['user_id'] ?? 0);
-                    $uStmt = $db->prepare("SELECT `id`, `username`, `active` FROM `mosaic_users` WHERE `id` = :id LIMIT 1");
+                    $uStmt = $db->prepare("SELECT `id`, `username`, `active` FROM `stavo_users` WHERE `id` = :id LIMIT 1");
                     $uStmt->execute([':id' => $uid]);
                     $uRow = $uStmt->fetch();
                     if ($uRow) {
@@ -935,9 +942,9 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             $errors[] = 'Du kannst deinen aktuell eingeloggten Account nicht deaktivieren.';
                         } else {
                             $nextActive = ((int) $uRow['active'] === 1) ? 0 : 1;
-                            $upd = $db->prepare("UPDATE `mosaic_users` SET `active` = :a WHERE `id` = :id");
+                            $upd = $db->prepare("UPDATE `stavo_users` SET `active` = :a WHERE `id` = :id");
                             $upd->execute([':a' => $nextActive, ':id' => $uid]);
-                            mosaicWriteAuditLog($db, $currentUser, 'user.toggle', 'user', (string) $uRow['username'], 'Aktiv=' . $nextActive);
+                            stavoWriteAuditLog($db, $currentUser, 'user.toggle', 'user', (string) $uRow['username'], 'Aktiv=' . $nextActive);
                             $notices[] = 'Account-Status aktualisiert.';
                         }
                     }
@@ -946,10 +953,10 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!$canManageSystem) {
                     $errors[] = 'Keine Berechtigung zum Ausführen von Migrationen (system.manage erforderlich).';
                 } else {
-                    runMosaicMigrations($db);
-                    $verAfter = mosaicGetSchemaVersion($db);
-                    $appVerAfter = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
-                    mosaicWriteAuditLog($db, $currentUser, 'system.migrate', 'schema', (string) $verAfter, 'Migration geprüft · v' . $appVerAfter);
+                    runStavoMigrations($db);
+                    $verAfter = stavoGetSchemaVersion($db);
+                    $appVerAfter = stavoSyncAppVersion($db, STAVO_APP_VERSION);
+                    stavoWriteAuditLog($db, $currentUser, 'system.migrate', 'schema', (string) $verAfter, 'Migration geprüft · v' . $appVerAfter);
                     $notices[] = 'Migrationen geprüft (Schema-Version ' . $verAfter . ', App-Version v' . $appVerAfter . ').';
                 }
             } elseif ($action === 'reset_school_data') {
@@ -964,50 +971,50 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $db->beginTransaction();
                     try {
                         $tablesToClear = [
-                            'mosaic_appointments',
-                            'mosaic_audit_logs',
-                            'mosaic_blocks',
-                            'mosaic_break_duty',
-                            'mosaic_classbook_entries',
-                            'mosaic_classes',
-                            'mosaic_event_registrations',
-                            'mosaic_events',
-                            'mosaic_emergency_incidents',
-                            'mosaic_emergency_plans',
-                            'mosaic_emergency_updates',
-                            'mosaic_group_members',
-                            'mosaic_group_permissions',
-                            'mosaic_group_workspace_items',
-                            'mosaic_messages',
-                            'mosaic_notifications',
-                            'mosaic_parent_students',
-                            'mosaic_period_times',
-                            'mosaic_resources',
-                            'mosaic_room_bookings',
-                            'mosaic_rooms',
-                            'mosaic_slides',
-                            'mosaic_students',
-                            'mosaic_substitutions',
-                            'mosaic_support_requests',
-                            'mosaic_task_comments',
-                            'mosaic_tasks',
-                            'mosaic_teacher_absences',
-                            'mosaic_timetable_entries',
+                            'stavo_appointments',
+                            'stavo_audit_logs',
+                            'stavo_blocks',
+                            'stavo_break_duty',
+                            'stavo_classbook_entries',
+                            'stavo_classes',
+                            'stavo_event_registrations',
+                            'stavo_events',
+                            'stavo_emergency_incidents',
+                            'stavo_emergency_plans',
+                            'stavo_emergency_updates',
+                            'stavo_group_members',
+                            'stavo_group_permissions',
+                            'stavo_group_workspace_items',
+                            'stavo_messages',
+                            'stavo_notifications',
+                            'stavo_parent_students',
+                            'stavo_period_times',
+                            'stavo_resources',
+                            'stavo_room_bookings',
+                            'stavo_rooms',
+                            'stavo_slides',
+                            'stavo_students',
+                            'stavo_substitutions',
+                            'stavo_support_requests',
+                            'stavo_task_comments',
+                            'stavo_tasks',
+                            'stavo_teacher_absences',
+                            'stavo_timetable_entries',
                         ];
                         foreach ($tablesToClear as $tableName) {
                             $db->exec('DELETE FROM `' . $tableName . '`');
                         }
                         $periodTimeStmt = $db->prepare(
-                            "INSERT INTO `mosaic_period_times` (`period_number`, `start_time`, `end_time`)
+                            "INSERT INTO `stavo_period_times` (`period_number`, `start_time`, `end_time`)
                              VALUES (:period, '', '')"
                         );
                         for ($period = 1; $period <= 9; $period++) {
                             $periodTimeStmt->execute([':period' => $period]);
                         }
 
-                        $db->exec("DELETE FROM `mosaic_access_groups` WHERE `is_system` = 0");
+                        $db->exec("DELETE FROM `stavo_access_groups` WHERE `is_system` = 0");
                         $db->exec(
-                            "UPDATE `mosaic_access_groups`
+                            "UPDATE `stavo_access_groups`
                              SET `name` = CASE `group_key`
                                  WHEN 'system_admin' THEN 'Systemadministration'
                                  WHEN 'editorial_team' THEN 'Team-Studio-Redaktion'
@@ -1036,19 +1043,19 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                              END
                              WHERE `is_system` = 1"
                         );
-                        $db->prepare("DELETE FROM `mosaic_users` WHERE `id` != :current_user_id")
+                        $db->prepare("DELETE FROM `stavo_users` WHERE `id` != :current_user_id")
                             ->execute([':current_user_id' => $currentUserId]);
-                        $db->exec("DELETE FROM `mosaic_user_permissions`");
-                        $db->exec("DELETE FROM `mosaic_role_permissions` WHERE `role` NOT IN ('admin', 'editor', 'teacher', 'student', 'parent')");
-                        $db->exec("DELETE FROM `mosaic_meta` WHERE `meta_key` NOT IN ('schema_version', 'app_version')");
-                        $db->prepare("UPDATE `mosaic_users` SET `role` = 'admin', `active` = 1 WHERE `id` = :id")
+                        $db->exec("DELETE FROM `stavo_user_permissions`");
+                        $db->exec("DELETE FROM `stavo_role_permissions` WHERE `role` NOT IN ('admin', 'editor', 'teacher', 'student', 'parent')");
+                        $db->exec("DELETE FROM `stavo_meta` WHERE `meta_key` NOT IN ('schema_version', 'app_version')");
+                        $db->prepare("UPDATE `stavo_users` SET `role` = 'admin', `active` = 1 WHERE `id` = :id")
                             ->execute([':id' => $currentUserId]);
                         $db->prepare(
-                            "INSERT IGNORE INTO `mosaic_group_members` (`group_id`, `user_id`)
+                            "INSERT IGNORE INTO `stavo_group_members` (`group_id`, `user_id`)
                              VALUES ('grp_system_admin', :user_id)"
                         )->execute([':user_id' => $currentUserId]);
 
-                        mosaicWriteAuditLog($db, $currentUser, 'system.school_reset', 'database', 'full-reset', 'Schuldaten gelöscht; ausführender Admin und Datenbankverbindung beibehalten');
+                        stavoWriteAuditLog($db, $currentUser, 'system.school_reset', 'database', 'full-reset', 'Schuldaten gelöscht; ausführender Admin und Datenbankverbindung beibehalten');
                         $db->commit();
                         session_regenerate_id(true);
                         header('Location: admin.php?tab=system&status=school_reset');
@@ -1070,6 +1077,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
 $settings = getMeta('settings', [
     'site_title' => 'STAVO',
     'school_line' => 'Schulname im Team-Studio eintragen',
+    'school_region' => '',
     'hero_eyebrow' => 'STAVO · Information · Organisation',
     'hero_title' => 'STAVO – dein Portal für die Schule',
     'hero_lead' => 'Schulweite Informationen, Termine, Stunden- und Vertretungsplan sowie interne Abläufe an einem Ort.',
@@ -1080,7 +1088,7 @@ $settings = getMeta('settings', [
     'own_logo_label' => 'STAVO',
     'school_logo_path' => '',
     'school_logo_label' => 'Schule',
-    'app_version' => MOSAIC_APP_VERSION,
+    'app_version' => STAVO_APP_VERSION,
     'legal_note' => 'Impressum und Datenschutz bitte für den jeweiligen Schulstandort ergänzen.',
 ]);
 
@@ -1127,19 +1135,19 @@ if ($announcements === []) {
 }
 
 $events = $canViewCalendar
-    ? $db->query("SELECT * FROM `mosaic_events` ORDER BY `event_date` ASC, `start_time` ASC")->fetchAll()
+    ? $db->query("SELECT * FROM `stavo_events` ORDER BY `event_date` ASC, `start_time` ASC")->fetchAll()
     : [];
 $blocks = $canManageSystem
-    ? $db->query("SELECT * FROM `mosaic_blocks` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll()
+    ? $db->query("SELECT * FROM `stavo_blocks` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll()
     : [];
 $duties = $canManageTimetable
-    ? $db->query("SELECT * FROM `mosaic_break_duty` ORDER BY `duty_date` DESC, `break_slot` ASC, `person_name` ASC")->fetchAll()
+    ? $db->query("SELECT * FROM `stavo_break_duty` ORDER BY `duty_date` DESC, `break_slot` ASC, `person_name` ASC")->fetchAll()
     : [];
 $classes = $canViewStudents
-    ? $db->query("SELECT * FROM `mosaic_classes` ORDER BY `sort_order` ASC, `class_name` ASC")->fetchAll()
+    ? $db->query("SELECT * FROM `stavo_classes` ORDER BY `sort_order` ASC, `class_name` ASC")->fetchAll()
     : [];
 $students = $canViewStudents
-    ? $db->query("SELECT * FROM `mosaic_students` ORDER BY `class_label` ASC, `last_name` ASC, `first_name` ASC, `display_name` ASC")->fetchAll()
+    ? $db->query("SELECT * FROM `stavo_students` ORDER BY `class_label` ASC, `last_name` ASC, `first_name` ASC, `display_name` ASC")->fetchAll()
     : [];
 $studentsByClass = [];
 foreach ($students as $st) {
@@ -1149,27 +1157,27 @@ foreach ($students as $st) {
 $parentLinks = $canViewStudents
     ? $db->query(
         "SELECT ps.*, s.display_name, s.class_label
-         FROM `mosaic_parent_students` ps
-         LEFT JOIN `mosaic_students` s ON s.id = ps.student_id
+         FROM `stavo_parent_students` ps
+         LEFT JOIN `stavo_students` s ON s.id = ps.student_id
          ORDER BY ps.parent_username ASC, s.display_name ASC"
     )->fetchAll()
     : [];
 $classbook = $canViewClassbookAdmin
-    ? $db->query("SELECT * FROM `mosaic_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC")->fetchAll()
+    ? $db->query("SELECT * FROM `stavo_classbook_entries` ORDER BY `entry_date` DESC, `created_at` DESC")->fetchAll()
     : [];
 $slides = $canManageSystem
-    ? $db->query("SELECT * FROM `mosaic_slides` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll()
+    ? $db->query("SELECT * FROM `stavo_slides` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll()
     : [];
 $users = $canManageTeam
-    ? $db->query("SELECT `id`, `username`, `role`, `active`, `created_at` FROM `mosaic_users` ORDER BY `id` ASC")->fetchAll()
+    ? $db->query("SELECT `id`, `username`, `role`, `active`, `created_at` FROM `stavo_users` ORDER BY `id` ASC")->fetchAll()
     : [];
 $openTasksCount = $canViewDashboard
-    ? (int) $db->query("SELECT COUNT(*) FROM `mosaic_tasks` WHERE `status` != 'done'")->fetchColumn()
+    ? (int) $db->query("SELECT COUNT(*) FROM `stavo_tasks` WHERE `status` != 'done'")->fetchColumn()
     : 0;
 $openSupportCount = $canViewDashboard
-    ? (int) $db->query("SELECT COUNT(*) FROM `mosaic_support_requests` WHERE `status` != 'closed'")->fetchColumn()
+    ? (int) $db->query("SELECT COUNT(*) FROM `stavo_support_requests` WHERE `status` != 'closed'")->fetchColumn()
     : 0;
-$schemaVer = mosaicGetSchemaVersion($db);
+$schemaVer = stavoGetSchemaVersion($db);
 
 $ym = (string) ($_GET['ym'] ?? date('Y-m'));
 if (!preg_match('/^\d{4}-\d{2}$/', $ym)) {
@@ -1223,11 +1231,11 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
   <link rel="stylesheet" href="assets/style.css">
   <style>
     :root {
-      --mosaic-wine: <?= h((string) $settings['accent_primary']) ?>;
-      --mosaic-plum: <?= h((string) $settings['accent_secondary']) ?>;
+      --stavo-wine: <?= h((string) $settings['accent_primary']) ?>;
+      --stavo-plum: <?= h((string) $settings['accent_secondary']) ?>;
     }
     .studio-bar {
-      background: linear-gradient(135deg, var(--mosaic-wine), var(--mosaic-plum));
+      background: linear-gradient(135deg, var(--stavo-wine), var(--stavo-plum));
       color: #fff;
       padding: 16px 0;
     }
@@ -1237,7 +1245,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
       background: #fff;
-      border: 1px solid var(--mosaic-line);
+      border: 1px solid var(--stavo-line);
       border-radius: 16px;
       padding: 8px;
       margin: 22px 0;
@@ -1248,12 +1256,12 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       border-radius: 11px;
       text-decoration: none;
       font-weight: 600;
-      color: var(--mosaic-muted);
+      color: var(--stavo-muted);
       font-size: 0.9rem;
       white-space: nowrap;
     }
     .studio-tab.is-active {
-      background: var(--mosaic-wine);
+      background: var(--stavo-wine);
       color: #fff;
     }
     .field { margin-bottom: 13px; min-width: 0; }
@@ -1280,14 +1288,14 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     .notice--ok { background: #eaf7ef; color: #165b33; border: 1px solid #b7e4c7; }
     .notice--err { background: #fdecec; color: #8c1c23; border: 1px solid #f5c2c7; }
     .cal-admin-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
-    .cal-admin-cell { min-height: 76px; min-width: 0; border: 1px solid var(--mosaic-line); border-radius: 10px; padding: 6px; background: #fff; font-size: 0.8rem; }
-    .cal-admin-cell.has-ev { border-color: var(--mosaic-wine); background: #fdf6fa; }
-    .cal-chip { display: block; background: var(--mosaic-wine); color: #fff; border-radius: 6px; padding: 2px 6px; margin-top: 3px; font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cal-admin-cell { min-height: 76px; min-width: 0; border: 1px solid var(--stavo-line); border-radius: 10px; padding: 6px; background: #fff; font-size: 0.8rem; }
+    .cal-admin-cell.has-ev { border-color: var(--stavo-wine); background: #fdf6fa; }
+    .cal-chip { display: block; background: var(--stavo-wine); color: #fff; border-radius: 6px; padding: 2px 6px; margin-top: 3px; font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .btn-sm { padding: 6px 11px; font-size: 0.84rem; border-radius: 9px; }
     .btn-danger { background: #fff1f2; color: #9f1239; border-color: #fecdd3; }
-    .user-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--mosaic-line); border-radius: 12px; background: #fff; margin-bottom: 10px; min-width: 0; overflow-wrap: anywhere; }
+    .user-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--stavo-line); border-radius: 12px; background: #fff; margin-bottom: 10px; min-width: 0; overflow-wrap: anywhere; }
     .picker-box {
-      border: 1px solid var(--mosaic-line);
+      border: 1px solid var(--stavo-line);
       border-radius: 12px;
       padding: 12px;
       background: #fcf9fb;
@@ -1314,7 +1322,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     }
     .modal-card {
       background: #fff;
-      color: var(--mosaic-ink);
+      color: var(--stavo-ink);
       border-radius: 20px;
       max-width: 580px;
       width: 100%;
@@ -1334,7 +1342,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     </div>
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
       <a class="btn btn-outline-light btn-sm" href="index.php" target="_blank" rel="noopener">Live-Seite</a>
-      <a class="btn btn-outline-light btn-sm" href="mosaic_hub.php" target="_blank" rel="noopener">Team &amp; Hilfe</a>
+      <a class="btn btn-outline-light btn-sm" href="stavo_hub.php" target="_blank" rel="noopener">Team &amp; Hilfe</a>
       <a class="btn btn-outline-light btn-sm" href="portal_insights.php" target="_blank" rel="noopener">Kennzahlen &amp; A11y</a>
       <a class="btn btn-outline-light btn-sm" href="teachers.php" target="_blank" rel="noopener">Lehrer-Portal</a>
       <a class="btn btn-outline-light btn-sm" href="student_parent.php" target="_blank" rel="noopener">Schüler &amp; Eltern</a>
@@ -1359,8 +1367,8 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 
   <?php if ($currentUser === null): ?>
     <div class="surface" style="max-width:420px; margin:44px auto;">
-      <h1 style="margin:0 0 6px; font-size:1.4rem; color:var(--mosaic-plum);">Team-Login · v<?= h($savedAppVersion) ?></h1>
-      <p style="margin:0 0 18px; color:var(--mosaic-muted); font-size:0.92rem;">Anmeldung mit deinem STAVO-Teamkonto.</p>
+      <h1 style="margin:0 0 6px; font-size:1.4rem; color:var(--stavo-plum);">Team-Login · v<?= h($savedAppVersion) ?></h1>
+      <p style="margin:0 0 18px; color:var(--stavo-muted); font-size:0.92rem;">Anmeldung mit deinem STAVO-Teamkonto.</p>
       <form method="post">
         <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
         <input type="hidden" name="action" value="login">
@@ -1372,7 +1380,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           <label for="p">Passwort</label>
           <input id="p" name="password" type="password" required autocomplete="current-password">
         </div>
-        <button class="btn" style="width:100%; justify-content:center; background:var(--mosaic-wine); color:#fff;" type="submit">Einloggen</button>
+        <button class="btn" style="width:100%; justify-content:center; background:var(--stavo-wine); color:#fff;" type="submit">Einloggen</button>
       </form>
     </div>
   <?php else: ?>
@@ -1406,34 +1414,34 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     <?php if ($activeTab === 'overview'): ?>
       <div class="grid-3">
         <div class="surface">
-          <div style="color:var(--mosaic-muted); font-size:0.88rem;">Klassen / Schülerprofile</div>
-          <div style="font-size:2rem; font-weight:800; color:var(--mosaic-wine);"><?= count($classes) ?> / <?= count($students) ?></div>
+          <div style="color:var(--stavo-muted); font-size:0.88rem;">Klassen / Schülerprofile</div>
+          <div style="font-size:2rem; font-weight:800; color:var(--stavo-wine);"><?= count($classes) ?> / <?= count($students) ?></div>
         </div>
         <div class="surface">
-          <div style="color:var(--mosaic-muted); font-size:0.88rem;">Offene Aufgaben / Anfragen</div>
-          <div style="font-size:2rem; font-weight:800; color:var(--mosaic-wine);"><?= $openTasksCount ?> / <?= $openSupportCount ?></div>
+          <div style="color:var(--stavo-muted); font-size:0.88rem;">Offene Aufgaben / Anfragen</div>
+          <div style="font-size:2rem; font-weight:800; color:var(--stavo-wine);"><?= $openTasksCount ?> / <?= $openSupportCount ?></div>
         </div>
         <div class="surface">
-          <div style="color:var(--mosaic-muted); font-size:0.88rem;">App-Version / Schema</div>
-          <div style="font-size:1.6rem; font-weight:800; color:var(--mosaic-wine);">v<?= h($savedAppVersion) ?> · Schema <?= $schemaVer ?></div>
+          <div style="color:var(--stavo-muted); font-size:0.88rem;">App-Version / Schema</div>
+          <div style="font-size:1.6rem; font-weight:800; color:var(--stavo-wine);">v<?= h($savedAppVersion) ?> · Schema <?= $schemaVer ?></div>
         </div>
       </div>
 
       <div class="surface" style="margin-top:18px;">
-        <h2 style="margin:0 0 8px; font-size:1.15rem; color:var(--mosaic-plum);">Weitere Arbeitsbereiche (Version v<?= h($savedAppVersion) ?>)</h2>
-        <p style="margin:0 0 12px; color:var(--mosaic-muted); font-size:0.92rem;">
+        <h2 style="margin:0 0 8px; font-size:1.15rem; color:var(--stavo-plum);">Weitere Arbeitsbereiche (Version v<?= h($savedAppVersion) ?>)</h2>
+        <p style="margin:0 0 12px; color:var(--stavo-muted); font-size:0.92rem;">
           Aufgaben, interne Nachrichten, Ressourcen, Räume sowie vertrauliche Gesprächsanfragen pflegst du unter <strong>Team &amp; Hilfe</strong>, Kennzahlen und Audit-Protokolle unter <strong>Kennzahlen &amp; A11y</strong>.
         </p>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
-          <a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="mosaic_hub.php?sec=tasks">Aufgaben öffnen</a>
-          <a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="mosaic_hub.php?sec=support">Gesprächsanfragen</a>
-          <a class="btn" style="border:1px solid var(--mosaic-line);" href="portal_insights.php">Kennzahlen &amp; Audit-Log</a>
+          <a class="btn" style="background:var(--stavo-wine); color:#fff;" href="stavo_hub.php?sec=tasks">Aufgaben öffnen</a>
+          <a class="btn" style="background:var(--stavo-wine); color:#fff;" href="stavo_hub.php?sec=support">Gesprächsanfragen</a>
+          <a class="btn" style="border:1px solid var(--stavo-line);" href="portal_insights.php">Kennzahlen &amp; Audit-Log</a>
         </div>
       </div>
 
     <?php elseif ($activeTab === 'monitors'): ?>
       <div class="surface" style="margin-bottom:18px;">
-        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Monitor-Board Einstellungen (nur im Studio sichtbar)</h2>
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Monitor-Board Einstellungen (nur im Studio sichtbar)</h2>
         <form method="post">
           <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
           <input type="hidden" name="tab" value="monitors">
@@ -1474,13 +1482,13 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             </label>
           </div>
 
-          <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Monitor-Einstellungen speichern</button>
+          <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Monitor-Einstellungen speichern</button>
         </form>
       </div>
 
       <div class="grid-2">
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Neue Monitor-Folie anlegen</h2>
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Neue Monitor-Folie anlegen</h2>
           <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="monitors">
@@ -1516,18 +1524,18 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <label for="slide_body">Text</label>
               <textarea id="slide_body" name="slide_body"></textarea>
             </div>
-            <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Folie anlegen</button>
+            <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Folie anlegen</button>
           </form>
         </div>
 
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Monitor-Folien</h2>
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Monitor-Folien</h2>
           <?php foreach ($slides as $sl): ?>
             <div class="user-row">
               <div>
                 <span class="tag"><?= h((string) $sl['badge']) ?></span>
                 <strong style="margin-left:6px;"><?= h((string) $sl['title']) ?></strong>
-                <div style="font-size:0.82rem; color:var(--mosaic-muted);">
+                <div style="font-size:0.82rem; color:var(--stavo-muted);">
                   <?= (int) $sl['duration_sec'] ?>s · <?= h((string) $sl['audience']) ?> · <?= (int) $sl['visible'] === 1 ? 'Aktiv' : 'Ausgeblendet' ?>
                 </div>
               </div>
@@ -1537,7 +1545,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                   <input type="hidden" name="tab" value="monitors">
                   <input type="hidden" name="action" value="toggle_slide">
                   <input type="hidden" name="slide_id" value="<?= h((string) $sl['id']) ?>">
-                  <button class="btn btn-sm" style="border:1px solid var(--mosaic-line);" type="submit">
+                  <button class="btn btn-sm" style="border:1px solid var(--stavo-line);" type="submit">
                     <?= (int) $sl['visible'] === 1 ? 'Ausblenden' : 'Einblenden' ?>
                   </button>
                 </form>
@@ -1557,7 +1565,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     <?php elseif ($activeTab === 'students'): ?>
       <div class="grid-2">
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">1. Klasse anlegen (mit 2 zuständigen Lehrkräften)</h2>
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">1. Klasse anlegen (mit 2 zuständigen Lehrkräften)</h2>
           <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="students">
@@ -1587,12 +1595,12 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <label for="class_notes">Hinweise zur Klasse (optional)</label>
               <input id="class_notes" name="class_notes" type="text" placeholder="z. B. Klassenraum / Besonderheiten">
             </div>
-            <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Klasse speichern</button>
+            <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Klasse speichern</button>
           </form>
 
-          <hr style="border:none; border-top:1px solid var(--mosaic-line); margin:22px 0;">
+          <hr style="border:none; border-top:1px solid var(--stavo-line); margin:22px 0;">
 
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">2. Schüler*in mit Vor- &amp; Nachnamen anlegen</h2>
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">2. Schüler*in mit Vor- &amp; Nachnamen anlegen</h2>
           <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="students">
@@ -1625,7 +1633,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             </div>
             <div class="field">
               <label for="student_username">Verknüpfter Schüler-Account (optional)</label>
-              <input id="student_username" name="student_username" type="text" placeholder="Benutzername aus mosaic_users">
+              <input id="student_username" name="student_username" type="text" placeholder="Benutzername aus stavo_users">
             </div>
             <div class="field">
               <label for="support_note">Hinweise / Begleitung</label>
@@ -1637,12 +1645,12 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 Für zugeordnete Eltern freigeben
               </label>
             </div>
-            <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Schülerprofil speichern</button>
+            <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Schülerprofil speichern</button>
           </form>
 
-          <hr style="border:none; border-top:1px solid var(--mosaic-line); margin:22px 0;">
+          <hr style="border:none; border-top:1px solid var(--stavo-line); margin:22px 0;">
 
-          <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Eltern mit Schüler verknüpfen</h2>
+          <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--stavo-plum);">Eltern mit Schüler verknüpfen</h2>
           <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="students">
@@ -1667,14 +1675,14 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <label for="relation_label">Bezug / Rolle</label>
               <input id="relation_label" name="relation_label" type="text" value="Erziehungsberechtigte/r">
             </div>
-            <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Verknüpfung speichern</button>
+            <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Verknüpfung speichern</button>
           </form>
         </div>
 
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Angelegte Klassen (mit 2 Lehrkräften)</h2>
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Angelegte Klassen (mit 2 Lehrkräften)</h2>
           <?php if (empty($classes)): ?>
-            <p style="margin:0 0 16px; color:var(--mosaic-muted);">Noch keine Klassen angelegt.</p>
+            <p style="margin:0 0 16px; color:var(--stavo-muted);">Noch keine Klassen angelegt.</p>
           <?php else: ?>
             <?php foreach ($classes as $cl): ?>
               <div class="user-row">
@@ -1686,7 +1694,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                     <?= h((string) ($cl['teacher_2'] !== '' ? $cl['teacher_2'] : 'Lehrkraft 2 offen')) ?>
                   </strong>
                   <?php if ((string) $cl['notes'] !== ''): ?>
-                    <div style="font-size:0.84rem; color:var(--mosaic-muted); margin-top:3px;"><?= h((string) $cl['notes']) ?></div>
+                    <div style="font-size:0.84rem; color:var(--stavo-muted); margin-top:3px;"><?= h((string) $cl['notes']) ?></div>
                   <?php endif; ?>
                 </div>
                 <form method="post" onsubmit="return confirm('Klasse wirklich entfernen?');">
@@ -1700,13 +1708,13 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <?php endforeach; ?>
           <?php endif; ?>
 
-          <h2 style="margin:20px 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Schüler*innen nach Klassen gruppiert</h2>
+          <h2 style="margin:20px 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Schüler*innen nach Klassen gruppiert</h2>
           <?php if (empty($studentsByClass)): ?>
-            <p style="margin:0 0 16px; color:var(--mosaic-muted);">Noch keine Schülerprofile angelegt.</p>
+            <p style="margin:0 0 16px; color:var(--stavo-muted);">Noch keine Schülerprofile angelegt.</p>
           <?php else: ?>
             <?php foreach ($studentsByClass as $grpClass => $grpStudents): ?>
               <div style="margin-bottom:16px;">
-                <div style="font-weight:700; color:var(--mosaic-wine); margin-bottom:6px;">
+                <div style="font-weight:700; color:var(--stavo-wine); margin-bottom:6px;">
                   Klasse <?= h($grpClass) ?> (<?= count($grpStudents) ?>)
                 </div>
                 <?php foreach ($grpStudents as $st): ?>
@@ -1714,7 +1722,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                     <div>
                       <strong><?= h((string) $st['display_name']) ?></strong>
                       <span class="tag" style="margin-left:6px;"><?= h((string) $st['group_tag']) ?></span>
-                      <div style="font-size:0.84rem; color:var(--mosaic-muted);">
+                      <div style="font-size:0.84rem; color:var(--stavo-muted);">
                         Klasse: <?= h((string) $st['class_label']) ?>
                         <?= (string) ($st['username'] ?? '') !== '' ? ' · Account: ' . h((string) $st['username']) : '' ?>
                         · Eltern-Freigabe: <?= (int) $st['share_with_parents'] === 1 ? 'Ja' : 'Nein' ?>
@@ -1733,17 +1741,17 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <?php endforeach; ?>
           <?php endif; ?>
 
-          <h3 style="margin:18px 0 10px; font-size:1.05rem; color:var(--mosaic-plum);">Aktive Eltern-Zuordnungen</h3>
+          <h3 style="margin:18px 0 10px; font-size:1.05rem; color:var(--stavo-plum);">Aktive Eltern-Zuordnungen</h3>
           <?php if (empty($parentLinks)): ?>
-            <p style="margin:0; color:var(--mosaic-muted); font-size:0.9rem;">Keine Eltern-Zuordnungen hinterlegt.</p>
+            <p style="margin:0; color:var(--stavo-muted); font-size:0.9rem;">Keine Eltern-Zuordnungen hinterlegt.</p>
           <?php else: ?>
             <?php foreach ($parentLinks as $pl): ?>
               <div class="user-row">
                 <div>
                   <strong><?= h((string) $pl['parent_username']) ?></strong>
-                  <span style="color:var(--mosaic-muted);">→</span>
+                  <span style="color:var(--stavo-muted);">→</span>
                   <strong><?= h((string) ($pl['display_name'] ?? $pl['student_id'])) ?></strong>
-                  <div style="font-size:0.82rem; color:var(--mosaic-muted);">
+                  <div style="font-size:0.82rem; color:var(--stavo-muted);">
                     <?= h((string) $pl['relation_label']) ?>
                     <?= (string) ($pl['class_label'] ?? '') !== '' ? ' · Klasse ' . h((string) $pl['class_label']) : '' ?>
                   </div>
@@ -1756,7 +1764,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 
     <?php elseif ($activeTab === 'classbook'): ?>
       <div class="surface" style="margin-bottom:18px;">
-        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Klassenbuch – Neuer Eintrag &amp; Zuordnung</h2>
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Klassenbuch – Neuer Eintrag &amp; Zuordnung</h2>
         <form method="post">
           <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
           <input type="hidden" name="tab" value="classbook">
@@ -1782,7 +1790,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <label>Direkte Klassen-Auswahl (optional)</label>
               <div class="picker-box">
                 <?php if (empty($classes)): ?>
-                  <span style="font-size:0.86rem; color:var(--mosaic-muted);">Noch keine Klassen angelegt.</span>
+                  <span style="font-size:0.86rem; color:var(--stavo-muted);">Noch keine Klassen angelegt.</span>
                 <?php else: ?>
                   <?php foreach ($classes as $cl):
                       $cName = (string) $cl['class_name'];
@@ -1801,10 +1809,10 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <label>Direkte Schüler-Auswahl nach Klassen (optional)</label>
               <div class="picker-box">
                 <?php if (empty($studentsByClass)): ?>
-                  <span style="font-size:0.86rem; color:var(--mosaic-muted);">Noch keine Schüler*innen angelegt.</span>
+                  <span style="font-size:0.86rem; color:var(--stavo-muted);">Noch keine Schüler*innen angelegt.</span>
                 <?php else: ?>
                   <?php foreach ($studentsByClass as $grpClass => $grpStudents): ?>
-                    <div style="font-size:0.78rem; font-weight:700; color:var(--mosaic-wine); margin-top:6px;">Klasse <?= h($grpClass) ?></div>
+                    <div style="font-size:0.78rem; font-weight:700; color:var(--stavo-wine); margin-top:6px;">Klasse <?= h($grpClass) ?></div>
                     <?php foreach ($grpStudents as $st):
                         $sid = (string) $st['id'];
                         $checkedS = in_array($sid, $cbForm['selected_student_ids'] ?? [], true);
@@ -1859,14 +1867,14 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               Für Eltern sichtbar
             </label>
           </div>
-          <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Eintrag speichern &amp; zuordnen</button>
+          <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Eintrag speichern &amp; zuordnen</button>
         </form>
       </div>
 
       <div class="surface">
-        <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Klassenbuch-Protokolle</h2>
+        <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--stavo-plum);">Klassenbuch-Protokolle</h2>
         <?php if (empty($classbook)): ?>
-          <p style="margin:0; color:var(--mosaic-muted);">Noch keine Klassenbuch-Einträge vorhanden.</p>
+          <p style="margin:0; color:var(--stavo-muted);">Noch keine Klassenbuch-Einträge vorhanden.</p>
         <?php else: ?>
           <?php foreach ($classbook as $cb):
               $attList = json_decode((string) ($cb['attendees_json'] ?? '[]'), true);
@@ -1876,19 +1884,19 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 <span class="tag"><?= h((string) $cb['entry_date']) ?> · <?= h((string) $cb['slot_label']) ?></span>
                 <span class="tag" style="margin-left:4px;"><?= h((string) $cb['mood_tag']) ?></span>
                 <strong style="margin-left:6px;"><?= h((string) $cb['topic_summary']) ?></strong>
-                <div style="font-size:0.84rem; color:var(--mosaic-muted); margin-top:4px;">
+                <div style="font-size:0.84rem; color:var(--stavo-muted); margin-top:4px;">
                   <?= h((string) $cb['group_or_class']) ?> · <?= h((string) $cb['room_label']) ?> · Autor: <?= h((string) $cb['author_user']) ?>
                   · Schüler: <?= (int) $cb['visible_to_students'] === 1 ? 'Ja' : 'Nein' ?>
                   · Eltern: <?= (int) $cb['visible_to_parents'] === 1 ? 'Ja' : 'Nein' ?>
                 </div>
                 <?php if (is_array($attList) && !empty($attList)): ?>
-                  <div style="font-size:0.85rem; color:var(--mosaic-muted); margin-top:4px;">Zugeordnet: <?= h(implode(', ', array_map('strval', $attList))) ?></div>
+                  <div style="font-size:0.85rem; color:var(--stavo-muted); margin-top:4px;">Zugeordnet: <?= h(implode(', ', array_map('strval', $attList))) ?></div>
                 <?php endif; ?>
                 <?php if ((string) $cb['notes'] !== ''): ?>
                   <div style="font-size:0.9rem; margin-top:6px;"><?= nl2br(h((string) $cb['notes'])) ?></div>
                 <?php endif; ?>
                 <?php if ((string) $cb['follow_up'] !== ''): ?>
-                  <div style="font-size:0.88rem; color:var(--mosaic-wine); margin-top:4px;"><strong>Nachfassen:</strong> <?= h((string) $cb['follow_up']) ?></div>
+                  <div style="font-size:0.88rem; color:var(--stavo-wine); margin-top:4px;"><strong>Nachfassen:</strong> <?= h((string) $cb['follow_up']) ?></div>
                 <?php endif; ?>
               </div>
               <form method="post" onsubmit="return confirm('Klassenbuch-Eintrag löschen?');">
@@ -1906,7 +1914,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     <?php elseif ($activeTab === 'teachers'): ?>
       <div class="grid-2">
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Wer kommt in welcher Pause?</h2>
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Wer kommt in welcher Pause?</h2>
           <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="teachers">
@@ -1949,21 +1957,21 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <label for="notes">Hinweise</label>
               <textarea id="notes" name="notes"></textarea>
             </div>
-            <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Eintrag speichern</button>
+            <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Eintrag speichern</button>
           </form>
         </div>
 
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Pausen-Übersicht</h2>
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Pausen-Übersicht</h2>
           <?php if (empty($duties)): ?>
-            <p style="margin:0; color:var(--mosaic-muted);">Noch keine Pausen-Einträge vorhanden.</p>
+            <p style="margin:0; color:var(--stavo-muted);">Noch keine Pausen-Einträge vorhanden.</p>
           <?php else: ?>
             <?php foreach ($duties as $d): ?>
               <div class="user-row">
                 <div>
                   <span class="tag"><?= h((string) $d['break_slot']) ?></span>
                   <strong style="margin-left:6px;"><?= h((string) $d['person_name']) ?></strong>
-                  <div style="font-size:0.85rem; color:var(--mosaic-muted);">
+                  <div style="font-size:0.85rem; color:var(--stavo-muted);">
                     <?= h((string) $d['duty_date']) ?> · <?= h((string) $d['person_role']) ?> · <?= h((string) $d['room_or_area']) ?>
                   </div>
                   <?php if ((string) $d['notes'] !== ''): ?>
@@ -1986,31 +1994,31 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     <?php elseif ($activeTab === 'system'): ?>
       <div class="grid-2">
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">App-Version &amp; Datenbank-Migration</h2>
-          <p style="color:var(--mosaic-muted); font-size:0.92rem;">
-            App-Version: <strong>v<?= h($savedAppVersion) ?></strong> · Schema-Version: <strong><?= $schemaVer ?></strong> (Zielversion: <strong><?= MOSAIC_LATEST_SCHEMA_VERSION ?></strong>)
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">App-Version &amp; Datenbank-Migration</h2>
+          <p style="color:var(--stavo-muted); font-size:0.92rem;">
+            App-Version: <strong>v<?= h($savedAppVersion) ?></strong> · Schema-Version: <strong><?= $schemaVer ?></strong> (Zielversion: <strong><?= STAVO_LATEST_SCHEMA_VERSION ?></strong>)
           </p>
           <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="system">
             <input type="hidden" name="action" value="run_migrations">
-            <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Version &amp; Migrationen prüfen</button>
+            <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Version &amp; Migrationen prüfen</button>
           </form>
-          <div style="border-top:1px solid var(--mosaic-line); margin-top:16px; padding-top:14px;">
+          <div style="border-top:1px solid var(--stavo-line); margin-top:16px; padding-top:14px;">
             <strong>GitHub-Release prüfen</strong>
-            <p style="color:var(--mosaic-muted); font-size:0.9rem;">Prüft die neueste stabile Version von teamgreis/mosaic-website. Die Installation erfolgt anschließend manuell über GitHub.</p>
-            <button id="checkGithubRelease" class="btn btn-sm" type="button" style="border:1px solid var(--mosaic-line);">Nach Updates suchen</button>
+            <p style="color:var(--stavo-muted); font-size:0.9rem;">Prüft die neueste stabile Version des STAVO-Repositories. Die Installation erfolgt anschließend manuell über GitHub.</p>
+            <button id="checkGithubRelease" class="btn btn-sm" type="button" style="border:1px solid var(--stavo-line);">Nach Updates suchen</button>
             <span id="githubReleaseStatus" role="status" aria-live="polite" style="margin-left:8px; font-size:0.9rem;"></span>
             <div><a id="githubReleaseLink" href="https://github.com/teamgreis/mosaic-website/releases/latest" target="_blank" rel="noopener noreferrer" hidden>GitHub-Release öffnen</a></div>
           </div>
-          <div style="border-top:1px solid var(--mosaic-line); margin-top:16px; padding-top:14px;">
+          <div style="border-top:1px solid var(--stavo-line); margin-top:16px; padding-top:14px;">
             <strong>Datenbank-Änderungsprüfung</strong>
-            <p style="color:var(--mosaic-muted); font-size:0.9rem;">Die Inhalte dieser STAVO-Datenbank werden regelmäßig verglichen. Änderungen, auch an bestehenden Zeilen über phpMyAdmin, werden erkannt. Startseite und Monitor aktualisieren sich automatisch; das Team-Studio meldet die Änderung.</p>
+            <p style="color:var(--stavo-muted); font-size:0.9rem;">Die Inhalte dieser STAVO-Datenbank werden regelmäßig verglichen. Änderungen, auch an bestehenden Zeilen über phpMyAdmin, werden erkannt. Startseite und Monitor aktualisieren sich automatisch; das Team-Studio meldet die Änderung.</p>
             <span id="databaseChangeStatus" role="status" aria-live="polite" style="font-size:0.9rem;">Noch keine Änderung seit dem Öffnen dieser Seite erkannt.</span>
           </div>
           <script>
           (function () {
-            const currentVersion = <?= json_encode(MOSAIC_APP_VERSION) ?>;
+            const currentVersion = <?= json_encode(STAVO_APP_VERSION) ?>;
             const checkButton = document.getElementById('checkGithubRelease');
             const status = document.getElementById('githubReleaseStatus');
             const releaseLink = document.getElementById('githubReleaseLink');
@@ -2059,12 +2067,12 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               }
             });
 
-            window.addEventListener('mosaic:data-updated', function () {
+            window.addEventListener('stavo:data-updated', function () {
               changeStatus.textContent = 'Datenbankänderung seit dem Öffnen dieser Seite erkannt. Bitte Seite neu laden, um die Änderungen zu sehen.';
               changeStatus.style.color = '#7d152b';
               changeStatus.style.fontWeight = '700';
             });
-            window.addEventListener('mosaic:sync-error', function () {
+            window.addEventListener('stavo:sync-error', function () {
               changeStatus.textContent = 'Datenbankprüfung derzeit nicht erreichbar. Verbindung und Datenbankzugriff prüfen.';
               changeStatus.style.color = '#7d152b';
               changeStatus.style.fontWeight = '700';
@@ -2074,23 +2082,23 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         </div>
 
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Backup &amp; Export</h2>
-          <p style="color:var(--mosaic-muted); font-size:0.92rem;">
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Backup &amp; Export</h2>
+          <p style="color:var(--stavo-muted); font-size:0.92rem;">
             Lade einen JSON-Snapshot der STAVO-Daten einschließlich Stundenzeiten, Wochenplan, Vertretungen, internen Lehrkraft-Abwesenheiten, Notfallplänen und Lageboard herunter.
           </p>
-          <?php if ($canManageSystem): ?><a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="admin.php?export=json">JSON-Snapshot herunterladen</a><?php endif; ?>
-          <?php if ($canManageTimetable): ?><a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="plan_admin.php">Stunden- &amp; Vertretungsplan verwalten</a><?php endif; ?>
+          <?php if ($canManageSystem): ?><a class="btn" style="background:var(--stavo-wine); color:#fff;" href="admin.php?export=json">JSON-Snapshot herunterladen</a><?php endif; ?>
+          <?php if ($canManageTimetable): ?><a class="btn" style="border:1px solid var(--stavo-line); margin-top:8px;" href="plan_admin.php">Stunden- &amp; Vertretungsplan verwalten</a><?php endif; ?>
           <?php if ($canManageEmergency): ?>
-            <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_admin.php">Ergänzendes Notfall-Lageboard öffnen</a>
-            <a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_plans_admin.php">Schulweite Notfallpläne verwalten</a>
+            <a class="btn" style="border:1px solid var(--stavo-line); margin-top:8px;" href="emergency_admin.php">Ergänzendes Notfall-Lageboard öffnen</a>
+            <a class="btn" style="border:1px solid var(--stavo-line); margin-top:8px;" href="emergency_plans_admin.php">Schulweite Notfallpläne verwalten</a>
           <?php endif; ?>
-          <?php if ($canViewEmergency): ?><a class="btn" style="border:1px solid var(--mosaic-line); margin-top:8px;" href="emergency_display.php">Mitarbeiter-Lagebild öffnen</a><?php endif; ?>
+          <?php if ($canViewEmergency): ?><a class="btn" style="border:1px solid var(--stavo-line); margin-top:8px;" href="emergency_display.php">Mitarbeiter-Lagebild öffnen</a><?php endif; ?>
         </div>
       </div>
       <?php if ($canManageSystem && $isAdministrator): ?>
         <div class="surface" style="margin-top:18px; border:2px solid #a1203d;">
           <h2 style="margin:0 0 8px; color:#7d152b;">Gefahrenbereich: vollständiger Schul-Reset</h2>
-          <p style="color:var(--mosaic-muted); font-size:0.92rem;">
+          <p style="color:var(--stavo-muted); font-size:0.92rem;">
             Setzt Schul- und Planungsinhalte, Einstellungen und Nutzerkonten außer deinem aktuellen Account zurück. Bisherige Protokolle und individuelle Rechte werden gelöscht; der Reset selbst bleibt aus Sicherheitsgründen protokolliert. Dein Account bleibt aktiv und wird Admin. Datenbankverbindung, Schema und Anwendung bleiben erhalten; Standardinhalte werden neu angelegt. Der JSON-Snapshot enthält Benutzernamen und Rollen, aber keine Passwort-Hashes; Konten müssen nach einem Reset neu angelegt werden.
           </p>
           <form method="post" onsubmit="return confirm('Wirklich alle Schuldaten zurücksetzen? Dieser Vorgang kann nicht rückgängig gemacht werden.');">
@@ -2113,11 +2121,11 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       <div class="grid-2">
         <div class="surface">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-            <h2 style="margin:0; font-size:1.2rem; color:var(--mosaic-plum);"><?= h(mosaicFormatMonthYear($firstTs)) ?></h2>
+            <h2 style="margin:0; font-size:1.2rem; color:var(--stavo-plum);"><?= h(stavoFormatMonthYear($firstTs)) ?></h2>
             <div style="display:flex; gap:6px;">
-              <a class="btn btn-sm" style="border:1px solid var(--mosaic-line);" href="?tab=calendar&amp;ym=<?= h($prevYm) ?>">←</a>
-              <a class="btn btn-sm" style="border:1px solid var(--mosaic-line);" href="?tab=calendar&amp;ym=<?= h(date('Y-m')) ?>">Heute</a>
-              <a class="btn btn-sm" style="border:1px solid var(--mosaic-line);" href="?tab=calendar&amp;ym=<?= h($nextYm) ?>">→</a>
+              <a class="btn btn-sm" style="border:1px solid var(--stavo-line);" href="?tab=calendar&amp;ym=<?= h($prevYm) ?>">←</a>
+              <a class="btn btn-sm" style="border:1px solid var(--stavo-line);" href="?tab=calendar&amp;ym=<?= h(date('Y-m')) ?>">Heute</a>
+              <a class="btn btn-sm" style="border:1px solid var(--stavo-line);" href="?tab=calendar&amp;ym=<?= h($nextYm) ?>">→</a>
             </div>
           </div>
 
@@ -2143,7 +2151,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         </div>
 
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);"><?= $editEvent ? 'Termin bearbeiten' : 'Neuer Termin' ?></h2>
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);"><?= $editEvent ? 'Termin bearbeiten' : 'Neuer Termin' ?></h2>
           <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="calendar">
@@ -2183,9 +2191,9 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <textarea id="ev_description" name="ev_description"><?= h((string) ($editEvent['description'] ?? '')) ?></textarea>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit"><?= $editEvent ? 'Änderungen speichern' : 'Termin anlegen' ?></button>
+              <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit"><?= $editEvent ? 'Änderungen speichern' : 'Termin anlegen' ?></button>
               <?php if ($editEvent): ?>
-                <a class="btn" style="border:1px solid var(--mosaic-line);" href="?tab=calendar">Abbrechen</a>
+                <a class="btn" style="border:1px solid var(--stavo-line);" href="?tab=calendar">Abbrechen</a>
               <?php endif; ?>
             </div>
           </form>
@@ -2193,9 +2201,9 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       </div>
 
       <div class="surface" style="margin-top:18px;">
-        <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--mosaic-plum);">Geplante Termine</h2>
+        <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--stavo-plum);">Geplante Termine</h2>
         <?php if (empty($events)): ?>
-          <p style="margin:0; color:var(--mosaic-muted);">Noch keine Termine vorhanden.</p>
+          <p style="margin:0; color:var(--stavo-muted);">Noch keine Termine vorhanden.</p>
         <?php else: ?>
           <?php foreach ($events as $ev): ?>
             <div class="event-card">
@@ -2205,7 +2213,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                   <strong style="margin-left:6px;"><?= h((string) $ev['title']) ?></strong>
                 </div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                  <a class="btn btn-sm" style="border:1px solid var(--mosaic-line);" href="?tab=calendar&amp;edit_event=<?= urlencode((string) $ev['id']) ?>">Bearbeiten</a>
+                  <a class="btn btn-sm" style="border:1px solid var(--stavo-line);" href="?tab=calendar&amp;edit_event=<?= urlencode((string) $ev['id']) ?>">Bearbeiten</a>
                   <form method="post" onsubmit="return confirm('Termin löschen?');">
                     <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
                     <input type="hidden" name="tab" value="calendar">
@@ -2215,7 +2223,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                   </form>
                 </div>
               </div>
-              <div style="font-size:0.88rem; color:var(--mosaic-muted);">
+              <div style="font-size:0.88rem; color:var(--stavo-muted);">
                 <?= h((string) $ev['event_date']) ?>
                 <?= (string) $ev['start_time'] !== '' ? ' · ' . h((string) $ev['start_time']) : '' ?>
                 <?= (string) $ev['end_time'] !== '' ? '–' . h((string) $ev['end_time']) : '' ?>
@@ -2229,7 +2237,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     <?php elseif ($activeTab === 'announcement'): ?>
       <div class="surface">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
-          <h2 style="margin:0; font-size:1.2rem; color:var(--mosaic-plum);">Sonderankündigungen</h2>
+          <h2 style="margin:0; font-size:1.2rem; color:var(--stavo-plum);">Sonderankündigungen</h2>
           <form method="post" onsubmit="return confirm('Sonderankündigung wirklich löschen und deaktivieren?');">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="announcement">
@@ -2289,7 +2297,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <?php endforeach; ?>
           </div>
           <button id="addAnnouncement" class="btn" type="button" style="margin-right:8px;">Weitere Ankündigung hinzufügen</button>
-          <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Ankündigungen speichern</button>
+          <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Ankündigungen speichern</button>
         </form>
         <template id="announcementTemplate">
           <div class="surface announcement-item" style="margin:0 0 14px; box-shadow:none;">
@@ -2344,8 +2352,8 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 
     <?php elseif ($activeTab === 'builder'): ?>
       <div class="surface" style="margin-bottom:18px;">
-        <h2 style="margin:0 0 6px; font-size:1.2rem; color:var(--mosaic-plum);">Neuen Block hinzufügen</h2>
-        <p style="margin:0 0 14px; color:var(--mosaic-muted); font-size:0.9rem;">Für <strong>Karten</strong> oder <strong>FAQ</strong> pro Zeile schreiben: <code>Titel | Meta | Text</code></p>
+        <h2 style="margin:0 0 6px; font-size:1.2rem; color:var(--stavo-plum);">Neuen Block hinzufügen</h2>
+        <p style="margin:0 0 14px; color:var(--stavo-muted); font-size:0.9rem;">Für <strong>Karten</strong> oder <strong>FAQ</strong> pro Zeile schreiben: <code>Titel | Meta | Text</code></p>
         <form method="post">
           <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
           <input type="hidden" name="tab" value="builder">
@@ -2377,7 +2385,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <label for="block_items_raw">Einträge für Karten / FAQ (Titel | Meta | Text)</label>
             <textarea id="block_items_raw" name="block_items_raw"></textarea>
           </div>
-          <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Block hinzufügen</button>
+          <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Block hinzufügen</button>
         </form>
       </div>
 
@@ -2403,7 +2411,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 <input type="hidden" name="action" value="move_block">
                 <input type="hidden" name="block_id" value="<?= h((string) $blk['id']) ?>">
                 <input type="hidden" name="dir" value="up">
-                <button class="btn btn-sm" style="border:1px solid var(--mosaic-line);" type="submit" <?= $i === 0 ? 'disabled' : '' ?>>↑</button>
+                <button class="btn btn-sm" style="border:1px solid var(--stavo-line);" type="submit" <?= $i === 0 ? 'disabled' : '' ?>>↑</button>
               </form>
               <form method="post">
                 <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
@@ -2411,7 +2419,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 <input type="hidden" name="action" value="move_block">
                 <input type="hidden" name="block_id" value="<?= h((string) $blk['id']) ?>">
                 <input type="hidden" name="dir" value="down">
-                <button class="btn btn-sm" style="border:1px solid var(--mosaic-line);" type="submit" <?= $i === count($blocks) - 1 ? 'disabled' : '' ?>>↓</button>
+                <button class="btn btn-sm" style="border:1px solid var(--stavo-line);" type="submit" <?= $i === count($blocks) - 1 ? 'disabled' : '' ?>>↓</button>
               </form>
               <form method="post" onsubmit="return confirm('Block entfernen?');">
                 <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
@@ -2455,14 +2463,14 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 <textarea name="blk_items_raw"><?= h(implode("\n", $lines)) ?></textarea>
               </div>
             <?php endif; ?>
-            <button class="btn btn-sm" style="background:var(--mosaic-wine); color:#fff;" type="submit">Block speichern</button>
+            <button class="btn btn-sm" style="background:var(--stavo-wine); color:#fff;" type="submit">Block speichern</button>
           </form>
         </div>
       <?php endforeach; ?>
 
     <?php elseif ($activeTab === 'settings'): ?>
       <div class="surface">
-        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Design, Logos &amp; Startseiten-Texte (v<?= h($savedAppVersion) ?>)</h2>
+        <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Design, Logos &amp; Startseiten-Texte (v<?= h($savedAppVersion) ?>)</h2>
         <form method="post">
           <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
           <input type="hidden" name="tab" value="settings">
@@ -2511,6 +2519,16 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <input id="school_line" name="school_line" type="text" value="<?= h((string) $settings['school_line']) ?>">
             </div>
           </div>
+          <div class="field">
+            <label for="school_region">Bundesland / Region der Schule</label>
+            <select id="school_region" name="school_region" required>
+              <option value="">Bitte auswählen</option>
+              <?php foreach (stavoSchoolRegionOptions() as $regionCode => $regionLabel): ?>
+                <option value="<?= h($regionCode) ?>" <?= (string) ($settings['school_region'] ?? '') === $regionCode ? 'selected' : '' ?>><?= h($regionLabel) ?></option>
+              <?php endforeach; ?>
+            </select>
+            <small>Regionale Quellen helfen bei der Vorbereitung. Die schulischen Notfallabläufe selbst müssen von der Schule geprüft und freigegeben werden.</small>
+          </div>
           <div class="grid-2">
             <div class="field">
               <label for="hero_eyebrow">Hero-Badge</label>
@@ -2539,26 +2557,26 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <label for="legal_note">Footer / Rechtlicher Hinweis</label>
             <input id="legal_note" name="legal_note" type="text" value="<?= h((string) $settings['legal_note']) ?>">
           </div>
-          <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Einstellungen speichern</button>
+          <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Einstellungen speichern</button>
         </form>
       </div>
 
     <?php elseif ($activeTab === 'team'): ?>
       <?php if (!$canManageTeam): ?>
         <div class="surface">
-          <p style="margin:0; color:var(--mosaic-muted);">Für die Account-Verwaltung wird die Berechtigung <code>team.manage</code> benötigt.</p>
+          <p style="margin:0; color:var(--stavo-muted);">Für die Account-Verwaltung wird die Berechtigung <code>team.manage</code> benötigt.</p>
         </div>
       <?php else: ?>
         <?php if ($canManageSystem): ?>
           <div class="surface" style="margin-bottom:18px;">
-            <h2 style="margin:0 0 8px; font-size:1.15rem; color:var(--mosaic-plum);">Gruppen und Zugriffsrechte</h2>
-            <p style="margin:0 0 12px; color:var(--mosaic-muted);">Lege eigene Gruppen oder Arbeitsgemeinschaften an, verwalte Mitglieder und lege Gruppen- oder Einzelrechte fest.</p>
-            <a class="btn" style="background:var(--mosaic-wine); color:#fff;" href="access_admin.php">Gruppenrechte verwalten</a>
+            <h2 style="margin:0 0 8px; font-size:1.15rem; color:var(--stavo-plum);">Gruppen und Zugriffsrechte</h2>
+            <p style="margin:0 0 12px; color:var(--stavo-muted);">Lege eigene Gruppen oder Arbeitsgemeinschaften an, verwalte Mitglieder und lege Gruppen- oder Einzelrechte fest.</p>
+            <a class="btn" style="background:var(--stavo-wine); color:#fff;" href="access_admin.php">Gruppenrechte verwalten</a>
           </div>
         <?php endif; ?>
         <div class="grid-2">
           <div class="surface">
-            <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Neuen Account anlegen</h2>
+            <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Neuen Account anlegen</h2>
             <form method="post">
               <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
               <input type="hidden" name="tab" value="team">
@@ -2582,18 +2600,18 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                   <option value="parent">Eltern (Schüler- &amp; Elternbereich)</option>
                 </select>
               </div>
-              <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Account anlegen</button>
+              <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Account anlegen</button>
             </form>
           </div>
 
           <div class="surface">
-            <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Vorhandene Accounts</h2>
+            <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Vorhandene Accounts</h2>
             <?php foreach ($users as $u): ?>
               <div class="user-row">
                 <div>
                   <strong><?= h((string) $u['username']) ?></strong>
                   <span class="tag" style="margin-left:6px;"><?= h((string) $u['role']) ?></span>
-                  <div style="font-size:0.82rem; color:var(--mosaic-muted);">
+                  <div style="font-size:0.82rem; color:var(--stavo-muted);">
                     Status: <?= (int) $u['active'] === 1 ? 'Aktiv' : 'Deaktiviert' ?>
                   </div>
                 </div>
@@ -2602,7 +2620,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                   <input type="hidden" name="tab" value="team">
                   <input type="hidden" name="action" value="toggle_user">
                   <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
-                  <button class="btn btn-sm" style="border:1px solid var(--mosaic-line);" type="submit">
+                  <button class="btn btn-sm" style="border:1px solid var(--stavo-line);" type="submit">
                     <?= (int) $u['active'] === 1 ? 'Deaktivieren' : 'Aktivieren' ?>
                   </button>
                 </form>
@@ -2620,8 +2638,8 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     <div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="disambigTitle">
       <div class="modal-card">
         <span class="tag">Mehrere Treffer gefunden</span>
-        <h2 id="disambigTitle" style="margin:10px 0 6px; font-size:1.25rem; color:var(--mosaic-plum);">Bitte Schüler*in auswählen</h2>
-        <p style="margin:0 0 14px; font-size:0.9rem; color:var(--mosaic-muted);">
+        <h2 id="disambigTitle" style="margin:10px 0 6px; font-size:1.25rem; color:var(--stavo-plum);">Bitte Schüler*in auswählen</h2>
+        <p style="margin:0 0 14px; font-size:0.9rem; color:var(--stavo-muted);">
           Für mindestens einen eingetragenen Namen gibt es mehrere passende Schüler*innen. Wähle aus, wer gemeint ist:
         </p>
 
@@ -2653,7 +2671,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           <?php endforeach; ?>
 
           <?php foreach ($disambiguationPrompt['ambiguous_groups'] as $grp): ?>
-            <div style="border:1px solid var(--mosaic-line); border-radius:12px; padding:12px; margin-bottom:12px; background:#fcf9fb;">
+            <div style="border:1px solid var(--stavo-line); border-radius:12px; padding:12px; margin-bottom:12px; background:#fcf9fb;">
               <div style="font-weight:700; margin-bottom:8px;">Eingabe: „<?= h((string) $grp['query']) ?>“</div>
               <?php foreach (($grp['candidates'] ?? []) as $cand): ?>
                 <label class="picker-item">
@@ -2668,14 +2686,14 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           <?php endforeach; ?>
 
           <div style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;">
-            <a class="btn btn-sm" style="border:1px solid var(--mosaic-line);" href="?tab=classbook">Abbrechen</a>
-            <button class="btn btn-sm" style="background:var(--mosaic-wine); color:#fff;" type="submit">Auswahl übernehmen &amp; speichern</button>
+            <a class="btn btn-sm" style="border:1px solid var(--stavo-line);" href="?tab=classbook">Abbrechen</a>
+            <button class="btn btn-sm" style="background:var(--stavo-wine); color:#fff;" type="submit">Auswahl übernehmen &amp; speichern</button>
           </div>
         </form>
       </div>
     </div>
   <?php endif; ?>
 </main>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, false) ?>
+<?= stavoRenderAutoSyncScript('api_sync.php', 60000, false) ?>
 </body>
 </html>

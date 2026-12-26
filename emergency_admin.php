@@ -2,31 +2,46 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
-$db = mosaicDb();
-$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
-$currentUser = isset($_SESSION['mosaic_db_user']) && is_string($_SESSION['mosaic_db_user'])
-    ? strtolower(trim($_SESSION['mosaic_db_user']))
+$db = stavoDb();
+$savedAppVersion = stavoSyncAppVersion($db, STAVO_APP_VERSION);
+$currentUser = isset($_SESSION['stavo_db_user']) && is_string($_SESSION['stavo_db_user'])
+    ? strtolower(trim($_SESSION['stavo_db_user']))
     : '';
 if ($currentUser === '') {
     header('Location: admin.php');
     exit;
 }
-if (!mosaicHasPermission($db, $currentUser, 'emergency.manage') && !mosaicHasPermission($db, $currentUser, 'system.manage')) {
+if (!stavoHasPermission($db, $currentUser, 'emergency.manage') && !stavoHasPermission($db, $currentUser, 'system.manage')) {
     http_response_code(403);
     exit('Keine Berechtigung zum Verwalten des Notfall-Lageboards.');
 }
-$approvedPlans = $db->query(
+$settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+$settingsStmt->execute();
+$settingsRaw = $settingsStmt->fetchColumn();
+$schoolSettings = is_string($settingsRaw) ? json_decode($settingsRaw, true) : [];
+$schoolSettings = is_array($schoolSettings) ? $schoolSettings : [];
+$schoolRegions = stavoSchoolRegionOptions();
+$schoolRegionCode = is_string($schoolSettings['school_region'] ?? null) ? $schoolSettings['school_region'] : '';
+$schoolRegionLabel = $schoolRegions[$schoolRegionCode] ?? 'Nicht konfiguriert';
+$monitorAlarmTypes = [
+    'fire' => ['label' => 'Feueralarm', 'title' => 'FEUERALARM', 'confirmation' => 'FEUERALARM AUSLÖSEN'],
+    'threat' => ['label' => 'Amok-/Gefahrenlage', 'title' => 'AMOK-/GEFAHRENLAGE', 'confirmation' => 'GEFAHRENLAGE AUSLÖSEN'],
+    'medical' => ['label' => 'Medizinischer Alarm', 'title' => 'MEDIZINISCHER ALARM', 'confirmation' => 'MEDIZINISCHEN ALARM AUSLÖSEN'],
+];
+$approvedPlansStmt = $db->prepare(
     "SELECT `id`, `situation`, `title`, `official_source`
-     FROM `mosaic_emergency_plans`
-     WHERE `status` = 'approved'
+     FROM `stavo_emergency_plans`
+     WHERE `status` = 'approved' AND `school_region` = :region
      ORDER BY `situation`, `title`"
-)->fetchAll();
+);
+$approvedPlansStmt->execute([':region' => $schoolRegionCode]);
+$approvedPlans = $approvedPlansStmt->fetchAll();
 
 function emergencyBoardEscape(string $value): string
 {
@@ -66,6 +81,7 @@ $severityLabels = [
 ];
 $errors = [];
 $statusNotice = is_string($_GET['status'] ?? null) ? $_GET['status'] : '';
+$redirectStatus = 'saved';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $csrf = $_POST['csrf_token'] ?? '';
@@ -74,7 +90,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         try {
             $action = $_POST['action'] ?? '';
-            if ($action === 'create_incident') {
+            if ($action === 'activate_monitor_alarm') {
+                if (!isset($schoolRegions[$schoolRegionCode])) {
+                    throw new InvalidArgumentException('Bitte zuerst die Schulregion in Team-Studio → Design & Texte festlegen.');
+                }
+                $alarmType = emergencyBoardText('alarm_type', 24, true);
+                if (!isset($monitorAlarmTypes[$alarmType])) {
+                    throw new InvalidArgumentException('Ungültige Alarmart.');
+                }
+                $confirmation = $_POST['alarm_confirmation'] ?? '';
+                if (!is_string($confirmation) || $confirmation !== $monitorAlarmTypes[$alarmType]['confirmation']) {
+                    throw new InvalidArgumentException('Die Bestätigung stimmt nicht mit der ausgewählten Alarmart überein.');
+                }
+                $area = emergencyBoardText('affected_area', 160);
+                $message = emergencyBoardText('board_message', 3000, true);
+                $id = bin2hex(random_bytes(16));
+                $db->beginTransaction();
+                try {
+                    $db->prepare(
+                        "INSERT INTO `stavo_emergency_incidents`
+                         (`id`, `title`, `status`, `severity`, `affected_area`, `summary`, `coordinator`, `created_by`)
+                         VALUES (:id, :title, 'active', 'critical', :area, :message, '', :created_by)"
+                    )->execute([
+                        ':id' => $id,
+                        ':title' => $monitorAlarmTypes[$alarmType]['title'],
+                        ':area' => $area,
+                        ':message' => $message,
+                        ':created_by' => $currentUser,
+                    ]);
+                    $db->prepare(
+                        "INSERT INTO `stavo_emergency_updates`
+                         (`id`, `incident_id`, `status`, `severity`, `message`, `created_by`)
+                         VALUES (:id, :incident_id, 'active', 'critical', :message, :created_by)"
+                    )->execute([
+                        ':id' => bin2hex(random_bytes(16)),
+                        ':incident_id' => $id,
+                        ':message' => $message,
+                        ':created_by' => $currentUser,
+                    ]);
+                    stavoWriteAuditLog($db, $currentUser, 'emergency.monitor_alarm.activate', 'emergency_incident', $id, $alarmType . ' · ' . $area);
+                    $db->commit();
+                } catch (Throwable $e) {
+                    if ($db->inTransaction()) {
+                        $db->rollBack();
+                    }
+                    throw $e;
+                }
+                $redirectStatus = 'alarm_activated';
+            } elseif ($action === 'create_incident') {
                 $title = emergencyBoardText('title', 160, true);
                 $severity = emergencyBoardText('severity', 16, true);
                 if (!array_key_exists($severity, $severityLabels)) {
@@ -92,8 +155,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (!preg_match('/^[a-f0-9]{32}$/', $planId)) {
                         throw new InvalidArgumentException('Ungültiger Notfallplan.');
                     }
-                    $planStmt = $db->prepare("SELECT `id` FROM `mosaic_emergency_plans` WHERE `id` = :id AND `status` = 'approved' LIMIT 1");
-                    $planStmt->execute([':id' => $planId]);
+                    $planStmt = $db->prepare("SELECT `id` FROM `stavo_emergency_plans` WHERE `id` = :id AND `status` = 'approved' AND `school_region` = :region LIMIT 1");
+                    $planStmt->execute([':id' => $planId, ':region' => $schoolRegionCode]);
                     if (!$planStmt->fetchColumn()) {
                         throw new InvalidArgumentException('Der ausgewählte Notfallplan ist nicht freigegeben.');
                     }
@@ -104,7 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $db->beginTransaction();
                 try {
                     $incidentStmt = $db->prepare(
-                        "INSERT INTO `mosaic_emergency_incidents`
+                        "INSERT INTO `stavo_emergency_incidents`
                          (`id`, `title`, `status`, `severity`, `affected_area`, `summary`, `coordinator`, `plan_id`, `created_by`)
                          VALUES (:id, :title, 'prepared', :severity, :area, :summary, :coordinator, :plan_id, :created_by)"
                     );
@@ -119,7 +182,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':created_by' => $currentUser,
                     ]);
                     $updateStmt = $db->prepare(
-                        "INSERT INTO `mosaic_emergency_updates`
+                        "INSERT INTO `stavo_emergency_updates`
                          (`id`, `incident_id`, `status`, `severity`, `message`, `created_by`)
                          VALUES (:id, :incident_id, 'prepared', :severity, :message, :created_by)"
                     );
@@ -130,7 +193,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':message' => $message,
                         ':created_by' => $currentUser,
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'emergency.incident.create', 'emergency_incident', $id, $title);
+                    stavoWriteAuditLog($db, $currentUser, 'emergency.incident.create', 'emergency_incident', $id, $title);
                     $db->commit();
                 } catch (Throwable $e) {
                     if ($db->inTransaction()) {
@@ -151,6 +214,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!array_key_exists($severity, $severityLabels)) {
                     throw new InvalidArgumentException('Ungültige Einstufung.');
                 }
+                if ($status === 'active' && in_array($severity, ['warning', 'critical'], true)) {
+                    $activationConfirmation = $_POST['activation_confirmation'] ?? '';
+                    if (!is_string($activationConfirmation) || $activationConfirmation !== 'ALARM AKTIVIEREN') {
+                        throw new InvalidArgumentException('Zum Anzeigen auf dem Monitor muss die Aktivierung mit „ALARM AKTIVIEREN“ bestätigt werden.');
+                    }
+                }
                 $planId = $_POST['plan_id'] ?? '';
                 if (!is_string($planId)) {
                     throw new InvalidArgumentException('Ungültiger Notfallplan.');
@@ -159,8 +228,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if (!preg_match('/^[a-f0-9]{32}$/', $planId)) {
                         throw new InvalidArgumentException('Ungültiger Notfallplan.');
                     }
-                    $planStmt = $db->prepare("SELECT `id` FROM `mosaic_emergency_plans` WHERE `id` = :id AND `status` = 'approved' LIMIT 1");
-                    $planStmt->execute([':id' => $planId]);
+                    $planStmt = $db->prepare("SELECT `id` FROM `stavo_emergency_plans` WHERE `id` = :id AND `status` = 'approved' AND `school_region` = :region LIMIT 1");
+                    $planStmt->execute([':id' => $planId, ':region' => $schoolRegionCode]);
                     if (!$planStmt->fetchColumn()) {
                         throw new InvalidArgumentException('Der ausgewählte Notfallplan ist nicht freigegeben.');
                     }
@@ -171,13 +240,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $message = emergencyBoardText('update_message', 3000, true);
                 $db->beginTransaction();
                 try {
-                    $incidentStmt = $db->prepare("SELECT `id` FROM `mosaic_emergency_incidents` WHERE `id` = :id LIMIT 1 FOR UPDATE");
+                    $incidentStmt = $db->prepare("SELECT `id` FROM `stavo_emergency_incidents` WHERE `id` = :id LIMIT 1 FOR UPDATE");
                     $incidentStmt->execute([':id' => $id]);
                     if (!$incidentStmt->fetchColumn()) {
                         throw new InvalidArgumentException('Der Lage-Eintrag wurde nicht gefunden.');
                     }
                     $updateStmt = $db->prepare(
-                        "INSERT INTO `mosaic_emergency_updates`
+                        "INSERT INTO `stavo_emergency_updates`
                          (`id`, `incident_id`, `status`, `severity`, `message`, `created_by`)
                          VALUES (:id, :incident_id, :status, :severity, :message, :created_by)"
                     );
@@ -190,7 +259,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':created_by' => $currentUser,
                     ]);
                     $saveStmt = $db->prepare(
-                        "UPDATE `mosaic_emergency_incidents`
+                        "UPDATE `stavo_emergency_incidents`
                          SET `status` = :status, `severity` = :severity,
                              `coordinator` = :coordinator, `plan_id` = :plan_id,
                              `resolved_at` = CASE WHEN :resolved_status = 'resolved' THEN CURRENT_TIMESTAMP ELSE NULL END
@@ -204,7 +273,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':resolved_status' => $status,
                         ':id' => $id,
                     ]);
-                    mosaicWriteAuditLog($db, $currentUser, 'emergency.incident.update', 'emergency_incident', $id, $status . ': ' . $message);
+                    stavoWriteAuditLog($db, $currentUser, 'emergency.incident.update', 'emergency_incident', $id, $status . ': ' . $message);
                     $db->commit();
                 } catch (Throwable $e) {
                     if ($db->inTransaction()) {
@@ -216,7 +285,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new InvalidArgumentException('Unbekannte Aktion.');
             }
 
-            header('Location: emergency_admin.php?status=saved');
+            header('Location: emergency_admin.php?status=' . $redirectStatus);
             exit;
         } catch (InvalidArgumentException $e) {
             $errors[] = $e->getMessage();
@@ -230,8 +299,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $incidents = $db->query(
     "SELECT i.`id`, i.`title`, i.`status`, i.`severity`, i.`affected_area`, i.`summary`, i.`coordinator`, i.`plan_id`,
             i.`created_by`, i.`created_at`, i.`updated_at`, i.`resolved_at`, p.`title` AS `plan_title`
-     FROM `mosaic_emergency_incidents` i
-     LEFT JOIN `mosaic_emergency_plans` p ON p.`id` = i.`plan_id`
+     FROM `stavo_emergency_incidents` i
+     LEFT JOIN `stavo_emergency_plans` p ON p.`id` = i.`plan_id`
      ORDER BY CASE WHEN i.`status` = 'resolved' THEN 1 ELSE 0 END, i.`updated_at` DESC
      LIMIT 50"
 )->fetchAll();
@@ -241,7 +310,7 @@ if ($incidents !== []) {
     $placeholders = implode(', ', array_fill(0, count($incidentIds), '?'));
     $updateStmt = $db->prepare(
         "SELECT `incident_id`, `status`, `severity`, `message`, `created_by`, `created_at`
-         FROM `mosaic_emergency_updates`
+         FROM `stavo_emergency_updates`
          WHERE `incident_id` IN (" . $placeholders . ")
          ORDER BY `created_at` DESC
          LIMIT 500"
@@ -263,6 +332,10 @@ if ($incidents !== []) {
   <title>STAVO · Notfall-Lageboard (v<?= emergencyBoardEscape($savedAppVersion) ?>)</title>
   <link rel="stylesheet" href="assets/style.css">
   <link rel="stylesheet" href="assets/emergency.css">
+  <style>
+    .monitor-alarm-launch { border:2px solid #a1203d; box-shadow:0 12px 32px rgba(125,21,43,.12); }
+    .monitor-alarm-warning { padding:12px 14px; border-left:4px solid #a1203d; border-radius:8px; background:#fff1f3; color:#721b2c; font-weight:600; }
+  </style>
 </head>
 <body>
 <header class="site-header">
@@ -284,11 +357,40 @@ if ($incidents !== []) {
     <div class="hero-card">
       <span class="hero-eyebrow">Intern · Team-Studio</span>
       <h1>Notfall-Lageboard</h1>
-      <p class="emergency-intro">Schulweite Übersicht für Lage, Zuständigkeit und freigegebene Notfallpläne. Nur von der Schule eingetragene und freigegebene Abläufe werden als offizielle Planinhalte angezeigt.</p>
+      <p class="emergency-intro">Schulregion: <strong><?= emergencyBoardEscape($schoolRegionLabel) ?></strong>. Schulweite Übersicht für Lage, Zuständigkeit und freigegebene Notfallpläne. Nur von der Schule eingetragene und freigegebene Abläufe werden als offizielle Planinhalte angezeigt.</p>
     </div>
   </section>
-  <?php if ($statusNotice === 'saved'): ?><div class="notice notice--ok">Lageeintrag gespeichert.</div><?php endif; ?>
+  <?php if ($statusNotice === 'saved'): ?><div class="notice notice--ok">Lageeintrag gespeichert.</div><?php elseif ($statusNotice === 'alarm_activated'): ?><div class="notice notice--ok">Monitor-Alarm aktiviert und protokolliert. Es wurde keine Sirene oder andere Alarmtechnik ausgelöst.</div><?php endif; ?>
   <?php foreach ($errors as $error): ?><div class="notice notice--err"><?= emergencyBoardEscape($error) ?></div><?php endforeach; ?>
+
+  <section class="surface emergency-section monitor-alarm-launch">
+    <h2>Alarm auf Monitor-Boards anzeigen</h2>
+    <p class="monitor-alarm-warning">Diese Funktion setzt ausschließlich eine hervorgehobene Anzeige auf den STAVO-Monitor-Boards. Sie alarmiert keine Sirenen, Lautsprecher, Leitstelle oder Rettungsdienste. Der Hinweis ist auf den Boards sichtbar: keine Namen oder vertraulichen/personenbezogenen Angaben eintragen. Für einen echten Notfall zusätzlich immer die offiziellen schulischen Alarmwege verwenden.</p>
+    <form method="post" id="monitorAlarmForm" onsubmit="return confirm('Diesen Alarm jetzt auf den Monitor-Boards der Schule anzeigen?');">
+      <input type="hidden" name="csrf_token" value="<?= emergencyBoardEscape(emergencyBoardCsrfToken()) ?>">
+      <input type="hidden" name="action" value="activate_monitor_alarm">
+      <div class="emergency-grid">
+        <div class="field">
+          <label for="monitor_alarm_type">Alarmart</label>
+          <select id="monitor_alarm_type" name="alarm_type" required>
+            <?php foreach ($monitorAlarmTypes as $type => $alarm): ?>
+              <option value="<?= emergencyBoardEscape($type) ?>"><?= emergencyBoardEscape($alarm['label']) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="field"><label for="monitor_alarm_area">Betroffener Bereich (optional, ohne Namen)</label><input id="monitor_alarm_area" name="affected_area" maxlength="160"></div>
+      </div>
+      <div class="field">
+        <label for="monitor_alarm_message">Von der Schule bestätigter Hinweis für den Monitor</label>
+        <textarea id="monitor_alarm_message" name="board_message" rows="3" maxlength="3000" required></textarea>
+      </div>
+      <div class="field">
+        <label for="monitor_alarm_confirmation">Bestätigung eingeben: <strong id="monitorAlarmPhrase"></strong></label>
+        <input id="monitor_alarm_confirmation" name="alarm_confirmation" type="text" autocomplete="off" required>
+      </div>
+      <div class="emergency-form-actions"><button class="btn btn-danger" type="submit">Monitor-Alarm auslösen</button></div>
+    </form>
+  </section>
 
   <section class="surface emergency-section">
     <h2>Neue Lage erfassen</h2>
@@ -360,6 +462,7 @@ if ($incidents !== []) {
                   <div class="field"><label for="coordinator_<?= emergencyBoardEscape($incidentId) ?>">Zuständigkeit</label><input id="coordinator_<?= emergencyBoardEscape($incidentId) ?>" name="coordinator" maxlength="120" value="<?= emergencyBoardEscape((string) $incident['coordinator']) ?>"></div>
                   <div class="field"><label for="plan_<?= emergencyBoardEscape($incidentId) ?>">Freigegebener Notfallplan</label><select id="plan_<?= emergencyBoardEscape($incidentId) ?>" name="plan_id"><option value="">Kein Plan zugeordnet</option><?php foreach ($approvedPlans as $plan): ?><option value="<?= emergencyBoardEscape((string) $plan['id']) ?>" <?= (string) ($incident['plan_id'] ?? '') === (string) $plan['id'] ? 'selected' : '' ?>><?= emergencyBoardEscape((string) $plan['situation']) ?> · <?= emergencyBoardEscape((string) $plan['title']) ?></option><?php endforeach; ?></select></div>
                   <div class="field"><label for="update_<?= emergencyBoardEscape($incidentId) ?>">Neuer Stand / Maßnahme</label><textarea id="update_<?= emergencyBoardEscape($incidentId) ?>" name="update_message" rows="2" maxlength="3000" required></textarea></div>
+                  <div class="field"><label for="activation_confirmation_<?= emergencyBoardEscape($incidentId) ?>">Bei aktiver Warnung oder kritischer Lage: <strong>ALARM AKTIVIEREN</strong> eingeben</label><input id="activation_confirmation_<?= emergencyBoardEscape($incidentId) ?>" name="activation_confirmation" type="text" autocomplete="off"></div>
                 </div>
                 <div class="emergency-form-actions"><button class="btn btn-sm" type="submit">Verlauf ergänzen</button></div>
               </form>
@@ -370,5 +473,17 @@ if ($incidents !== []) {
     <?php endif; ?>
   </section>
 </main>
+<script>
+  const monitorAlarmTypes = <?= json_encode(array_map(static function (array $alarm): string {
+      return $alarm['confirmation'];
+  }, $monitorAlarmTypes), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+  const monitorAlarmTypeSelect = document.getElementById('monitor_alarm_type');
+  const monitorAlarmPhrase = document.getElementById('monitorAlarmPhrase');
+  const updateMonitorAlarmPhrase = () => {
+    monitorAlarmPhrase.textContent = monitorAlarmTypes[monitorAlarmTypeSelect.value] || '';
+  };
+  monitorAlarmTypeSelect.addEventListener('change', updateMonitorAlarmPhrase);
+  updateMonitorAlarmPhrase();
+</script>
 </body>
 </html>

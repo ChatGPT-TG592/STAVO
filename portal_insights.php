@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
-mosaicStartSession();
+stavoStartSession();
 
-if (!ensureMosaicConfiguredOrRenderSetup()) {
+if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
 
@@ -27,12 +27,12 @@ function verifyPCsrf(): bool
     return is_string($token) && hash_equals(pCsrfToken(), $token);
 }
 
-$db = mosaicDb();
-$savedAppVersion = mosaicSyncAppVersion($db, MOSAIC_APP_VERSION);
+$db = stavoDb();
+$savedAppVersion = stavoSyncAppVersion($db, STAVO_APP_VERSION);
 $notices = [];
 $errors = [];
 
-$a11y = $_SESSION['mosaic_a11y'] ?? [
+$a11y = $_SESSION['stavo_a11y'] ?? [
     'large_text' => false,
     'high_contrast' => false,
     'reduced_motion' => false,
@@ -47,26 +47,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
             'high_contrast' => !empty($_POST['high_contrast']),
             'reduced_motion' => !empty($_POST['reduced_motion']),
         ];
-        $_SESSION['mosaic_a11y'] = $a11y;
+        $_SESSION['stavo_a11y'] = $a11y;
         $notices[] = 'Barrierefreiheits-Einstellungen für deine Sitzung gespeichert.';
     }
 }
 
-$actor = (string) ($_SESSION['mosaic_db_user'] ?? $_SESSION['mosaic_hub_user'] ?? '');
-$canAudit = $actor !== '' && mosaicHasPermission($db, $actor, 'audit.view');
-$canInsights = $actor !== '' && mosaicHasPermission($db, $actor, 'dashboard.view');
+$actor = (string) ($_SESSION['stavo_db_user'] ?? $_SESSION['stavo_hub_user'] ?? '');
+$canAudit = $actor !== '' && stavoHasPermission($db, $actor, 'audit.view');
+$canInsights = $actor !== '' && stavoHasPermission($db, $actor, 'dashboard.view');
 
 $metrics = [
-    'events' => (int) $db->query("SELECT COUNT(*) FROM `mosaic_events`")->fetchColumn(),
-    'students' => (int) $db->query("SELECT COUNT(*) FROM `mosaic_students` WHERE `active` = 1")->fetchColumn(),
-    'classbook' => (int) $db->query("SELECT COUNT(*) FROM `mosaic_classbook_entries`")->fetchColumn(),
-    'tasks_open' => (int) $db->query("SELECT COUNT(*) FROM `mosaic_tasks` WHERE `status` != 'done'")->fetchColumn(),
-    'support_open' => (int) $db->query("SELECT COUNT(*) FROM `mosaic_support_requests` WHERE `status` != 'closed'")->fetchColumn(),
-    'rooms' => (int) $db->query("SELECT COUNT(*) FROM `mosaic_rooms` WHERE `active` = 1")->fetchColumn(),
+    'events' => (int) $db->query("SELECT COUNT(*) FROM `stavo_events`")->fetchColumn(),
+    'students' => (int) $db->query("SELECT COUNT(*) FROM `stavo_students` WHERE `active` = 1")->fetchColumn(),
+    'classbook' => (int) $db->query("SELECT COUNT(*) FROM `stavo_classbook_entries`")->fetchColumn(),
+    'tasks_open' => (int) $db->query("SELECT COUNT(*) FROM `stavo_tasks` WHERE `status` != 'done'")->fetchColumn(),
+    'support_open' => (int) $db->query("SELECT COUNT(*) FROM `stavo_support_requests` WHERE `status` != 'closed'")->fetchColumn(),
+    'rooms' => (int) $db->query("SELECT COUNT(*) FROM `stavo_rooms` WHERE `active` = 1")->fetchColumn(),
 ];
 
 $auditLogs = $canAudit
-    ? $db->query("SELECT * FROM `mosaic_audit_logs` ORDER BY `id` DESC LIMIT 40")->fetchAll()
+    ? $db->query("SELECT * FROM `stavo_audit_logs` ORDER BY `id` DESC LIMIT 40")->fetchAll()
     : [];
 
 $bodyClasses = [];
@@ -119,7 +119,7 @@ if (!empty($a11y['reduced_motion'])) {
     <nav aria-label="Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
-        <li><a href="mosaic_hub.php">Team &amp; Hilfe</a></li>
+        <li><a href="stavo_hub.php">Team &amp; Hilfe</a></li>
         <li><a href="student_parent.php">Schüler &amp; Eltern</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
@@ -138,8 +138,8 @@ if (!empty($a11y['reduced_motion'])) {
 
   <div class="grid-2" style="margin-top:20px;">
     <section class="surface">
-      <h1 style="margin:0 0 8px; font-size:1.25rem; color:var(--mosaic-plum);">Barrierefreiheit (Sitzung)</h1>
-      <p style="margin:0 0 14px; color:var(--mosaic-muted); font-size:0.92rem;">
+      <h1 style="margin:0 0 8px; font-size:1.25rem; color:var(--stavo-plum);">Barrierefreiheit (Sitzung)</h1>
+      <p style="margin:0 0 14px; color:var(--stavo-muted); font-size:0.92rem;">
         Passe Darstellung und Bewegungseffekte für deinen aktuellen Browser an.
       </p>
       <form method="post">
@@ -157,41 +157,41 @@ if (!empty($a11y['reduced_motion'])) {
           <input type="checkbox" name="reduced_motion" <?= !empty($a11y['reduced_motion']) ? 'checked' : '' ?>>
           Bewegungen reduzieren
         </label>
-        <button class="btn" style="background:var(--mosaic-wine); color:#fff;" type="submit">Darstellung speichern</button>
+        <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Darstellung speichern</button>
       </form>
     </section>
 
     <section class="surface">
-      <h2 style="margin:0 0 8px; font-size:1.25rem; color:var(--mosaic-plum);">Schulweite Kennzahlen (v<?= ph($savedAppVersion) ?>)</h2>
+      <h2 style="margin:0 0 8px; font-size:1.25rem; color:var(--stavo-plum);">Schulweite Kennzahlen (v<?= ph($savedAppVersion) ?>)</h2>
       <?php if (!$canInsights): ?>
-        <p style="margin:0; color:var(--mosaic-muted); font-size:0.92rem;">
+        <p style="margin:0; color:var(--stavo-muted); font-size:0.92rem;">
           Detaillierte Kennzahlen sind für angemeldete Team- oder Lehrkraft-Accounts mit der Berechtigung <code>dashboard.view</code> freigeschaltet.
         </p>
       <?php else: ?>
         <div class="grid-3">
           <div>
-            <div style="font-size:0.82rem; color:var(--mosaic-muted);">Termine</div>
-            <div style="font-size:1.6rem; font-weight:800; color:var(--mosaic-wine);"><?= (int) $metrics['events'] ?></div>
+            <div style="font-size:0.82rem; color:var(--stavo-muted);">Termine</div>
+            <div style="font-size:1.6rem; font-weight:800; color:var(--stavo-wine);"><?= (int) $metrics['events'] ?></div>
           </div>
           <div>
-            <div style="font-size:0.82rem; color:var(--mosaic-muted);">Aktive Profile</div>
-            <div style="font-size:1.6rem; font-weight:800; color:var(--mosaic-wine);"><?= (int) $metrics['students'] ?></div>
+            <div style="font-size:0.82rem; color:var(--stavo-muted);">Aktive Profile</div>
+            <div style="font-size:1.6rem; font-weight:800; color:var(--stavo-wine);"><?= (int) $metrics['students'] ?></div>
           </div>
           <div>
-            <div style="font-size:0.82rem; color:var(--mosaic-muted);">Klassenbuch</div>
-            <div style="font-size:1.6rem; font-weight:800; color:var(--mosaic-wine);"><?= (int) $metrics['classbook'] ?></div>
+            <div style="font-size:0.82rem; color:var(--stavo-muted);">Klassenbuch</div>
+            <div style="font-size:1.6rem; font-weight:800; color:var(--stavo-wine);"><?= (int) $metrics['classbook'] ?></div>
           </div>
           <div>
-            <div style="font-size:0.82rem; color:var(--mosaic-muted);">Offene Aufgaben</div>
-            <div style="font-size:1.6rem; font-weight:800; color:var(--mosaic-wine);"><?= (int) $metrics['tasks_open'] ?></div>
+            <div style="font-size:0.82rem; color:var(--stavo-muted);">Offene Aufgaben</div>
+            <div style="font-size:1.6rem; font-weight:800; color:var(--stavo-wine);"><?= (int) $metrics['tasks_open'] ?></div>
           </div>
           <div>
-            <div style="font-size:0.82rem; color:var(--mosaic-muted);">Offene Anfragen</div>
-            <div style="font-size:1.6rem; font-weight:800; color:var(--mosaic-wine);"><?= (int) $metrics['support_open'] ?></div>
+            <div style="font-size:0.82rem; color:var(--stavo-muted);">Offene Anfragen</div>
+            <div style="font-size:1.6rem; font-weight:800; color:var(--stavo-wine);"><?= (int) $metrics['support_open'] ?></div>
           </div>
           <div>
-            <div style="font-size:0.82rem; color:var(--mosaic-muted);">Aktive Räume</div>
-            <div style="font-size:1.6rem; font-weight:800; color:var(--mosaic-wine);"><?= (int) $metrics['rooms'] ?></div>
+            <div style="font-size:0.82rem; color:var(--stavo-muted);">Aktive Räume</div>
+            <div style="font-size:1.6rem; font-weight:800; color:var(--stavo-wine);"><?= (int) $metrics['rooms'] ?></div>
           </div>
         </div>
       <?php endif; ?>
@@ -200,15 +200,15 @@ if (!empty($a11y['reduced_motion'])) {
 
   <?php if ($canAudit): ?>
     <section class="surface" style="margin-top:20px;">
-      <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--mosaic-plum);">Audit-Protokoll (letzte 40 Aktionen)</h2>
+      <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Audit-Protokoll (letzte 40 Aktionen)</h2>
       <?php if (empty($auditLogs)): ?>
-        <p style="margin:0; color:var(--mosaic-muted);">Noch keine Protokolleinträge vorhanden.</p>
+        <p style="margin:0; color:var(--stavo-muted);">Noch keine Protokolleinträge vorhanden.</p>
       <?php else: ?>
         <?php foreach ($auditLogs as $log): ?>
           <div class="event-card">
             <div class="event-top">
               <span class="tag"><?= ph((string) $log['action_key']) ?></span>
-              <small style="color:var(--mosaic-muted);"><?= ph((string) $log['created_at']) ?></small>
+              <small style="color:var(--stavo-muted);"><?= ph((string) $log['created_at']) ?></small>
             </div>
             <div style="font-size:0.9rem;">
               <strong><?= ph((string) $log['actor_user']) ?></strong>
@@ -217,7 +217,7 @@ if (!empty($a11y['reduced_motion'])) {
               <?php endif; ?>
             </div>
             <?php if ((string) $log['details'] !== ''): ?>
-              <div style="font-size:0.86rem; color:var(--mosaic-muted); margin-top:2px;"><?= ph((string) $log['details']) ?></div>
+              <div style="font-size:0.86rem; color:var(--stavo-muted); margin-top:2px;"><?= ph((string) $log['details']) ?></div>
             <?php endif; ?>
           </div>
         <?php endforeach; ?>
@@ -225,6 +225,6 @@ if (!empty($a11y['reduced_motion'])) {
     </section>
   <?php endif; ?>
 </main>
-<?= mosaicRenderAutoSyncScript('api_sync.php', 60000, true) ?>
+<?= stavoRenderAutoSyncScript('api_sync.php', 60000, true) ?>
 </body>
 </html>

@@ -473,7 +473,7 @@ foreach ($slides as $sl) {
     }
     @keyframes dbTickerSeamless {
       0% {
-        transform: translate3d(0, 0, 0);
+        transform: translate3d(var(--ticker-start, 100%), 0, 0);
       }
       100% {
         transform: translate3d(-50%, 0, 0);
@@ -678,14 +678,19 @@ foreach ($slides as $sl) {
   setInterval(tickClock, 1000);
 
   const tickerTrack = document.getElementById('kioskTickerTrack');
+  const tickerViewport = tickerTrack ? tickerTrack.parentElement : null;
   const configuredTickerSec = <?= (int) $tickerSpeedSec ?>;
   if (tickerTrack) {
     const applyConfiguredSpeed = function () {
       const clampedSec = Math.max(6, Math.min(120, Number(configuredTickerSec) || 24));
+      if (tickerViewport) {
+        tickerTrack.style.setProperty('--ticker-start', tickerViewport.clientWidth + 'px');
+      }
       tickerTrack.style.setProperty('--ticker-duration', clampedSec + 's');
       tickerTrack.style.animationDuration = clampedSec + 's';
     };
     applyConfiguredSpeed();
+    window.addEventListener('resize', applyConfiguredSpeed);
   }
 
   const slides = <?= json_encode($slidesPayload, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>;

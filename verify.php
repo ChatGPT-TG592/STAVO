@@ -7,6 +7,7 @@ if (!ensureStavoConfiguredOrRenderSetup()) {
 }
 
 $db = stavoDb();
+$currentHourBucket = intdiv(time(), 3600);
 $code = is_string($_GET['code'] ?? null) ? strtolower(trim($_GET['code'])) : '';
 $record = null;
 $recordType = '';
@@ -20,9 +21,10 @@ if (preg_match('/^[a-f0-9]{32}$/', $code) === 1) {
          INNER JOIN `stavo_users` u ON LOWER(u.`username`) = LOWER(c.`username`)
          LEFT JOIN `stavo_students` s ON LOWER(s.`username`) = LOWER(c.`username`)
          LEFT JOIN `stavo_user_profiles` p ON LOWER(p.`username`) = LOWER(c.`username`)
-         WHERE c.`verification_id` = :code LIMIT 1"
+         WHERE c.`verification_id` = :code AND c.`verification_hour_bucket` = :hour_bucket
+         LIMIT 1"
     );
-    $cardStmt->execute([':code' => $code]);
+    $cardStmt->execute([':code' => $code, ':hour_bucket' => $currentHourBucket]);
     $record = $cardStmt->fetch();
     if ($record) {
         $recordType = 'card';
@@ -57,6 +59,7 @@ $stateLabels = [
     'not_found' => ['Nicht gefunden', 'expired'],
 ];
 $stateLabel = $stateLabels[$state] ?? $stateLabels['not_found'];
+$hourlyCodeExpiresAt = date('H:i', ($currentHourBucket + 1) * 3600);
 $schoolName = '';
 $principalName = '';
 if ($recordType === 'card') {
@@ -89,7 +92,7 @@ header('X-Content-Type-Options: nosniff');
   <div class="brand">STAVO · NACHWEISPRÜFUNG</div>
   <h1 style="font-size:1.45rem;">Verifikations-ID prüfen</h1>
   <?php if ($state === 'not_found'): ?>
-    <div class="status expired">Kein passender aktiver Nachweis gefunden.</div>
+    <div class="status expired">Dieser Code ist unbekannt oder nicht mehr aktuell. Bitte den digitalen Live-Ausweis mit der aktuellen stündlichen Verifikations-ID öffnen und erneut prüfen.</div>
     <form method="get"><label for="code">Verifikations-ID</label><input id="code" name="code" type="text" maxlength="32" pattern="[a-fA-F0-9]{32}" required value="<?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?>"><button type="submit">Prüfen</button></form>
   <?php else: ?>
     <div class="status <?= htmlspecialchars($stateLabel[1], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($stateLabel[0], ENT_QUOTES, 'UTF-8') ?></div>
@@ -104,6 +107,7 @@ header('X-Content-Type-Options: nosniff');
         <dt>Ausgestellt am</dt><dd><?= htmlspecialchars((string) $record['issue_date'], ENT_QUOTES, 'UTF-8') ?></dd>
       <?php endif; ?>
       <dt>Verifikations-ID</dt><dd><?= htmlspecialchars($code, ENT_QUOTES, 'UTF-8') ?></dd>
+      <?php if ($recordType === 'card'): ?><dt>Code gültig bis</dt><dd><?= htmlspecialchars($hourlyCodeExpiresAt, ENT_QUOTES, 'UTF-8') ?> Uhr</dd><?php endif; ?>
     </dl>
   <?php endif; ?>
   <p style="margin-top:24px;color:#65596b;font-size:.86rem;">Die Bestätigung erfolgt durch Abgleich mit dem aktuellen STAVO-Serverdatensatz. Ein kopiertes Bildzeichen allein bestätigt keine Echtheit.</p>

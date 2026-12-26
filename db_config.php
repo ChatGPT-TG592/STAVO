@@ -4,7 +4,7 @@ declare(strict_types=1);
 const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
-const STAVO_LATEST_SCHEMA_VERSION = 22;
+const STAVO_LATEST_SCHEMA_VERSION = 23;
 const STAVO_APP_VERSION = '4.5.9';
 
 function stavoSendSecurityHeaders(): void
@@ -360,6 +360,7 @@ function stavoGetDataFingerprint(PDO $db): string
         $columns = match ($table) {
             'stavo_homework_submissions' => '`id`, `homework_id`, `student_id`, `submitted_by`, `photo_mime`, `photo_sha256`, `submitted_at`',
             'stavo_user_profiles' => '`username`, `school_email`, `phone`, `first_name`, `last_name`, `birth_date`, `photo_mime`, `photo_sha256`, `updated_at`',
+            'stavo_identity_cards' => '`id`, `username`, `card_type`, `issue_year`, `school_year_start`, `school_name`, `school_address`, `principal_name`, `issued_by`, `issued_at`, `revoked_at`',
             default => '*',
         };
         $stmt = $db->query('SELECT ' . $columns . ' FROM `' . $table . '`' . $where . ' ORDER BY ' . $orderBy);
@@ -1916,6 +1917,15 @@ function runStavoMigrations(PDO $db): void
 
         stavoSetSchemaVersion($db, 22);
         $current = 22;
+    }
+
+    if ($current < 23) {
+        if (!stavoHasColumn($db, 'stavo_identity_cards', 'verification_hour_bucket')) {
+            $db->exec("ALTER TABLE `stavo_identity_cards` ADD COLUMN `verification_hour_bucket` BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER `verification_id`");
+        }
+
+        stavoSetSchemaVersion($db, 23);
+        $current = 23;
     }
 
     stavoSyncAppVersion($db, STAVO_APP_VERSION);

@@ -9,8 +9,8 @@ if (!ensureStavoConfiguredOrRenderSetup()) {
 }
 
 $db = stavoDb();
-$token = is_string($_GET['token'] ?? null) ? strtolower(trim($_GET['token'])) : '';
-if (preg_match('/^[a-f0-9]{32}$/', $token) !== 1) {
+$cardId = is_string($_GET['id'] ?? null) ? trim($_GET['id']) : '';
+if (preg_match('/^idc_[a-f0-9]{16}$/', $cardId) !== 1) {
     http_response_code(404);
     exit('Ausweis nicht gefunden.');
 }
@@ -23,9 +23,9 @@ $stmt = $db->prepare(
      INNER JOIN `stavo_users` u ON LOWER(u.`username`) = LOWER(c.`username`)
      LEFT JOIN `stavo_user_profiles` p ON LOWER(p.`username`) = LOWER(c.`username`)
      LEFT JOIN `stavo_students` s ON LOWER(s.`username`) = LOWER(c.`username`) AND s.`active` = 1
-     WHERE c.`verification_id` = :token LIMIT 1"
+     WHERE c.`id` = :card_id LIMIT 1"
 );
-$stmt->execute([':token' => $token]);
+$stmt->execute([':card_id' => $cardId]);
 $card = $stmt->fetch();
 if (
     !$card || $card['revoked_at'] !== null
@@ -61,11 +61,6 @@ if (!$isOwner && !$isManager) {
     exit('Bitte melde dich mit deinem Konto an, um diesen Ausweis anzusehen.');
 }
 
-$name = trim((string) ($card['student_name'] ?? ''));
-if ($name === '') {
-    $name = trim((string) ($card['first_name'] ?? '') . ' ' . (string) ($card['last_name'] ?? ''));
-}
-$schoolName = trim((string) $card['school_name']);
 $schoolAddress = trim((string) $card['school_address']);
 if ($schoolAddress === '') {
     $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
@@ -77,7 +72,7 @@ if ($schoolAddress === '') {
     http_response_code(409);
     exit('Hinterlege zuerst die Schulanschrift in der Verwaltung und stelle den Ausweis anschließend neu aus.');
 }
-$principalName = trim((string) $card['principal_name']);
+
 $publicBaseUrl = getenv('STAVO_PUBLIC_URL');
 if (!is_string($publicBaseUrl) || trim($publicBaseUrl) === '') {
     $host = is_string($_SERVER['HTTP_HOST'] ?? null) ? trim($_SERVER['HTTP_HOST']) : '';
@@ -106,7 +101,46 @@ if (
     http_response_code(500);
     exit('Die öffentliche Serveradresse ist ungültig. Bitte STAVO_PUBLIC_URL konfigurieren.');
 }
-$verifyUrl = $publicBaseUrl . '/verify.php?code=' . rawurlencode($token);
+$verifyUrlPrefix = $publicBaseUrl . '/verify.php?code=';
+if (strlen($verifyUrlPrefix) + 32 > 134) {
+    http_response_code(500);
+    exit('Die Prüfadresse ist zu lang für einen Ausweis-QR-Code. Bitte STAVO_PUBLIC_URL kürzen.');
+}
+
+$hourBucket = intdiv(time(), 3600);
+$newHourlyToken = bin2hex(random_bytes(16));
+$db->prepare(
+    "UPDATE `stavo_identity_cards`
+     SET `verification_id` = IF(`verification_hour_bucket` = :current_bucket, `verification_id`, :new_token),
+         `verification_hour_bucket` = :updated_bucket
+     WHERE `id` = :card_id AND `revoked_at` IS NULL"
+)->execute([
+    ':current_bucket' => $hourBucket,
+    ':new_token' => $newHourlyToken,
+    ':updated_bucket' => $hourBucket,
+    ':card_id' => $cardId,
+]);
+$tokenStmt = $db->prepare(
+    "SELECT `verification_id` FROM `stavo_identity_cards`
+     WHERE `id` = :card_id AND `verification_hour_bucket` = :hour_bucket AND `revoked_at` IS NULL
+     LIMIT 1"
+);
+$tokenStmt->execute([':card_id' => $cardId, ':hour_bucket' => $hourBucket]);
+$token = $tokenStmt->fetchColumn();
+if (!is_string($token) || preg_match('/^[a-f0-9]{32}$/', $token) !== 1) {
+    http_response_code(500);
+    exit('Der aktuelle digitale Ausweiscode konnte nicht bereitgestellt werden.');
+}
+
+$name = trim((string) ($card['student_name'] ?? ''));
+if ($name === '') {
+    $name = trim((string) ($card['first_name'] ?? '') . ' ' . (string) ($card['last_name'] ?? ''));
+}
+$schoolName = trim((string) $card['school_name']);
+$principalName = trim((string) $card['principal_name']);
+$verifyUrl = $verifyUrlPrefix . rawurlencode($token);
+$tokenExpiresAt = date('H:i', ($hourBucket + 1) * 3600);
+$refreshAfterMilliseconds = max(250, (($hourBucket + 1) * 3600 - time()) * 1000 + 250);
 $qrSvg = '';
 $qrError = '';
 try {
@@ -143,12 +177,14 @@ header('X-Content-Type-Options: nosniff');
     .qr-code svg { display:block; width:138px; height:138px; margin:4px auto 0; border:1px solid #ddd2e2; }
     .qr-error { max-width:190px; color:#8a2e3b; font-size:.8rem; }
     .actions { width:min(820px,100%); margin:16px auto; text-align:right; }
+    .print-warning { display:none; }
     @media(max-width:540px) { body{padding:10px}.card{padding:18px}.main{grid-template-columns:100px 1fr;gap:14px}.photo{width:100px;height:125px}.name{font-size:1.35rem}.top{align-items:center}.verification-row{align-items:flex-start}.qr-code{flex-basis:112px;width:112px}.qr-code svg{width:108px;height:108px} }
-    @media print { body{padding:0;background:#fff}.card{width:100%;min-height:180mm;border-radius:0;box-shadow:none}.actions{display:none} }
+    @media print { body{padding:0;background:#fff}.card,.actions{display:none!important}.print-warning{display:block!important;padding:24px;font:18px Arial,sans-serif;color:#33243a} }
   </style>
 </head>
 <body>
-  <div class="actions"><button type="button" onclick="window.print()">Drucken / als PDF speichern</button></div>
+  <div class="actions">Digitaler Live-Ausweis · QR-Code und Verifikations-ID wechseln zu jeder vollen Stunde.</div>
+  <div class="print-warning">Dieser Ausweis ist nur live digital gültig. Der QR-Code und die Verifikations-ID wechseln stündlich; Ausdrucke sind nicht prüfbar.</div>
   <main class="card">
     <div class="top">
       <div><div class="brand">STAVO</div><div><?= htmlspecialchars($schoolName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div><div class="school-address"><?= htmlspecialchars($schoolAddress, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div></div>
@@ -168,9 +204,14 @@ header('X-Content-Type-Options: nosniff');
       </div>
     </div>
     <div class="verification-row">
-      <div class="verification">Verifikations-ID: <strong><?= htmlspecialchars($token, ENT_QUOTES, 'UTF-8') ?></strong><br>Echtheit und aktuellen Status online prüfen: <a href="<?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?></a></div>
+      <div class="verification">Verifikations-ID: <strong><?= htmlspecialchars($token, ENT_QUOTES, 'UTF-8') ?></strong><br>Dieser Code rotiert um <?= htmlspecialchars($tokenExpiresAt, ENT_QUOTES, 'UTF-8') ?> Uhr.<br>Echtheit und aktuellen Status online prüfen: <a href="<?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($verifyUrl, ENT_QUOTES, 'UTF-8') ?></a></div>
       <?php if ($qrSvg !== ''): ?><div class="qr-code">QR-Code scannen<?= $qrSvg ?></div><?php else: ?><div class="qr-error" role="status"><?= htmlspecialchars($qrError, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div><?php endif; ?>
     </div>
   </main>
+<script>
+  window.setTimeout(function () {
+    window.location.reload();
+  }, <?= $refreshAfterMilliseconds ?>);
+</script>
 </body>
 </html>

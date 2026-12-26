@@ -638,8 +638,8 @@ if ($manageProfiles) {
     <?php else: ?>
       <?php foreach ($myCards as $card): ?>
         <div class="profile-record">
-          <div><strong><?= (string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis' ?> · Schuljahr <?= stavoSchoolYearLabel((int) $card['school_year_start']) ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);">Verifikations-ID: <?= profileEscape((string) $card['verification_id']) ?><?= $card['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
-          <?php if ($card['revoked_at'] === null && (int) $card['school_year_start'] === stavoCurrentSchoolYearStart()): ?><a class="btn" href="id_card.php?token=<?= rawurlencode((string) $card['verification_id']) ?>">Ausweis öffnen / drucken</a><?php endif; ?>
+          <div><strong><?= (string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis' ?> · Schuljahr <?= stavoSchoolYearLabel((int) $card['school_year_start']) ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);">Digitale Verifikations-ID rotiert stündlich<?= $card['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
+          <?php if ($card['revoked_at'] === null && (int) $card['school_year_start'] === stavoCurrentSchoolYearStart()): ?><a class="btn" href="id_card.php?id=<?= rawurlencode((string) $card['id']) ?>">Live-Ausweis öffnen</a><?php endif; ?>
         </div>
       <?php endforeach; ?>
     <?php endif; ?>
@@ -740,12 +740,12 @@ if ($manageProfiles) {
 
     <section class="surface profile-admin">
       <h2 style="margin:0 0 8px;font-size:1.2rem;color:var(--stavo-plum);">Ausgestellte Nachweise</h2>
-      <p style="margin:0 0 12px;color:var(--stavo-muted);font-size:.9rem;">Das Prüfzeichen ist kein unprüfbarer Bildstempel: Die Echtheit wird über den Server und die zufällige Verifikations-ID bestätigt. Eine Kopie des Bildzeichens allein gilt nicht als Nachweis.</p>
+      <p style="margin:0 0 12px;color:var(--stavo-muted);font-size:.9rem;">Der Live-QR-Code und die Verifikations-ID wechseln stündlich; deshalb sind Ausdrucke nicht gültig. Die Echtheit wird durch die aktuelle Serverprüfung bestätigt, nicht durch ein kopierbares Bildzeichen.</p>
       <?php foreach ($managedCards as $card): ?>
         <div class="profile-record">
-          <div><strong><?= (string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis' ?> · <?= profileEscape((string) ($card['display_name'] ?? $card['username'])) ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);">Schuljahr <?= stavoSchoolYearLabel((int) $card['school_year_start']) ?> · <?= profileEscape((string) $card['verification_id']) ?><?= $card['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
+          <div><strong><?= (string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis' ?> · <?= profileEscape((string) ($card['display_name'] ?? $card['username'])) ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);">Schuljahr <?= stavoSchoolYearLabel((int) $card['school_year_start']) ?> · Verifikations-ID rotiert stündlich<?= $card['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <?php if ($card['revoked_at'] === null && (int) $card['school_year_start'] === stavoCurrentSchoolYearStart()): ?><a class="btn btn-sm" href="id_card.php?token=<?= rawurlencode((string) $card['verification_id']) ?>&amp;portal=admin">Ansehen</a><?php endif; ?>
+            <?php if ($card['revoked_at'] === null && (int) $card['school_year_start'] === stavoCurrentSchoolYearStart()): ?><a class="btn btn-sm" href="id_card.php?id=<?= rawurlencode((string) $card['id']) ?>&amp;portal=admin">Live ansehen</a><?php endif; ?>
             <?php if ($card['revoked_at'] === null): ?><form method="post" onsubmit="return confirm('Ausweis widerrufen?');"><input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>"><input type="hidden" name="action" value="revoke_card"><input type="hidden" name="record_id" value="<?= profileEscape((string) $card['id']) ?>"><button class="btn btn-sm btn-danger" type="submit">Widerrufen</button></form><?php endif; ?>
           </div>
         </div>

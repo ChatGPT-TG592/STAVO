@@ -8,6 +8,9 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
 if (!ensureStavoConfiguredOrRenderSetup()) {
+    if (http_response_code() === 423) {
+        exit;
+    }
     echo json_encode(['ok' => false, 'setup_required' => true, 'app_version' => STAVO_APP_VERSION]);
     exit;
 }

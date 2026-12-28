@@ -268,15 +268,19 @@ $submissionProfiles = [];
 $hasStudentParentAccess = false;
 $canViewHomework = false;
 $canViewAttendance = false;
+$canViewGrades = false;
+$gradeEntries = [];
 
 if ($spUser !== null) {
     $canViewAllStudents = stavoHasPermission($db, $spUser, 'students.view');
     $canViewClassbook = stavoHasPermission($db, $spUser, 'classbook.view');
     $canViewHomework = stavoHasPermission($db, $spUser, 'homework.view');
     $canViewAttendance = stavoHasPermission($db, $spUser, 'attendance.view');
+    $canViewGrades = stavoHasPermission($db, $spUser, 'grades.view');
     $hasStudentParentAccess = $canViewAllStudents
         || $canViewClassbook
         || $canViewHomework
+        || $canViewGrades
         || in_array($spRole, ['student', 'parent'], true);
 
     if ($canViewHomework && $spRole === 'parent') {
@@ -381,6 +385,25 @@ if ($spUser !== null) {
         $submissionProfiles = $profileStmt->fetchAll();
     }
     $profileIds = array_map(static fn(array $profile): string => (string) $profile['id'], $submissionProfiles);
+    if ($canViewGrades && $profileIds !== [] && in_array($spRole, ['student', 'parent'], true)) {
+        $placeholders = implode(',', array_fill(0, count($profileIds), '?'));
+        $visibilityColumn = $spRole === 'parent' ? 'visible_to_parents' : 'visible_to_students';
+        $parentShareClause = $spRole === 'parent' ? ' AND s.`share_with_parents` = 1' : '';
+        $gradesStmt = $db->prepare(
+            "SELECT g.`grade_value`, g.`points`, g.`feedback`, g.`updated_at`,
+                    a.`subject`, a.`title`, a.`assessment_date`, a.`max_points`,
+                    s.`display_name`, s.`class_label`
+             FROM `stavo_student_grades` g
+             INNER JOIN `stavo_assessments` a ON a.`id` = g.`assessment_id`
+             INNER JOIN `stavo_students` s ON s.`id` = g.`student_id`
+             WHERE g.`student_id` IN ({$placeholders})
+               AND s.`active` = 1{$parentShareClause} AND a.`{$visibilityColumn}` = 1
+             ORDER BY a.`assessment_date` DESC, a.`created_at` DESC
+             LIMIT 200"
+        );
+        $gradesStmt->execute($profileIds);
+        $gradeEntries = $gradesStmt->fetchAll();
+    }
     if ($canViewAttendance && $profileIds !== [] && in_array($spRole, ['student', 'parent'], true)) {
         $placeholders = implode(',', array_fill(0, count($profileIds), '?'));
         $attendanceStmt = $db->prepare(
@@ -539,6 +562,38 @@ if ($spUser !== null) {
         <?php endif; ?>
       </section>
     </div>
+    <?php if ($canViewGrades && in_array($spRole, ['student', 'parent'], true)): ?>
+      <section class="surface" style="margin-top:18px;">
+        <h2 style="margin:0 0 12px;font-size:1.2rem;color:var(--stavo-plum);">Freigegebene Noten &amp; Leistungen</h2>
+        <?php if ($gradeEntries === []): ?>
+          <p style="margin:0;color:var(--stavo-muted);">Es gibt noch keine für dein Profil freigegebenen Leistungsnachweise.</p>
+        <?php else: ?>
+          <?php foreach ($gradeEntries as $gradeEntry): ?>
+            <article class="event-card">
+              <div class="event-top">
+                <strong><?= sph((string) $gradeEntry['subject']) ?> · <?= sph((string) $gradeEntry['title']) ?></strong>
+                <small><?= sph((string) $gradeEntry['assessment_date']) ?></small>
+              </div>
+              <?php if ($spRole === 'parent'): ?>
+                <div style="font-size:.84rem;color:var(--stavo-muted);"><?= sph((string) $gradeEntry['display_name']) ?> · Klasse <?= sph((string) $gradeEntry['class_label']) ?></div>
+              <?php endif; ?>
+              <div style="margin-top:6px;">
+                <?php if ((string) $gradeEntry['grade_value'] !== ''): ?>
+                  <strong>Note: <?= sph((string) $gradeEntry['grade_value']) ?></strong>
+                <?php endif; ?>
+                <?php if ($gradeEntry['points'] !== null): ?>
+                  <?= (string) $gradeEntry['grade_value'] !== '' ? ' · ' : '' ?>
+                  Punkte: <?= sph((string) $gradeEntry['points']) ?><?= $gradeEntry['max_points'] !== null ? ' / ' . sph((string) $gradeEntry['max_points']) : '' ?>
+                <?php endif; ?>
+              </div>
+              <?php if ((string) $gradeEntry['feedback'] !== ''): ?>
+                <p style="margin:6px 0 0;font-size:.92rem;"><?= nl2br(sph((string) $gradeEntry['feedback'])) ?></p>
+              <?php endif; ?>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </section>
+    <?php endif; ?>
     <?php if ($canViewHomework && in_array($spRole, ['student', 'parent'], true)): ?>
       <section class="surface" style="margin-top:18px;">
         <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Hausaufgaben deiner Klasse</h2>

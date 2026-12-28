@@ -373,7 +373,7 @@ $userOverrides = $db->query(
 
   <section class="surface access-card">
     <h2>Neue Gruppe oder Arbeitsgemeinschaft</h2>
-    <p class="access-help">Neue Gruppen erhalten zunächst ihren eigenen privaten Bereich für Materialien, Aufgaben und Mitteilungen. Weitere Funktionen können unten gezielt erlaubt oder gesperrt werden.</p>
+    <p class="access-help">Gruppen können auch eigene Personalrollen wie „Hausmeister“ abbilden. Für ein Konto mit „Eigene Personalrolle“ vergib hier nur die benötigten Rechte und füge es als Mitglied hinzu. Neue Gruppen erhalten außerdem einen privaten Bereich für Materialien, Aufgaben und Mitteilungen.</p>
     <form method="post">
       <input type="hidden" name="csrf_token" value="<?= accessAdminEscape(accessAdminCsrfToken()) ?>">
       <input type="hidden" name="action" value="create_group">

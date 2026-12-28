@@ -151,6 +151,8 @@ if ($currentUser !== null) {
 }
 
 $canManageSystem = $currentUser !== null && stavoHasPermission($db, $currentUser, 'system.manage');
+$moduleSettings = stavoGetModuleSettings($db);
+$emergencyLockdownEnabled = stavoEmergencyLockdownEnabled($db);
 $canManageTeam = $currentUser !== null && stavoHasPermission($db, $currentUser, 'team.manage');
 $canManageTimetable = $currentUser !== null
     && (stavoHasPermission($db, $currentUser, 'timetable.manage') || $canManageSystem);
@@ -197,7 +199,13 @@ $tabAccess = [
     'team' => $canManageTeam,
     'system' => $canManageSystem,
 ];
-$availableTabs = array_keys(array_filter($tabAccess));
+$availableTabs = array_values(array_filter(
+    array_keys(array_filter($tabAccess)),
+    static function (string $tab) use ($moduleSettings): bool {
+        $moduleKey = stavoModuleForAdminTab($tab);
+        return $moduleKey === null || !empty($moduleSettings[$moduleKey]);
+    }
+));
 if ($currentUser !== null && $availableTabs === []) {
     http_response_code(403);
     exit('Für die Verwaltung ist keine Berechtigung vergeben.');
@@ -215,6 +223,7 @@ if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
             'break_duty' => "SELECT * FROM `stavo_break_duty`",
             'slides' => "SELECT * FROM `stavo_slides`",
             'classes' => "SELECT * FROM `stavo_classes`",
+            'class_teachers' => "SELECT * FROM `stavo_class_teachers` ORDER BY `class_id`, `sort_order`",
             'students' => "SELECT * FROM `stavo_students`",
             'parent_students' => "SELECT * FROM `stavo_parent_students`",
             'classbook_entries' => "SELECT * FROM `stavo_classbook_entries`",
@@ -223,6 +232,8 @@ if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
                                                TO_BASE64(`photo_data`) AS `photo_data_base64`, `photo_sha256`, `submitted_at`
                                         FROM `stavo_homework_submissions`",
             'homework_reviews' => "SELECT * FROM `stavo_homework_reviews`",
+            'assessments' => "SELECT * FROM `stavo_assessments`",
+            'student_grades' => "SELECT * FROM `stavo_student_grades`",
             'attendance' => "SELECT * FROM `stavo_attendance`",
             'excuses' => "SELECT * FROM `stavo_excuses`",
             'user_profiles' => "SELECT `username`, `school_email`, `phone`, `first_name`, `last_name`, `birth_date`,
@@ -294,9 +305,59 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!verifyCsrf()) {
         $errors[] = 'Sicherheitstoken abgelaufen.';
+    } elseif (
+        ($requiredModule = stavoModuleForAdminAction($action)) !== null
+        && empty($moduleSettings[$requiredModule])
+    ) {
+        $errors[] = 'Diese Funktion ist in der Modulverwaltung deaktiviert.';
     } else {
         try {
-            if ($action === 'save_display_config') {
+            if ($action === 'save_emergency_lockdown') {
+                $requestedState = $_POST['lockdown_enabled'] ?? '';
+                $confirmation = $_POST['lockdown_confirmation'] ?? '';
+                $expectedConfirmation = $requestedState === '1' ? 'STAVO SPERREN' : 'STAVO FREIGEBEN';
+                if (!$isAdministrator) {
+                    $errors[] = 'Nur ein aktiver Admin darf die Notfallsperre verwalten.';
+                } elseif (!in_array($requestedState, ['0', '1'], true) || $confirmation !== $expectedConfirmation) {
+                    $errors[] = 'Sicherheitsbestätigung ungültig. Bitte den angezeigten Bestätigungstext exakt eingeben.';
+                } else {
+                    $db->beginTransaction();
+                    try {
+                        $db->prepare(
+                            "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('emergency_lockdown', :value)
+                             ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
+                        )->execute([':value' => $requestedState]);
+                        stavoWriteAuditLog(
+                            $db,
+                            $currentUser,
+                            $requestedState === '1' ? 'system.emergency_lockdown.enable' : 'system.emergency_lockdown.disable',
+                            'system',
+                            'emergency_lockdown',
+                            $requestedState === '1' ? 'Notfallsperre aktiviert' : 'Notfallsperre aufgehoben'
+                        );
+                        $db->commit();
+                    } catch (Throwable $e) {
+                        if ($db->inTransaction()) {
+                            $db->rollBack();
+                        }
+                        throw $e;
+                    }
+                    $emergencyLockdownEnabled = $requestedState === '1';
+                    $notices[] = $emergencyLockdownEnabled
+                        ? 'Notfallsperre aktiviert. Ausschließlich aktive Admin-Konten können STAVO weiter nutzen.'
+                        : 'Notfallsperre aufgehoben.';
+                }
+            } elseif ($action === 'save_modules') {
+                if (!$canManageSystem) {
+                    $errors[] = 'Keine Berechtigung zum Verwalten der Module.';
+                } elseif (!is_array($_POST['module_enabled'] ?? null)) {
+                    $errors[] = 'Ungültige Moduleinstellungen.';
+                } else {
+                    $moduleSettings = stavoSaveModuleSettings($db, $_POST['module_enabled']);
+                    stavoWriteAuditLog($db, $currentUser, 'system.modules.save', 'module_settings', '', 'Modulstatus geändert');
+                    $notices[] = 'Moduleinstellungen gespeichert.';
+                }
+            } elseif ($action === 'save_display_config') {
                 if (!$canManageSystem) {
                     $errors[] = 'Keine Berechtigung zum Ändern der Monitor-Board-Einstellungen.';
                 } else {
@@ -459,32 +520,69 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'Keine Berechtigung zum Anlegen oder Bearbeiten von Klassen.';
                 } else {
                     $className = trim((string) ($_POST['class_name'] ?? ''));
-                    $t1 = trim((string) ($_POST['teacher_1'] ?? ''));
-                    $t2 = trim((string) ($_POST['teacher_2'] ?? ''));
+                    $teacherNamesRaw = $_POST['teacher_names'] ?? '';
+                    $teacherNames = [];
+                    $teacherNamesError = null;
+                    try {
+                        $teacherNames = stavoNormalizeClassTeacherNames($teacherNamesRaw);
+                    } catch (InvalidArgumentException $e) {
+                        $teacherNamesError = $e->getMessage();
+                    }
                     $gradeLbl = trim((string) ($_POST['grade_label'] ?? ''));
                     $cNotes = trim((string) ($_POST['class_notes'] ?? ''));
                     if ($className === '') {
                         $errors[] = 'Bitte einen Klassennamen (z. B. 9a) angeben.';
+                    } elseif ($teacherNamesError !== null) {
+                        $errors[] = $teacherNamesError;
                     } else {
                         $cid = 'cls_' . substr(md5(mb_strtolower($className)), 0, 12);
-                        $stmt = $db->prepare(
-                            "INSERT INTO `stavo_classes` (`id`, `class_name`, `grade_label`, `teacher_1`, `teacher_2`, `notes`, `sort_order`)
-                             VALUES (:id, :cname, :glabel, :t1, :t2, :notes, 0)
-                             ON DUPLICATE KEY UPDATE
-                               `grade_label` = VALUES(`grade_label`),
-                               `teacher_1` = VALUES(`teacher_1`),
-                               `teacher_2` = VALUES(`teacher_2`),
-                               `notes` = VALUES(`notes`)"
-                        );
-                        $stmt->execute([
-                            ':id' => $cid,
-                            ':cname' => $className,
-                            ':glabel' => $gradeLbl !== '' ? $gradeLbl : (preg_replace('/[^0-9]/', '', $className) ?? ''),
-                            ':t1' => $t1,
-                            ':t2' => $t2,
-                            ':notes' => $cNotes,
-                        ]);
-                        stavoWriteAuditLog($db, $currentUser, 'class.save', 'class', $cid, $className . ' (' . $t1 . ' / ' . $t2 . ')');
+                        $db->beginTransaction();
+                        try {
+                            $stmt = $db->prepare(
+                                "INSERT INTO `stavo_classes` (`id`, `class_name`, `grade_label`, `teacher_1`, `teacher_2`, `notes`, `sort_order`)
+                                 VALUES (:id, :cname, :glabel, :t1, :t2, :notes, 0)
+                                 ON DUPLICATE KEY UPDATE
+                                   `grade_label` = VALUES(`grade_label`),
+                                   `teacher_1` = VALUES(`teacher_1`),
+                                   `teacher_2` = VALUES(`teacher_2`),
+                                   `notes` = VALUES(`notes`)"
+                            );
+                            $stmt->execute([
+                                ':id' => $cid,
+                                ':cname' => $className,
+                                ':glabel' => $gradeLbl !== '' ? $gradeLbl : (preg_replace('/[^0-9]/', '', $className) ?? ''),
+                                ':t1' => $teacherNames[0] ?? '',
+                                ':t2' => $teacherNames[1] ?? '',
+                                ':notes' => $cNotes,
+                            ]);
+                            $db->prepare("DELETE FROM `stavo_class_teachers` WHERE `class_id` = :class_id")
+                                ->execute([':class_id' => $cid]);
+                            $teacherStmt = $db->prepare(
+                                "INSERT INTO `stavo_class_teachers` (`class_id`, `teacher_name`, `sort_order`)
+                                 VALUES (:class_id, :teacher_name, :sort_order)"
+                            );
+                            foreach ($teacherNames as $sortOrder => $teacherName) {
+                                $teacherStmt->execute([
+                                    ':class_id' => $cid,
+                                    ':teacher_name' => $teacherName,
+                                    ':sort_order' => $sortOrder,
+                                ]);
+                            }
+                            stavoWriteAuditLog(
+                                $db,
+                                $currentUser,
+                                'class.save',
+                                'class',
+                                $cid,
+                                $className . ' (' . implode(', ', $teacherNames) . ')'
+                            );
+                            $db->commit();
+                        } catch (Throwable $e) {
+                            if ($db->inTransaction()) {
+                                $db->rollBack();
+                            }
+                            throw $e;
+                        }
                         $notices[] = 'Klasse "' . $className . '" mit zuständigen Lehrkräften gespeichert.';
                     }
                 }
@@ -495,8 +593,18 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!isValidId($cid)) {
                     $errors[] = 'Ungültige Klassen-ID.';
                 } else {
-                    $db->prepare("DELETE FROM `stavo_classes` WHERE `id` = :id")->execute([':id' => $cid]);
-                    stavoWriteAuditLog($db, $currentUser, 'class.delete', 'class', $cid, 'Klasse entfernt');
+                    $db->beginTransaction();
+                    try {
+                        $db->prepare("DELETE FROM `stavo_class_teachers` WHERE `class_id` = :id")->execute([':id' => $cid]);
+                        $db->prepare("DELETE FROM `stavo_classes` WHERE `id` = :id")->execute([':id' => $cid]);
+                        stavoWriteAuditLog($db, $currentUser, 'class.delete', 'class', $cid, 'Klasse entfernt');
+                        $db->commit();
+                    } catch (Throwable $e) {
+                        if ($db->inTransaction()) {
+                            $db->rollBack();
+                        }
+                        throw $e;
+                    }
                     $notices[] = 'Klasse entfernt.';
                 }
             } elseif ($action === 'add_student') {
@@ -569,6 +677,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!isValidId($sid)) {
                     $errors[] = 'Ungültige Schüler-ID.';
                 } else {
+                    $db->prepare("DELETE FROM `stavo_student_grades` WHERE `student_id` = :id")->execute([':id' => $sid]);
                     $db->prepare("DELETE FROM `stavo_parent_students` WHERE `student_id` = :id")->execute([':id' => $sid]);
                     $db->prepare("DELETE FROM `stavo_students` WHERE `id` = :id")->execute([':id' => $sid]);
                     stavoWriteAuditLog($db, $currentUser, 'student.delete', 'student', $sid, 'Schülerprofil entfernt');
@@ -926,7 +1035,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $newUser = strtolower(trim((string) ($_POST['new_username'] ?? '')));
                     $newPass = (string) ($_POST['new_password'] ?? '');
-                    $allowedRoles = ['admin', 'editor', 'teacher', 'student', 'parent'];
+                    $allowedRoles = ['admin', 'editor', 'teacher', 'student', 'parent', 'custom'];
                     $newRole = in_array($_POST['new_role'] ?? '', $allowedRoles, true) ? (string) $_POST['new_role'] : 'editor';
                     if (!preg_match('/^[a-z0-9_.-]{2,64}$/', $newUser) || strlen($newPass) < 8) {
                         $errors[] = 'Gültigen Benutzernamen (2–64 Zeichen: a-z, 0-9, _, ., -) und Passwort mit mindestens 8 Zeichen angeben.';
@@ -1006,6 +1115,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             'stavo_break_duty',
                             'stavo_classbook_entries',
                             'stavo_classes',
+                            'stavo_class_teachers',
                             'stavo_event_registrations',
                             'stavo_events',
                             'stavo_emergency_incidents',
@@ -1015,6 +1125,8 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             'stavo_group_permissions',
                             'stavo_group_workspace_items',
                             'stavo_homework',
+                            'stavo_assessments',
+                            'stavo_student_grades',
                             'stavo_homework_submissions',
                             'stavo_homework_reviews',
                             'stavo_attendance',
@@ -1084,7 +1196,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             ->execute([':current_user_id' => $currentUserId]);
                         $db->exec("DELETE FROM `stavo_user_permissions`");
                         $db->exec("DELETE FROM `stavo_role_permissions` WHERE `role` NOT IN ('admin', 'editor', 'teacher', 'student', 'parent')");
-                        $db->exec("DELETE FROM `stavo_meta` WHERE `meta_key` NOT IN ('schema_version', 'app_version')");
+                        $db->exec("DELETE FROM `stavo_meta` WHERE `meta_key` NOT IN ('schema_version', 'app_version', 'emergency_lockdown')");
                         $db->prepare("UPDATE `stavo_users` SET `role` = 'admin', `active` = 1 WHERE `id` = :id")
                             ->execute([':id' => $currentUserId]);
                         $db->prepare(
@@ -1187,6 +1299,14 @@ $duties = $canManageTimetable
 $classes = $canViewStudents
     ? $db->query("SELECT * FROM `stavo_classes` ORDER BY `sort_order` ASC, `class_name` ASC")->fetchAll()
     : [];
+$classTeachers = [];
+if ($canViewStudents) {
+    foreach ($db->query(
+        "SELECT `class_id`, `teacher_name` FROM `stavo_class_teachers` ORDER BY `class_id`, `sort_order`, `teacher_name`"
+    )->fetchAll() as $teacherRow) {
+        $classTeachers[(string) $teacherRow['class_id']][] = (string) $teacherRow['teacher_name'];
+    }
+}
 $students = $canViewStudents
     ? $db->query("SELECT * FROM `stavo_students` ORDER BY `class_label` ASC, `last_name` ASC, `first_name` ASC, `display_name` ASC")->fetchAll()
     : [];
@@ -1824,7 +1944,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     <?php elseif ($activeTab === 'students'): ?>
       <div class="grid-2">
         <div class="surface">
-          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">1. Klasse anlegen (mit 2 zuständigen Lehrkräften)</h2>
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">1. Klasse anlegen</h2>
           <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="students">
@@ -1840,15 +1960,9 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 <input id="grade_label" name="grade_label" type="text" placeholder="z. B. 9">
               </div>
             </div>
-            <div class="grid-2">
-              <div class="field">
-                <label for="teacher_1">1. zuständige Lehrkraft</label>
-                <input id="teacher_1" name="teacher_1" type="text" placeholder="z. B. Frau Schneider">
-              </div>
-              <div class="field">
-                <label for="teacher_2">2. zuständige Lehrkraft</label>
-                <input id="teacher_2" name="teacher_2" type="text" placeholder="z. B. Herr Becker">
-              </div>
+            <div class="field">
+              <label for="teacher_names">Zuständige Lehrkräfte (eine pro Zeile, bis zu 50)</label>
+              <textarea id="teacher_names" name="teacher_names" rows="4" placeholder="z. B. Frau Schneider&#10;Herr Becker&#10;Frau Yilmaz"></textarea>
             </div>
             <div class="field">
               <label for="class_notes">Hinweise zur Klasse (optional)</label>
@@ -1948,9 +2062,13 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 <div>
                   <span class="tag">Klasse <?= h((string) $cl['class_name']) ?></span>
                   <strong style="margin-left:6px;">
-                    <?= h((string) ($cl['teacher_1'] !== '' ? $cl['teacher_1'] : 'Lehrkraft 1 offen')) ?>
-                    &amp;
-                    <?= h((string) ($cl['teacher_2'] !== '' ? $cl['teacher_2'] : 'Lehrkraft 2 offen')) ?>
+                    <?php
+                    $teacherNames = $classTeachers[(string) $cl['id']] ?? array_values(array_filter([
+                        (string) $cl['teacher_1'],
+                        (string) $cl['teacher_2'],
+                    ], static fn(string $name): bool => $name !== ''));
+                    ?>
+                    <?= $teacherNames !== [] ? h(implode(' · ', $teacherNames)) : 'Noch keine Lehrkräfte zugeordnet.' ?>
                   </strong>
                   <?php if ((string) $cl['notes'] !== ''): ?>
                     <div style="font-size:0.84rem; color:var(--stavo-muted); margin-top:3px;"><?= h((string) $cl['notes']) ?></div>
@@ -2251,6 +2369,62 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       </div>
 
     <?php elseif ($activeTab === 'system'): ?>
+      <div class="surface" style="margin-bottom:18px; border:1px solid #e6b7c0;">
+        <h2 style="margin:0 0 8px; font-size:1.2rem; color:#8c1c23;">Notfallsperre der Website</h2>
+        <p style="margin:0 0 12px; color:var(--stavo-muted); font-size:0.92rem;">
+          Sperrt alle STAVO-Seiten für Nicht-Admins. Aktive Admins können sich anmelden und die Sperre hier aufheben. Das ist kein Notruf- oder Alarmierungssystem.
+        </p>
+        <p><strong>Status:</strong> <?= $emergencyLockdownEnabled ? 'Aktiv' : 'Nicht aktiv' ?></p>
+        <?php if ($isAdministrator): ?>
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
+            <input type="hidden" name="tab" value="system">
+            <input type="hidden" name="action" value="save_emergency_lockdown">
+            <div class="grid-2">
+              <div class="field">
+                <label for="lockdown_enabled">Sperrstatus</label>
+                <select id="lockdown_enabled" name="lockdown_enabled" required>
+                  <option value="1" <?= $emergencyLockdownEnabled ? 'selected' : '' ?>>Sperren – nur Admin</option>
+                  <option value="0" <?= !$emergencyLockdownEnabled ? 'selected' : '' ?>>Freigeben – regulärer Zugriff</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="lockdown_confirmation">Bestätigungstext</label>
+                <input id="lockdown_confirmation" name="lockdown_confirmation" required autocomplete="off" placeholder="STAVO SPERREN oder STAVO FREIGEBEN">
+                <small>Je nach Auswahl exakt „STAVO SPERREN“ oder „STAVO FREIGEBEN“ eingeben.</small>
+              </div>
+            </div>
+            <button class="btn btn-danger" type="submit">Sperrstatus ändern</button>
+          </form>
+        <?php else: ?>
+          <p style="margin:0; color:var(--stavo-muted);">Nur ein Konto mit der Rolle „admin“ darf diese Sperre ändern.</p>
+        <?php endif; ?>
+      </div>
+      <div class="surface" style="margin-bottom:18px;">
+        <h2 style="margin:0 0 8px; font-size:1.2rem; color:var(--stavo-plum);">Module und Funktionen</h2>
+        <p style="margin:0 0 14px; color:var(--stavo-muted); font-size:0.92rem;">
+          Deaktivierte Module sind auch bei direktem Aufruf ihrer Seiten gesperrt. Startseite und Systemverwaltung bleiben verfügbar.
+        </p>
+        <form method="post">
+          <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
+          <input type="hidden" name="tab" value="system">
+          <input type="hidden" name="action" value="save_modules">
+          <div class="grid-2">
+            <?php foreach (stavoModuleCatalog() as $moduleKey => $module): ?>
+              <div class="surface" style="margin:0; box-shadow:none;">
+                <div class="field" style="margin:0;">
+                  <label style="display:inline-flex; align-items:flex-start; gap:9px;">
+                    <input type="hidden" name="module_enabled[<?= h($moduleKey) ?>]" value="0">
+                    <input type="checkbox" name="module_enabled[<?= h($moduleKey) ?>]" value="1" <?= !empty($moduleSettings[$moduleKey]) ? 'checked' : '' ?>>
+                    <span><strong><?= h($module['label']) ?></strong><br><small><?= h($module['description']) ?></small></span>
+                  </label>
+                </div>
+              </div>
+            <?php endforeach; ?>
+          </div>
+          <button class="btn" style="margin-top:14px; background:var(--stavo-wine); color:#fff;" type="submit">Moduleinstellungen speichern</button>
+        </form>
+      </div>
       <div class="grid-2">
         <div class="surface">
           <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">App-Version &amp; Datenbank-Migration</h2>
@@ -2879,7 +3053,9 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                   <option value="teacher">Lehrkraft (Lehrer-Portal)</option>
                   <option value="student">Schüler*in (Schüler- &amp; Elternbereich)</option>
                   <option value="parent">Eltern (Schüler- &amp; Elternbereich)</option>
+                  <option value="custom">Eigene Personalrolle (Rechte über Gruppen)</option>
                 </select>
+                <small>Für z. B. Hausmeister: zuerst eine eigene Gruppe unter „Gruppen &amp; Zugriffsrechte“ anlegen, dann das Konto dort hinzufügen und nur passende Rechte vergeben.</small>
               </div>
               <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Account anlegen</button>
             </form>
@@ -2891,7 +3067,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <div class="user-row">
                 <div>
                   <strong><?= h((string) $u['username']) ?></strong>
-                  <span class="tag" style="margin-left:6px;"><?= h((string) $u['role']) ?></span>
+                  <span class="tag" style="margin-left:6px;"><?= h((string) $u['role'] === 'custom' ? 'Eigene Personalrolle' : (string) $u['role']) ?></span>
                   <div style="font-size:0.82rem; color:var(--stavo-muted);">
                     Status: <?= (int) $u['active'] === 1 ? 'Aktiv' : 'Deaktiviert' ?>
                   </div>

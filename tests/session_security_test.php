@@ -95,6 +95,20 @@ session_save_path(sys_get_temp_dir());
 $expiredSessionId = 'stavo' . bin2hex(random_bytes(8));
 session_id($expiredSessionId);
 session_start();
+$setupToken = stavoSetupCsrfToken();
+$_POST['csrf_token'] = $setupToken;
+expectSessionSecurity(stavoVerifySetupCsrfToken(), 'Gültiges Setup-CSRF-Token wurde abgelehnt.');
+$_POST['csrf_token'] = 'invalid-token';
+expectSessionSecurity(!stavoVerifySetupCsrfToken(), 'Ungültiges Setup-CSRF-Token wurde akzeptiert.');
+unset($_POST['csrf_token']);
+ob_start();
+renderStavoSetupPage([], '127.0.0.1', 'stavo', 'stavo', 'admin', true);
+$adminSetupMarkup = ob_get_clean();
+expectSessionSecurity(
+    str_contains($adminSetupMarkup, 'name="csrf_token"')
+    && !str_contains($adminSetupMarkup, 'name="db_pass"'),
+    'Admin-Ersteinrichtung muss CSRF-geschützt sein und darf kein DB-Passwort rendern.'
+);
 $_SESSION['stavo_db_user'] = 'admin';
 $_SESSION['stavo_auth_started_at'] = time() - 50000;
 $_SESSION['stavo_last_activity_at'] = time() - 50000;

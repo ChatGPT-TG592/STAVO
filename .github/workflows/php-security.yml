@@ -24,6 +24,10 @@ jobs:
         run: php tests/auth_security_test.php
       - name: Check encrypted backups
         run: php tests/backup_crypto_test.php
+      - name: Check theme text contrast
+        run: php tests/accessibility_theme_test.php
+      - name: Check runtime failure responses
+        run: php tests/runtime_reliability_test.php
       - name: Check CSP-compatible interactions
         run: node tests/security_ui_test.js
 

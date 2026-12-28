@@ -52,11 +52,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'hub_l
         $u = strtolower(trim((string) ($_POST['username'] ?? '')));
         $p = (string) ($_POST['password'] ?? '');
         if (!verifyDbCredentials($u, $p)) {
-            $errors[] = 'Benutzername oder Passwort ungültig.';
+            $errors[] = stavoConsumeRateLimitNotice()
+                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und versuche es erneut.'
+                : 'Benutzername oder Passwort ungültig.';
         } else {
             $rStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
             $rStmt->execute([':u' => $u]);
             $role = strtolower((string) ($rStmt->fetchColumn() ?? ''));
+            if (stavoUserRequiresMfa($db, $u)) {
+                stavoBeginMfaChallenge($u, 'hub');
+                header('Location: mfa.php');
+                exit;
+            }
             session_regenerate_id(true);
             $_SESSION['stavo_hub_user'] = $u;
             $_SESSION['stavo_hub_role'] = $role !== '' ? $role : 'student';

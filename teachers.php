@@ -238,7 +238,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
         $u = strtolower(trim((string) ($_POST['username'] ?? '')));
         $p = (string) ($_POST['password'] ?? '');
         if (!verifyDbCredentials($u, $p)) {
-            $errors[] = 'Benutzername oder Passwort ungültig.';
+            $errors[] = stavoConsumeRateLimitNotice()
+                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und versuche es erneut.'
+                : 'Benutzername oder Passwort ungültig.';
         } else {
             $rStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
             $rStmt->execute([':u' => $u]);
@@ -246,6 +248,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
             if ($role === '' || !stavoHasPermission($db, $u, 'teacher.portal.view')) {
                 $errors[] = 'Dieser Account hat keinen Zugang zum Lehrer-Portal.';
             } else {
+                if (stavoUserRequiresMfa($db, $u)) {
+                    stavoBeginMfaChallenge($u, 'teacher');
+                    header('Location: mfa.php');
+                    exit;
+                }
                 session_regenerate_id(true);
                 $_SESSION['stavo_teacher_user'] = $u;
                 $_SESSION['stavo_teacher_role'] = $role;

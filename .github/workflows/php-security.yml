@@ -20,6 +20,10 @@ jobs:
         run: find . -type f -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l
       - name: Check session hardening
         run: php tests/session_security_test.php
+      - name: Check MFA and rate-limit primitives
+        run: php tests/auth_security_test.php
+      - name: Check encrypted backups
+        run: php tests/backup_crypto_test.php
       - name: Check CSP-compatible interactions
         run: node tests/security_ui_test.js
 

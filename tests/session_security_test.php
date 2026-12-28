@@ -68,6 +68,29 @@ if ($originalProxyTrust === false) {
 }
 unset($_SERVER['HTTP_X_FORWARDED_PROTO']);
 
+$httpsScript = 'require ' . var_export(dirname(__DIR__) . '/db_config.php', true)
+    . '; $_SERVER["HTTPS"] = "off"; $_SERVER["SERVER_PORT"] = "80"; stavoStartSession(); echo "HTTPS gate failed";';
+putenv('STAVO_REQUIRE_HTTPS=1');
+$httpsProcess = proc_open(
+    [PHP_BINARY, '-r', $httpsScript],
+    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+    $httpsPipes
+);
+putenv('STAVO_REQUIRE_HTTPS');
+if (!is_resource($httpsProcess)) {
+    throw new RuntimeException('HTTPS-Gate-Testprozess konnte nicht gestartet werden.');
+}
+fclose($httpsPipes[0]);
+$httpsOutput = stream_get_contents($httpsPipes[1]);
+$httpsError = stream_get_contents($httpsPipes[2]);
+fclose($httpsPipes[1]);
+fclose($httpsPipes[2]);
+$httpsExitCode = proc_close($httpsProcess);
+expectSessionSecurity(
+    $httpsExitCode === 0 && $httpsOutput === 'STAVO ist für diese Installation auf HTTPS beschränkt.',
+    'STAVO_REQUIRE_HTTPS muss eine unverschlüsselte Anfrage vor dem Sessionstart ablehnen: ' . $httpsError
+);
+
 session_save_path(sys_get_temp_dir());
 $expiredSessionId = 'stavo' . bin2hex(random_bytes(8));
 session_id($expiredSessionId);

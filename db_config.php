@@ -4,8 +4,11 @@ declare(strict_types=1);
 const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
-const STAVO_LATEST_SCHEMA_VERSION = 25;
+const STAVO_LATEST_SCHEMA_VERSION = 27;
 const STAVO_APP_VERSION = '5.2.0';
+
+require_once __DIR__ . '/auth_security.php';
+require_once __DIR__ . '/backup_crypto.php';
 
 function stavoModuleCatalog(): array
 {
@@ -212,6 +215,13 @@ function stavoEmergencyLockdownAllowsRequest(PDO $db): bool
 
     $file = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
     if ($file !== 'admin.php') {
+        if (
+            $file === 'mfa.php'
+            && ($_SESSION['stavo_mfa_pending_context'] ?? null) === 'admin'
+            && !empty($_SESSION['stavo_mfa_pending_user'])
+        ) {
+            return true;
+        }
         return false;
     }
 
@@ -333,6 +343,11 @@ function stavoSchoolRegionOptions(): array
 function stavoStartSession(): void
 {
     stavoSendSecurityHeaders();
+    if (getenv('STAVO_REQUIRE_HTTPS') === '1' && !stavoRequestIsHttps()) {
+        http_response_code(400);
+        header('Cache-Control: no-store');
+        exit('STAVO ist für diese Installation auf HTTPS beschränkt.');
+    }
     if (session_status() !== PHP_SESSION_ACTIVE) {
         ini_set('session.use_strict_mode', '1');
         ini_set('session.use_only_cookies', '1');
@@ -384,7 +399,8 @@ function stavoStartSession(): void
                 $_SESSION['stavo_hub_role'],
                 $_SESSION['stavo_sp_role'],
                 $_SESSION['stavo_auth_started_at'],
-                $_SESSION['stavo_last_activity_at']
+                $_SESSION['stavo_last_activity_at'],
+                $_SESSION['stavo_mfa_authenticated_users']
             );
             session_regenerate_id(true);
         } elseif (basename((string) ($_SERVER['PHP_SELF'] ?? '')) !== 'api_sync.php') {
@@ -552,6 +568,7 @@ function stavoDb(): PDO
     }
 
     $pdo = stavoCreatePdo($cfg, true);
+    stavoEnforceMfaSession($pdo);
     return $pdo;
 }
 
@@ -2337,6 +2354,36 @@ function runStavoMigrations(PDO $db): void
         $current = 25;
     }
 
+    if ($current < 26) {
+        if (!stavoHasColumn($db, 'stavo_users', 'mfa_secret_enc')) {
+            $db->exec("ALTER TABLE `stavo_users` ADD COLUMN `mfa_secret_enc` VARCHAR(255) DEFAULT NULL AFTER `password_hash`");
+        }
+        if (!stavoHasColumn($db, 'stavo_users', 'mfa_recovery_hashes')) {
+            $db->exec("ALTER TABLE `stavo_users` ADD COLUMN `mfa_recovery_hashes` LONGTEXT DEFAULT NULL AFTER `mfa_secret_enc`");
+        }
+        if (!stavoHasColumn($db, 'stavo_users', 'mfa_last_counter')) {
+            $db->exec("ALTER TABLE `stavo_users` ADD COLUMN `mfa_last_counter` BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER `mfa_recovery_hashes`");
+        }
+        stavoSetSchemaVersion($db, 26);
+        $current = 26;
+    }
+
+    if ($current < 27) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_auth_attempts` (
+              `scope_hash` CHAR(64) NOT NULL,
+              `failed_attempts` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+              `window_started_at` DATETIME NOT NULL,
+              `blocked_until` DATETIME DEFAULT NULL,
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`scope_hash`),
+              KEY `idx_auth_attempts_updated` (`updated_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        stavoSetSchemaVersion($db, 27);
+        $current = 27;
+    }
+
     stavoSyncAppVersion($db, STAVO_APP_VERSION);
 }
 
@@ -2835,9 +2882,10 @@ function ensureStavoConfiguredOrRenderSetup(): bool
 
                 if (empty($setupErrors)) {
                     if (session_status() === PHP_SESSION_ACTIVE) {
-                        session_regenerate_id(true);
-                        $_SESSION['stavo_db_user'] = $adminUser !== '' ? $adminUser : 'admin';
-                        stavoMarkAuthenticatedSession();
+                        $setupAdmin = $adminUser !== '' ? $adminUser : (string) ($_SESSION['stavo_db_user'] ?? '');
+                        stavoBeginMfaChallenge($setupAdmin, 'admin');
+                        header('Location: mfa.php');
+                        exit;
                     }
                     $target = (basename((string) ($_SERVER['PHP_SELF'] ?? '')) === 'admin.php') ? 'admin.php' : 'index.php';
                     header('Location: ' . $target);
@@ -3080,24 +3128,33 @@ function verifyDbCredentials(string $username, string $password): bool
         return false;
     }
 
-    $stmt = stavoDb()->prepare(
+    $db = stavoDb();
+    if (stavoLoginIsRateLimited($db, $user)) {
+        return false;
+    }
+    $stmt = $db->prepare(
         "SELECT `password_hash`, `active` FROM `stavo_users` WHERE LOWER(`username`) = :u LIMIT 1"
     );
     $stmt->execute([':u' => $user]);
     $row = $stmt->fetch();
     if (!$row || (int) ($row['active'] ?? 0) !== 1) {
+        stavoRecordFailedLogin($db, $user, false);
+        stavoLoginIsRateLimited($db, $user);
         return false;
     }
     $passwordHash = (string) $row['password_hash'];
     if (!password_verify($password, $passwordHash)) {
+        stavoRecordFailedLogin($db, $user);
+        stavoLoginIsRateLimited($db, $user);
         return false;
     }
+    stavoClearLoginFailures($db, $user);
     if (password_needs_rehash($passwordHash, PASSWORD_DEFAULT)) {
         $newHash = password_hash($password, PASSWORD_DEFAULT);
         if (!is_string($newHash)) {
             throw new RuntimeException('Das Passwort konnte nicht mit dem aktuellen Verfahren aktualisiert werden.');
         }
-        $rehashStmt = stavoDb()->prepare(
+        $rehashStmt = $db->prepare(
             "UPDATE `stavo_users` SET `password_hash` = :new_hash
              WHERE LOWER(`username`) = :u AND `password_hash` = :old_hash AND `active` = 1"
         );

@@ -1,0 +1,364 @@
+<?php
+declare(strict_types=1);
+
+function stavoAppEncryptionKey(): string
+{
+    $encoded = getenv('STAVO_APP_KEY');
+    $key = is_string($encoded) ? base64_decode($encoded, true) : false;
+    if (!is_string($key) || strlen($key) !== 32) {
+        throw new RuntimeException('STAVO_APP_KEY fehlt oder ist ungültig. Erwartet wird Base64 aus genau 32 Zufallsbytes.');
+    }
+    return hash_hkdf('sha256', $key, 32, 'STAVO-MFA-encryption-v1');
+}
+
+function stavoEncryptMfaSecret(string $secret): string
+{
+    $nonce = random_bytes(12);
+    $tag = '';
+    $ciphertext = openssl_encrypt(
+        $secret,
+        'aes-256-gcm',
+        stavoAppEncryptionKey(),
+        OPENSSL_RAW_DATA,
+        $nonce,
+        $tag,
+        'STAVO-MFA-v1',
+        16
+    );
+    if (!is_string($ciphertext) || strlen($tag) !== 16) {
+        throw new RuntimeException('Der MFA-Schlüssel konnte nicht verschlüsselt werden.');
+    }
+    return 'v1:' . base64_encode($nonce . $tag . $ciphertext);
+}
+
+function stavoDecryptMfaSecret(string $encrypted): ?string
+{
+    if (!str_starts_with($encrypted, 'v1:')) {
+        return null;
+    }
+    $payload = base64_decode(substr($encrypted, 3), true);
+    if (!is_string($payload) || strlen($payload) < 29) {
+        return null;
+    }
+    $plaintext = openssl_decrypt(
+        substr($payload, 28),
+        'aes-256-gcm',
+        stavoAppEncryptionKey(),
+        OPENSSL_RAW_DATA,
+        substr($payload, 0, 12),
+        substr($payload, 12, 16),
+        'STAVO-MFA-v1'
+    );
+    return is_string($plaintext) ? $plaintext : null;
+}
+
+function stavoBase32Encode(string $data): string
+{
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $bits = '';
+    foreach (str_split($data) as $byte) {
+        $bits .= str_pad(decbin(ord($byte)), 8, '0', STR_PAD_LEFT);
+    }
+    $encoded = '';
+    foreach (str_split($bits, 5) as $chunk) {
+        $encoded .= $alphabet[bindec(str_pad($chunk, 5, '0'))];
+    }
+    return $encoded;
+}
+
+function stavoBase32Decode(string $encoded): ?string
+{
+    $value = strtoupper(preg_replace('/[\s=-]+/', '', $encoded) ?? '');
+    if ($value === '' || preg_match('/^[A-Z2-7]+$/', $value) !== 1) {
+        return null;
+    }
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $bits = '';
+    foreach (str_split($value) as $character) {
+        $position = strpos($alphabet, $character);
+        if (!is_int($position)) {
+            return null;
+        }
+        $bits .= str_pad(decbin($position), 5, '0', STR_PAD_LEFT);
+    }
+    $bytes = '';
+    foreach (str_split($bits, 8) as $chunk) {
+        if (strlen($chunk) === 8) {
+            $bytes .= chr(bindec($chunk));
+        }
+    }
+    return $bytes !== '' ? $bytes : null;
+}
+
+function stavoTotpMatchedCounter(string $base32Secret, string $code, ?int $timestamp = null): ?int
+{
+    if (preg_match('/^\d{6}$/', $code) !== 1) {
+        return null;
+    }
+    $secret = stavoBase32Decode($base32Secret);
+    if (!is_string($secret)) {
+        return null;
+    }
+    $counter = intdiv($timestamp ?? time(), 30);
+    for ($offset = -1; $offset <= 1; $offset++) {
+        $candidate = $counter + $offset;
+        if ($candidate < 0) {
+            continue;
+        }
+        $counterBytes = pack('N2', intdiv($candidate, 4294967296), $candidate % 4294967296);
+        $hash = hash_hmac('sha1', $counterBytes, $secret, true);
+        $offsetByte = ord($hash[strlen($hash) - 1]) & 0x0f;
+        $binaryCode = (
+            ((ord($hash[$offsetByte]) & 0x7f) << 24)
+            | ((ord($hash[$offsetByte + 1]) & 0xff) << 16)
+            | ((ord($hash[$offsetByte + 2]) & 0xff) << 8)
+            | (ord($hash[$offsetByte + 3]) & 0xff)
+        ) % 1000000;
+        if (hash_equals(str_pad((string) $binaryCode, 6, '0', STR_PAD_LEFT), $code)) {
+            return $candidate;
+        }
+    }
+    return null;
+}
+
+function stavoGenerateRecoveryCodes(): array
+{
+    $codes = [];
+    $hashes = [];
+    for ($index = 0; $index < 10; $index++) {
+        $raw = strtoupper(bin2hex(random_bytes(6)));
+        $code = substr($raw, 0, 4) . '-' . substr($raw, 4, 4) . '-' . substr($raw, 8, 4);
+        $hash = password_hash($code, PASSWORD_DEFAULT);
+        if (!is_string($hash)) {
+            throw new RuntimeException('Ein MFA-Wiederherstellungscode konnte nicht sicher gespeichert werden.');
+        }
+        $codes[] = $code;
+        $hashes[] = $hash;
+    }
+    return ['codes' => $codes, 'hashes' => $hashes];
+}
+
+function stavoMfaCsrfToken(): string
+{
+    if (!is_string($_SESSION['stavo_mfa_csrf'] ?? null)) {
+        $_SESSION['stavo_mfa_csrf'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['stavo_mfa_csrf'];
+}
+
+function stavoMfaVerifyCsrf(): bool
+{
+    $expected = $_SESSION['stavo_mfa_csrf'] ?? null;
+    $provided = $_POST['csrf_token'] ?? null;
+    return is_string($expected) && is_string($provided) && hash_equals($expected, $provided);
+}
+
+function stavoBeginMfaChallenge(string $username, string $context): void
+{
+    if (!in_array($context, ['admin', 'teacher', 'hub', 'student_parent'], true)) {
+        throw new InvalidArgumentException('Ungültiger MFA-Anmeldekontext.');
+    }
+    session_regenerate_id(true);
+    $_SESSION['stavo_mfa_pending_user'] = strtolower(trim($username));
+    $_SESSION['stavo_mfa_pending_context'] = $context;
+    $_SESSION['stavo_mfa_pending_started_at'] = time();
+    unset($_SESSION['stavo_mfa_pending_secret'], $_SESSION['stavo_mfa_recovery_codes']);
+    $_SESSION['stavo_mfa_csrf'] = bin2hex(random_bytes(32));
+}
+
+function stavoUserRequiresMfa(PDO $db, string $username): bool
+{
+    $stmt = $db->prepare(
+        "SELECT `role` FROM `stavo_users`
+         WHERE LOWER(`username`) = :username AND `active` = 1 LIMIT 1"
+    );
+    $stmt->execute([':username' => strtolower(trim($username))]);
+    $role = strtolower((string) ($stmt->fetchColumn() ?? ''));
+    return $role !== '' && !in_array($role, ['student', 'parent'], true);
+}
+
+function stavoEnforceMfaSession(PDO $db): void
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        return;
+    }
+    $tableStmt = $db->prepare(
+        "SELECT 1 FROM information_schema.tables
+         WHERE table_schema = DATABASE() AND table_name = 'stavo_users' LIMIT 1"
+    );
+    $tableStmt->execute();
+    if (!$tableStmt->fetchColumn()) {
+        return;
+    }
+    $contexts = [
+        'stavo_db_user' => null,
+        'stavo_teacher_user' => 'stavo_teacher_role',
+        'stavo_hub_user' => 'stavo_hub_role',
+        'stavo_sp_user' => 'stavo_sp_role',
+    ];
+    $verifiedUsers = is_array($_SESSION['stavo_mfa_authenticated_users'] ?? null)
+        ? $_SESSION['stavo_mfa_authenticated_users']
+        : [];
+    $changed = false;
+    foreach ($contexts as $userKey => $roleKey) {
+        $username = $_SESSION[$userKey] ?? null;
+        if (!is_string($username) || $username === '' || !stavoUserRequiresMfa($db, $username)) {
+            continue;
+        }
+        if (empty($verifiedUsers[strtolower($username)])) {
+            unset($_SESSION[$userKey]);
+            if ($roleKey !== null) {
+                unset($_SESSION[$roleKey]);
+            }
+            $changed = true;
+        }
+    }
+    if ($changed) {
+        $_SESSION['stavo_mfa_reauth_required'] = true;
+        session_regenerate_id(true);
+    }
+}
+
+function stavoAuthAttemptScopes(PDO $db, string $username): array
+{
+    $stmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'auth_rate_limit_salt' LIMIT 1");
+    $stmt->execute();
+    $salt = $stmt->fetchColumn();
+    if (!is_string($salt) || strlen($salt) < 32) {
+        $candidate = bin2hex(random_bytes(32));
+        $saveStmt = $db->prepare(
+            "INSERT IGNORE INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('auth_rate_limit_salt', :salt)"
+        );
+        $saveStmt->execute([':salt' => $candidate]);
+        $stmt->execute();
+        $salt = $stmt->fetchColumn();
+    }
+    if (!is_string($salt) || strlen($salt) < 32) {
+        throw new RuntimeException('Der Anmeldeschutz konnte nicht initialisiert werden.');
+    }
+
+    $address = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    if (getenv('STAVO_TRUST_PROXY_HEADERS') === '1') {
+        $forwarded = trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''), 2)[0]);
+        if (filter_var($forwarded, FILTER_VALIDATE_IP) !== false) {
+            $address = $forwarded;
+        }
+    }
+    $address = filter_var($address, FILTER_VALIDATE_IP) !== false ? $address : 'unknown';
+    $data = ['account:' . strtolower(trim($username)), 'address:' . $address];
+    return array_values(array_unique(array_map(
+        static fn(string $scope): string => hash_hmac('sha256', $scope, $salt),
+        $data
+    )));
+}
+
+function stavoLoginIsRateLimited(PDO $db, string $username): bool
+{
+    $db->exec("DELETE FROM `stavo_auth_attempts` WHERE `updated_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 2 DAY)");
+    $scopes = stavoAuthAttemptScopes($db, $username);
+    $placeholders = implode(',', array_fill(0, count($scopes), '?'));
+    $stmt = $db->prepare(
+        "SELECT 1 FROM `stavo_auth_attempts`
+         WHERE `scope_hash` IN ({$placeholders}) AND `blocked_until` > CURRENT_TIMESTAMP LIMIT 1"
+    );
+    $stmt->execute($scopes);
+    $blocked = (bool) $stmt->fetchColumn();
+    if ($blocked) {
+        $_SESSION['stavo_login_rate_limited'] = true;
+    }
+    return $blocked;
+}
+
+function stavoRecordFailedLogin(PDO $db, string $username, bool $includeAccount = true): void
+{
+    $stmt = $db->prepare(
+        "INSERT INTO `stavo_auth_attempts` (`scope_hash`, `failed_attempts`, `window_started_at`)
+         VALUES (:scope, 1, CURRENT_TIMESTAMP)
+         ON DUPLICATE KEY UPDATE
+          `blocked_until` = CASE
+            WHEN `window_started_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE) THEN NULL
+            WHEN `failed_attempts` >= 4 THEN DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE)
+            ELSE `blocked_until`
+          END,
+          `failed_attempts` = CASE
+            WHEN `window_started_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE) THEN 1
+            ELSE `failed_attempts` + 1
+          END,
+          `window_started_at` = CASE
+            WHEN `window_started_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE) THEN CURRENT_TIMESTAMP
+            ELSE `window_started_at`
+          END"
+    );
+    $scopes = stavoAuthAttemptScopes($db, $username);
+    if (!$includeAccount) {
+        $scopes = array_slice($scopes, 1);
+    }
+    foreach ($scopes as $scope) {
+        $stmt->execute([':scope' => $scope]);
+    }
+}
+
+function stavoClearLoginFailures(PDO $db, string $username): void
+{
+    $stmt = $db->prepare("DELETE FROM `stavo_auth_attempts` WHERE `scope_hash` = :scope");
+    $scopes = stavoAuthAttemptScopes($db, $username);
+    $stmt->execute([':scope' => $scopes[0]]);
+}
+
+function stavoConsumeRateLimitNotice(): bool
+{
+    $blocked = !empty($_SESSION['stavo_login_rate_limited']);
+    unset($_SESSION['stavo_login_rate_limited']);
+    return $blocked;
+}
+
+function stavoCompleteMfaLogin(PDO $db, string $username, string $context): void
+{
+    $stmt = $db->prepare(
+        "SELECT `role` FROM `stavo_users`
+         WHERE LOWER(`username`) = :username AND `active` = 1 LIMIT 1"
+    );
+    $stmt->execute([':username' => strtolower($username)]);
+    $role = strtolower((string) ($stmt->fetchColumn() ?? ''));
+    if ($role === '' || !in_array($context, ['admin', 'teacher', 'hub', 'student_parent'], true)) {
+        throw new RuntimeException('Das Konto ist nicht mehr aktiv oder die MFA-Anmeldung ist ungültig.');
+    }
+
+    session_regenerate_id(true);
+    if ($context === 'admin') {
+        $_SESSION['stavo_db_user'] = $username;
+    } elseif ($context === 'teacher') {
+        $_SESSION['stavo_teacher_user'] = $username;
+        $_SESSION['stavo_teacher_role'] = $role;
+    } elseif ($context === 'hub') {
+        $_SESSION['stavo_hub_user'] = $username;
+        $_SESSION['stavo_hub_role'] = $role;
+    } else {
+        $_SESSION['stavo_sp_user'] = $username;
+        $_SESSION['stavo_sp_role'] = $role;
+    }
+    if (!is_array($_SESSION['stavo_mfa_authenticated_users'] ?? null)) {
+        $_SESSION['stavo_mfa_authenticated_users'] = [];
+    }
+    $_SESSION['stavo_mfa_authenticated_users'][strtolower($username)] = true;
+    unset(
+        $_SESSION['stavo_mfa_pending_user'],
+        $_SESSION['stavo_mfa_pending_context'],
+        $_SESSION['stavo_mfa_pending_started_at'],
+        $_SESSION['stavo_mfa_pending_secret'],
+        $_SESSION['stavo_mfa_csrf'],
+        $_SESSION['stavo_mfa_enrolled_user'],
+        $_SESSION['stavo_mfa_recovery_codes']
+    );
+    stavoMarkAuthenticatedSession();
+    stavoClearLoginFailures($db, strtolower($username));
+    stavoWriteAuditLog($db, $username, 'auth.mfa_login', 'session', $username, 'MFA erfolgreich');
+    $destination = [
+        'admin' => 'admin.php',
+        'teacher' => 'teachers.php',
+        'hub' => 'stavo_hub.php',
+        'student_parent' => 'student_parent.php',
+    ][$context];
+    header('Location: ' . $destination);
+    exit;
+}

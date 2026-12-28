@@ -120,8 +120,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
         $u = strtolower(trim((string) ($_POST['username'] ?? '')));
         $p = (string) ($_POST['password'] ?? '');
         if (!verifyDbCredentials($u, $p)) {
-            $errors[] = 'Benutzername oder Passwort ungültig (oder Account inaktiv).';
+            $errors[] = stavoConsumeRateLimitNotice()
+                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und versuche es erneut.'
+                : 'Benutzername oder Passwort ungültig (oder Account inaktiv).';
         } else {
+            if (stavoUserRequiresMfa($db, $u)) {
+                stavoBeginMfaChallenge($u, 'admin');
+                header('Location: mfa.php');
+                exit;
+            }
             session_regenerate_id(true);
             $_SESSION['stavo_db_user'] = $u;
             stavoMarkAuthenticatedSession();
@@ -223,7 +230,16 @@ if (
     } elseif (!$canManageSystem) {
         http_response_code(403);
         $errors[] = 'Keine Berechtigung für den JSON-Export (system.manage erforderlich).';
+    } elseif (
+        !is_string($_POST['backup_password'] ?? null)
+        || !is_string($_POST['backup_password_confirm'] ?? null)
+        || mb_strlen((string) $_POST['backup_password'], 'UTF-8') < 14
+        || !hash_equals((string) $_POST['backup_password'], (string) $_POST['backup_password_confirm'])
+    ) {
+        http_response_code(400);
+        $errors[] = 'Gib ein identisches, mindestens 14 Zeichen langes Backup-Passwort ein.';
     } else {
+        $backupPassword = (string) $_POST['backup_password'];
         $exportTables = [
             'meta' => "SELECT `meta_key`, `meta_value` FROM `stavo_meta`",
             'events' => "SELECT * FROM `stavo_events`",
@@ -275,12 +291,14 @@ if (
         foreach ($exportTables as $key => $sql) {
             $snapshot[$key] = $db->query($sql)->fetchAll();
         }
-        stavoWriteAuditLog($db, $currentUser, 'system.export_json', 'snapshot', '', 'JSON-Backup exportiert');
-        header('Content-Type: application/json; charset=utf-8');
+        $snapshotJson = json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $encryptedBackup = stavoEncryptBackup($snapshotJson, $backupPassword);
+        stavoWriteAuditLog($db, $currentUser, 'system.export_json', 'snapshot', '', 'Verschlüsseltes JSON-Backup exportiert');
+        header('Content-Type: application/vnd.stavo.encrypted-backup+json; charset=utf-8');
         header('Cache-Control: private, no-store, max-age=0');
         header('Pragma: no-cache');
-        header('Content-Disposition: attachment; filename="stavo-backup-' . date('Y-m-d-His') . '.json"');
-        echo json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+        header('Content-Disposition: attachment; filename="stavo-backup-' . date('Y-m-d-His') . '.stavo"');
+        echo $encryptedBackup;
         exit;
     }
 }
@@ -2527,13 +2545,21 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         <div class="surface">
           <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Backup &amp; Export</h2>
           <p style="color:var(--stavo-muted); font-size:0.92rem;">
-            Lade einen JSON-Snapshot der STAVO-Daten einschließlich Stundenzeiten, Wochenplan, Vertretungen, internen Lehrkraft-Abwesenheiten, Notfallplänen und Lageboard herunter.
+            Der Datenexport kann personenbezogene Schuldaten enthalten und wird verschlüsselt heruntergeladen. Verwende ein eigenes, mindestens 14 Zeichen langes Passwort und bewahre es getrennt von der Datei auf. Dies ist kein vollständiges Datenbank-Backup und ersetzt keinen Restore-Test.
           </p>
           <?php if ($canManageSystem): ?>
             <form method="post">
               <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
               <input type="hidden" name="action" value="export_json">
-              <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">JSON-Snapshot herunterladen</button>
+              <div class="field">
+                <label for="backup_password">Backup-Passwort</label>
+                <input id="backup_password" name="backup_password" type="password" minlength="14" autocomplete="new-password" required>
+              </div>
+              <div class="field">
+                <label for="backup_password_confirm">Backup-Passwort wiederholen</label>
+                <input id="backup_password_confirm" name="backup_password_confirm" type="password" minlength="14" autocomplete="new-password" required>
+              </div>
+              <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Verschlüsseltes Backup herunterladen</button>
             </form>
           <?php endif; ?>
           <?php if ($canManageTimetable): ?><a class="btn" style="border:1px solid var(--stavo-line); margin-top:8px;" href="plan_admin.php">Stunden- &amp; Vertretungsplan verwalten</a><?php endif; ?>

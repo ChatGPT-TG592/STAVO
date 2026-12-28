@@ -256,8 +256,10 @@ if (!$systemStarted && $isAdministrator) {
   <title>STAVO – Systemstart</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
-    .power-start-button { display:block; width:100%; min-height:84px; border:0; border-radius:16px; background:#b4232f; color:#fff; font-family:inherit; font-size:1.35rem; font-weight:700; cursor:pointer; animation:stavo-start-pulse 1.6s ease-in-out infinite; }
-    @keyframes stavo-start-pulse { 50% { box-shadow:0 0 0 12px rgba(180,35,47,.16); transform:scale(1.015); } }
+    .power-start-button { display:block; width:100%; min-height:68px; padding:12px 18px; border:1px solid #a91f30; border-radius:14px; background:linear-gradient(135deg,#c83242,#a91f30); color:#fff; font-family:inherit; font-size:clamp(1.05rem,3vw,1.22rem); font-weight:750; letter-spacing:.01em; cursor:pointer; box-shadow:0 7px 18px rgba(169,31,48,.22); animation:stavo-start-pulse 1.8s ease-in-out infinite; transition:filter .15s ease, box-shadow .15s ease; }
+    .power-start-button:hover { filter:brightness(.96); box-shadow:0 9px 22px rgba(169,31,48,.28); }
+    .power-start-button:focus-visible { outline:3px solid rgba(180,35,47,.35); outline-offset:3px; }
+    @keyframes stavo-start-pulse { 50% { box-shadow:0 7px 18px rgba(169,31,48,.22),0 0 0 9px rgba(180,35,47,.12); } }
     @media (prefers-reduced-motion: reduce) { .power-start-button { animation:none; } }
   </style>
 </head>
@@ -271,7 +273,7 @@ if (!$systemStarted && $isAdministrator) {
       <h2 style="margin:0 0 8px;font-size:1.05rem;color:var(--stavo-plum);">Ersteinrichtung: nächster Schritt</h2>
       <ol style="padding-left:22px;margin:0;color:var(--stavo-muted);">
         <li>Prüfe, dass Land, Region und Zeitzone bei der Ersteinrichtung richtig gewählt wurden.</li>
-        <li>Richte MFA ein und bewahre die einmaligen Wiederherstellungscodes sicher auf.</li>
+        <li>Wenn du MFA verwenden möchtest, richte sie freiwillig im Profil ein und bewahre die Wiederherstellungscodes sicher auf.</li>
         <li>Nach dem Start führt dich die verpflichtende, rollenbezogene STAVO-Einführung weiter. Danach kannst du Schulangaben, Konten, Gruppen, Module und Inhalte im Team-Studio konfigurieren.</li>
       </ol>
     </div>
@@ -1761,25 +1763,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       }
     }
     .field { margin-bottom: 13px; min-width: 0; }
-    .field label { display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 5px; }
-    .field input[type="text"],
-    .field input[type="password"],
-    .field input[type="number"],
-    .field input[type="date"],
-    .field input[type="time"],
-    .field input[type="color"],
-    .field select,
-    .field textarea {
-      width: 100%;
-      max-width: 100%;
-      padding: 9px 11px;
-      border: 1px solid #d5c7d0;
-      border-radius: 10px;
-      font-family: inherit;
-      font-size: 0.94rem;
-      background: #fff;
-    }
-    .field textarea { min-height: 82px; }
+    .field label { display: block; font-weight: 650; font-size: 0.9rem; margin-bottom: 6px; }
     .notice { padding: 12px 16px; border-radius: 12px; margin-top: 16px; font-weight: 600; overflow-wrap: anywhere; }
     .notice--ok { background: #eaf7ef; color: #165b33; border: 1px solid #b7e4c7; }
     .notice--err { background: #fdecec; color: #8c1c23; border: 1px solid #f5c2c7; }
@@ -1787,7 +1771,6 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     .cal-admin-cell { min-height: 76px; min-width: 0; border: 1px solid var(--stavo-line); border-radius: 10px; padding: 6px; background: #fff; font-size: 0.8rem; }
     .cal-admin-cell.has-ev { border-color: var(--stavo-wine); background: #fdf6fa; }
     .cal-chip { display: block; background: var(--stavo-wine); color: #fff; border-radius: 6px; padding: 2px 6px; margin-top: 3px; font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .btn-sm { padding: 6px 11px; font-size: 0.84rem; border-radius: 9px; }
     .btn-danger { background: #fff1f2; color: #9f1239; border-color: #fecdd3; }
     .user-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--stavo-line); border-radius: 12px; background: #fff; margin-bottom: 10px; min-width: 0; overflow-wrap: anywhere; }
     .picker-box {

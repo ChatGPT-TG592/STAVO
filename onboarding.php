@@ -84,6 +84,7 @@ $steps = [
         'intro' => 'In STAVO können personenbezogene und schulinterne Informationen verarbeitet werden. Greife nur auf Daten zu, die du für deine Aufgabe benötigst.',
         'items' => [
             'Nutze auf gemeinsam verwendeten Geräten keine gespeicherten Passwörter und melde dich nach der Arbeit ab.',
+            'MFA kannst du freiwillig im Profil aktivieren. Wenn du sie einschaltest, brauchst du den zweiten Faktor bei späteren Anmeldungen.',
             'Lade personenbezogene Daten nicht in private Cloud-Dienste oder unfreigegebene Apps herunter.',
             'Melde verdächtige Vorgänge, verlorene Geräte oder versehentliche Offenlegungen sofort nach dem schulischen Meldeweg.',
             'Die PWA kann eine Offline-Infoseite zeigen; persönliche STAVO-Daten werden dadurch nicht offline verfügbar.',
@@ -115,7 +116,7 @@ $roleSteps = match ($role) {
             'title' => 'Administration: Konten, Gruppen und Rechte',
             'intro' => 'Richte zuerst die verantwortlichen Personen ein und vergib nur die Rechte, die ihre jeweilige Aufgabe benötigt.',
             'items' => [
-                'Lege Teamkonten im Bereich „Konten“ an. Lehrkräfte und andere Staff-Konten müssen MFA einrichten; teile keine Passwörter oder Wiederherstellungscodes.',
+                'Lege Teamkonten im Bereich „Konten“ an. MFA kann jedes Konto freiwillig im Profil einrichten; teile weder Passwörter noch Wiederherstellungscodes.',
                 'Erstelle in „Gruppen & Zugriffsrechte“ passende Gruppen und eigene Personalrollen, zum Beispiel Sekretariat oder Hausmeister. Eine Rollenbezeichnung allein vergibt keine zusätzlichen Rechte.',
                 'Verknüpfe Elternkonten ausschließlich mit geprüften Schülerprofilen und kontrolliere individuelle Freigaben.',
             ],

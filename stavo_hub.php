@@ -556,17 +556,8 @@ $canManageSelectedGroup = $selectedGroupId !== ''
       background: var(--stavo-wine);
       color: #fff;
     }
-    .h-field { margin-bottom: 12px; }
-    .h-field label { display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 4px; }
-    .h-field input, .h-field select, .h-field textarea {
-      width: 100%;
-      padding: 9px 11px;
-      border: 1px solid #d5c7d0;
-      border-radius: 10px;
-      font-family: inherit;
-      font-size: 0.94rem;
-      background: #fff;
-    }
+    .h-field { min-width: 0; margin-bottom: 14px; }
+    .h-field label { display: block; color: var(--stavo-ink); font-weight: 650; font-size: 0.9rem; margin-bottom: 6px; }
     .hub-help { margin: 0 0 14px; color: var(--stavo-muted); font-size: .9rem; }
     .h-alert { padding: 12px 14px; border-radius: 12px; margin-top: 14px; font-weight: 600; }
     .h-alert--ok { background: #eaf7ef; color: #165b33; border: 1px solid #b7e4c7; }

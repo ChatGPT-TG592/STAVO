@@ -118,7 +118,7 @@ foreach ($authKeys as $key) {
   <section id="kontosicherheit" class="surface handbook-section">
     <h2>5. Konto und Datenschutz</h2>
     <ul>
-      <li>Verwende ein einzigartiges, langes Passwort. Staff-Konten müssen zusätzlich TOTP-MFA verwenden; Wiederherstellungscodes sind geheim aufzubewahren und jeweils nur einmal gültig.</li>
+      <li>Verwende ein einzigartiges, langes Passwort. MFA ist freiwillig; wenn du sie aktivierst, bewahre die Wiederherstellungscodes geheim auf und verwende jeden Code nur einmal.</li>
       <li>Ändere dein Passwort über die Profilfunktion, wenn sie für dein Konto verfügbar ist. Wenn du es vergessen hast, wende dich an die schulische Administration.</li>
       <li>Teile keine Anmeldedaten, MFA-Codes oder Wiederherstellungscodes. Administration darf dich nicht auffordern, einen Einmalcode weiterzugeben.</li>
       <li>Öffne und ändere nur die Informationen, die du für deine Aufgabe benötigst. Exportiere oder fotografiere Schuldaten nicht ohne schulische Freigabe.</li>
@@ -166,7 +166,7 @@ foreach ($authKeys as $key) {
     <ol>
       <li><strong>Server sicher starten.</strong> Für Docker Compose im Repository <code>sh scripts/start-stavo.sh</code> ausführen. Beim ersten Start werden Datenbank, Datenbanknutzer und zufällige Zugangsschlüssel angelegt. Die geschützte <code>.env</code>-Datei sichern und niemals veröffentlichen. Bei manueller Bereitstellung Datenbank und dedizierten Nutzer vorbereiten; STAVO erzeugt den MFA-Schlüssel bei der ersten MFA-Einrichtung automatisch und speichert ihn geschützt unter <code>data/app-key.php</code>.</li>
       <li><strong>Ersteinrichtung abschließen.</strong> Land, Region und IANA-Zeitzone sorgfältig auswählen und das erste Admin-Konto anlegen. Das Admin-Passwort darf nicht mit einem Datenbank- oder Serverpasswort identisch sein.</li>
-      <li><strong>MFA und Wiederherstellung sichern.</strong> TOTP für das Admin-Konto aktivieren und Wiederherstellungscodes an einem geschützten, getrennten Ort aufbewahren. Danach am roten Startknopf STAVO starten. Ohne aktiven Admin-Zugang kann die Anwendung nicht wieder eingeschaltet werden.</li>
+      <li><strong>Optional MFA aktivieren.</strong> Wenn du MFA verwenden möchtest, richte sie im Profil ein und bewahre die Wiederherstellungscodes getrennt und geschützt auf. STAVO lässt sich auch ohne MFA starten. Danach am roten Startknopf STAVO starten. Ohne aktiven Admin-Zugang kann die Anwendung nicht wieder eingeschaltet werden.</li>
       <li><strong>Schulprofil und Betriebshinweise pflegen.</strong> Im Team-Studio unter „Design &amp; Texte“ Schulname, Kontaktstellen, Logos und standortbezogene Hinweise ergänzen. Datenschutz, Impressum und Einsatzfreigaben müssen von der Schule geprüft werden.</li>
       <li><strong>Konten, Rollen und Gruppen einrichten.</strong> Im Bereich „Konten“ nur benötigte Konten anlegen. Unter „Gruppen &amp; Zugriffsrechte“ Gruppen und eigene Personalrollen erstellen; Rechte nach dem Mindestbedarf vergeben und Eltern nur mit geprüften Schülerprofilen verknüpfen.</li>
       <li><strong>Module und Inhalte freigeben.</strong> Unter „Backup &amp; System“ nur freigegebene Module aktivieren. Danach Klassen, Lehrkräfte, Stundenpläne, Kalender, Ankündigungen, Monitorfolien und weitere Inhalte schrittweise einrichten. Prüfe Sichtbarkeit und Berechtigungen, bevor Inhalte veröffentlicht werden.</li>
@@ -177,7 +177,7 @@ foreach ($authKeys as $key) {
     <ul>
       <li>Richte Schulname, Kontakt- und Rechtsinformationen, Zeitzone, Module, Gruppen und Rollen passend zur konkreten Schule ein.</li>
       <li>Vergib Berechtigungen nach Aufgaben und Mindestbedarf; deaktiviere nicht mehr benötigte Konten zeitnah.</li>
-      <li>Staff-MFA benötigt den automatisch gespeicherten `STAVO_APP_KEY` aus `data/app-key.php` oder ein identisch gesetztes Server-Secret. Sichere die Schlüsseldatei zusammen mit der Serverkonfiguration; ersetze sie bei bestehenden MFA-Konten nicht durch einen neuen Schlüssel. Ein Passwort-Reset beendet bestehende Kontositzungen.</li>
+      <li>Wenn MFA aktiviert wird, nutzt STAVO den automatisch gespeicherten `STAVO_APP_KEY` aus `data/app-key.php` oder ein identisch gesetztes Server-Secret. Sichere die Schlüsseldatei zusammen mit der Serverkonfiguration; ersetze sie bei bestehenden MFA-Konten nicht durch einen neuen Schlüssel. Ein Passwort-Reset beendet bestehende Kontositzungen.</li>
       <li>Der System-Healthcheck zeigt Datenbank- und Basisschema-Verfügbarkeit, nicht die Vollständigkeit des Backups oder die Verfügbarkeit jeder Funktion.</li>
       <li>Ein Admin-Datenexport ist kein vollständiges Datenbank-Backup. Plane getrennte verschlüsselte Backups, Restore-Tests, Monitoring und einen geregelten Update-/Wiederherstellungsweg.</li>
       <li>Vor produktiver Nutzung mit echten Schuldaten müssen Datenschutz, Rechtsgrundlage, Auftragsverarbeitung, Sicherheitsprüfung, Betrieb und schulische Freigabe für das konkrete Deployment geprüft werden.</li>

@@ -58,5 +58,15 @@ expectOnboarding(
     is_string($configSource) && str_contains($configSource, 'STAVO Schritt für Schritt einrichten'),
     'Die Ersteinrichtung muss als geführter Ablauf mit verständlichen Schritten erklärt werden.'
 );
+expectOnboarding(
+    is_string($configSource)
+    && str_contains($configSource, "\$_SESSION['stavo_db_user'] = \$setupAdmin;")
+    && !str_contains($configSource, 'stavoBeginMfaChallenge($setupAdmin'),
+    'Das erste Admin-Konto muss die Ersteinrichtung ohne verpflichtende MFA abschließen können.'
+);
+expectOnboarding(
+    is_string($tutorialSource) && str_contains($tutorialSource, 'MFA kann jedes Konto freiwillig im Profil einrichten'),
+    'Die Einführung muss erklären, dass MFA freiwillig aktiviert werden kann.'
+);
 
 echo "Onboarding checks passed.\n";

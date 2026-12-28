@@ -747,7 +747,7 @@ foreach ($slides as $sl) {
   </div>
 </footer>
 
-<script>
+<script nonce="<?= stavoCspNonce() ?>">
 (function () {
   const clockEl = document.getElementById('kioskClock');
   const fullDateEl = document.getElementById('kioskFullDate');

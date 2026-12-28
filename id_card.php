@@ -80,8 +80,7 @@ if (!is_string($publicBaseUrl) || trim($publicBaseUrl) === '') {
         http_response_code(500);
         exit('Die öffentliche Serveradresse ist ungültig. Bitte STAVO_PUBLIC_URL konfigurieren.');
     }
-    $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
-        || (string) ($_SERVER['SERVER_PORT'] ?? '') === '443';
+    $isHttps = stavoRequestIsHttps();
     $scriptDirectory = str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/id_card.php')));
     $scriptDirectory = $scriptDirectory === '/' || $scriptDirectory === '.' ? '' : '/' . trim($scriptDirectory, '/');
     $publicBaseUrl = ($isHttps ? 'https://' : 'http://') . $host . $scriptDirectory;
@@ -208,7 +207,7 @@ header('X-Content-Type-Options: nosniff');
       <?php if ($qrSvg !== ''): ?><div class="qr-code">QR-Code scannen<?= $qrSvg ?></div><?php else: ?><div class="qr-error" role="status"><?= htmlspecialchars($qrError, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div><?php endif; ?>
     </div>
   </main>
-<script>
+<script nonce="<?= stavoCspNonce() ?>">
   window.setTimeout(function () {
     window.location.reload();
   }, <?= $refreshAfterMilliseconds ?>);

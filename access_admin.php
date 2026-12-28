@@ -453,7 +453,7 @@ $userOverrides = $db->query(
       </form>
 
       <?php if ((int) $group['is_system'] !== 1): ?>
-        <form method="post" class="access-danger" style="margin-top:14px;padding:12px;border-radius:10px;" onsubmit="return confirm('Gruppe und alle Inhalte ihres privaten Bereichs löschen?');">
+        <form method="post" class="access-danger" style="margin-top:14px;padding:12px;border-radius:10px;" data-confirm="Gruppe und alle Inhalte ihres privaten Bereichs löschen?">
           <input type="hidden" name="csrf_token" value="<?= accessAdminEscape(accessAdminCsrfToken()) ?>">
           <input type="hidden" name="action" value="delete_group">
           <input type="hidden" name="group_id" value="<?= accessAdminEscape($groupId) ?>">
@@ -503,5 +503,6 @@ $userOverrides = $db->query(
     <?php endif; ?>
   </section>
 </main>
+<script src="assets/security-ui.js" defer></script>
 </body>
 </html>

@@ -24,6 +24,8 @@ if (!$document || $document['revoked_at'] !== null || (int) $document['student_a
     http_response_code(404);
     exit('Bescheinigung nicht gefunden oder widerrufen.');
 }
+header('Cache-Control: private, no-store, max-age=0');
+header('Pragma: no-cache');
 
 $username = strtolower((string) $document['student_username']);
 $sessionUsers = [
@@ -86,7 +88,7 @@ header('X-Content-Type-Options: nosniff');
   </style>
 </head>
 <body>
-  <div class="actions"><button type="button" onclick="window.print()">Drucken / als PDF speichern</button></div>
+  <div class="actions"><button type="button" data-print>Drucken / als PDF speichern</button></div>
   <main class="paper">
     <div class="brand">STAVO</div>
     <div class="school"><?= htmlspecialchars($schoolName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></div>
@@ -97,5 +99,6 @@ header('X-Content-Type-Options: nosniff');
     <div class="seal"><strong>Digital ausgestellt durch STAVO</strong><br>Verifikations-ID: <?= htmlspecialchars((string) $document['verification_id'], ENT_QUOTES, 'UTF-8') ?></div>
     <div class="verification">Bescheinigung online prüfen: <a href="verify.php?code=<?= rawurlencode((string) $document['verification_id']) ?>">verify.php?code=<?= htmlspecialchars((string) $document['verification_id'], ENT_QUOTES, 'UTF-8') ?></a></div>
   </main>
+<script src="assets/security-ui.js" defer></script>
 </body>
 </html>

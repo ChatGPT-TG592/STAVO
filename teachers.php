@@ -249,6 +249,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
                 session_regenerate_id(true);
                 $_SESSION['stavo_teacher_user'] = $u;
                 $_SESSION['stavo_teacher_role'] = $role;
+                stavoMarkAuthenticatedSession();
                 stavoWriteAuditLog($db, $u, 'auth.teacher_login', 'session', $u, 'Login Lehrer-Portal');
                 header('Location: teachers.php');
                 exit;
@@ -1972,7 +1973,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
           <?php endforeach; ?>
         <?php endif; ?>
       </section>
-      <script>
+      <script nonce="<?= stavoCspNonce() ?>">
         (function () {
           const toggle = document.getElementById('paper_all_day');
           const start = document.getElementById('paper_period_start');

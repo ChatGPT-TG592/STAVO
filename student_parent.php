@@ -88,6 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sp_lo
             session_regenerate_id(true);
             $_SESSION['stavo_sp_user'] = $u;
             $_SESSION['stavo_sp_role'] = $role !== '' ? $role : 'student';
+            stavoMarkAuthenticatedSession();
             stavoWriteAuditLog($db, $u, 'auth.sp_login', 'session', $u, 'Login Schüler/Eltern');
             header('Location: student_parent.php');
             exit;
@@ -741,7 +742,7 @@ if ($spUser !== null) {
             </div>
             <button class="btn" type="submit">Entschuldigung einreichen</button>
           </form>
-          <script>
+          <script nonce="<?= stavoCspNonce() ?>">
             (function () {
               const toggle = document.getElementById('excuse_all_day');
               const start = document.getElementById('excuse_period_start');

@@ -124,6 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
         } else {
             session_regenerate_id(true);
             $_SESSION['stavo_db_user'] = $u;
+            stavoMarkAuthenticatedSession();
             stavoWriteAuditLog($db, $u, 'auth.login', 'session', $u, 'Admin-Login');
             header('Location: admin.php');
             exit;
@@ -211,8 +212,15 @@ if ($currentUser !== null && $availableTabs === []) {
     exit('Für die Verwaltung ist keine Berechtigung vergeben.');
 }
 
-if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
-    if (!$canManageSystem) {
+if (
+    $currentUser !== null
+    && $_SERVER['REQUEST_METHOD'] === 'POST'
+    && ($_POST['action'] ?? '') === 'export_json'
+) {
+    if (!verifyCsrf()) {
+        http_response_code(400);
+        $errors[] = 'Sicherheitstoken ungültig. Bitte Seite neu laden.';
+    } elseif (!$canManageSystem) {
         http_response_code(403);
         $errors[] = 'Keine Berechtigung für den JSON-Export (system.manage erforderlich).';
     } else {
@@ -269,6 +277,8 @@ if ($currentUser !== null && ($_GET['export'] ?? '') === 'json') {
         }
         stavoWriteAuditLog($db, $currentUser, 'system.export_json', 'snapshot', '', 'JSON-Backup exportiert');
         header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: private, no-store, max-age=0');
+        header('Pragma: no-cache');
         header('Content-Disposition: attachment; filename="stavo-backup-' . date('Y-m-d-His') . '.json"');
         echo json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
         exit;
@@ -1776,7 +1786,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         </details>
       <?php endforeach; ?>
     </nav>
-    <script>
+    <script nonce="<?= stavoCspNonce() ?>">
       (function () {
         const groups = Array.from(document.querySelectorAll('.studio-menu-group'));
         groups.forEach(group => {
@@ -1928,7 +1938,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                     <?= (int) $sl['visible'] === 1 ? 'Ausblenden' : 'Einblenden' ?>
                   </button>
                 </form>
-                <form method="post" onsubmit="return confirm('Folie löschen?');">
+                <form method="post" data-confirm="Folie löschen?">
                   <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
                   <input type="hidden" name="tab" value="monitors">
                   <input type="hidden" name="action" value="delete_slide">
@@ -2074,7 +2084,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                     <div style="font-size:0.84rem; color:var(--stavo-muted); margin-top:3px;"><?= h((string) $cl['notes']) ?></div>
                   <?php endif; ?>
                 </div>
-                <form method="post" onsubmit="return confirm('Klasse wirklich entfernen?');">
+                <form method="post" data-confirm="Klasse wirklich entfernen?">
                   <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
                   <input type="hidden" name="tab" value="students">
                   <input type="hidden" name="action" value="delete_class">
@@ -2105,7 +2115,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                         · Eltern-Freigabe: <?= (int) $st['share_with_parents'] === 1 ? 'Ja' : 'Nein' ?>
                       </div>
                     </div>
-                    <form method="post" onsubmit="return confirm('Schülerprofil löschen?');">
+                    <form method="post" data-confirm="Schülerprofil löschen?">
                       <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
                       <input type="hidden" name="tab" value="students">
                       <input type="hidden" name="action" value="delete_student">
@@ -2276,7 +2286,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                   <div style="font-size:0.88rem; color:var(--stavo-wine); margin-top:4px;"><strong>Nachfassen:</strong> <?= h((string) $cb['follow_up']) ?></div>
                 <?php endif; ?>
               </div>
-              <form method="post" onsubmit="return confirm('Klassenbuch-Eintrag löschen?');">
+              <form method="post" data-confirm="Klassenbuch-Eintrag löschen?">
                 <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
                 <input type="hidden" name="tab" value="classbook">
                 <input type="hidden" name="action" value="delete_classbook">
@@ -2355,7 +2365,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                     <div style="font-size:0.88rem; margin-top:4px;"><?= h((string) $d['notes']) ?></div>
                   <?php endif; ?>
                 </div>
-                <form method="post" onsubmit="return confirm('Eintrag löschen?');">
+                <form method="post" data-confirm="Eintrag löschen?">
                   <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
                   <input type="hidden" name="tab" value="teachers">
                   <input type="hidden" name="action" value="delete_duty">
@@ -2449,7 +2459,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <p style="color:var(--stavo-muted); font-size:0.9rem;">Die Inhalte dieser STAVO-Datenbank werden regelmäßig verglichen. Änderungen, auch an bestehenden Zeilen über phpMyAdmin, werden erkannt. Startseite und Monitor aktualisieren sich automatisch; das Team-Studio meldet die Änderung.</p>
             <span id="databaseChangeStatus" role="status" aria-live="polite" style="font-size:0.9rem;">Noch keine Änderung seit dem Öffnen dieser Seite erkannt.</span>
           </div>
-          <script>
+          <script nonce="<?= stavoCspNonce() ?>">
           (function () {
             const currentVersion = <?= json_encode(STAVO_APP_VERSION) ?>;
             const checkButton = document.getElementById('checkGithubRelease');
@@ -2519,7 +2529,13 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           <p style="color:var(--stavo-muted); font-size:0.92rem;">
             Lade einen JSON-Snapshot der STAVO-Daten einschließlich Stundenzeiten, Wochenplan, Vertretungen, internen Lehrkraft-Abwesenheiten, Notfallplänen und Lageboard herunter.
           </p>
-          <?php if ($canManageSystem): ?><a class="btn" style="background:var(--stavo-wine); color:#fff;" href="admin.php?export=json">JSON-Snapshot herunterladen</a><?php endif; ?>
+          <?php if ($canManageSystem): ?>
+            <form method="post">
+              <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
+              <input type="hidden" name="action" value="export_json">
+              <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">JSON-Snapshot herunterladen</button>
+            </form>
+          <?php endif; ?>
           <?php if ($canManageTimetable): ?><a class="btn" style="border:1px solid var(--stavo-line); margin-top:8px;" href="plan_admin.php">Stunden- &amp; Vertretungsplan verwalten</a><?php endif; ?>
           <?php if ($canManageEmergency): ?>
             <a class="btn" style="border:1px solid var(--stavo-line); margin-top:8px;" href="emergency_admin.php">Ergänzendes Notfall-Lageboard öffnen</a>
@@ -2534,7 +2550,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           <p style="color:var(--stavo-muted); font-size:0.92rem;">
             Setzt Schul- und Planungsinhalte, Einstellungen und Nutzerkonten außer deinem aktuellen Account zurück. Bisherige Protokolle und individuelle Rechte werden gelöscht; der Reset selbst bleibt aus Sicherheitsgründen protokolliert. Dein Account bleibt aktiv und wird Admin. Datenbankverbindung, Schema und Anwendung bleiben erhalten; Standardinhalte werden neu angelegt. Der JSON-Snapshot enthält Benutzernamen und Rollen, aber keine Passwort-Hashes; Konten müssen nach einem Reset neu angelegt werden.
           </p>
-          <form method="post" onsubmit="return confirm('Wirklich alle Schuldaten zurücksetzen? Dieser Vorgang kann nicht rückgängig gemacht werden.');">
+          <form method="post" data-confirm="Wirklich alle Schuldaten zurücksetzen? Dieser Vorgang kann nicht rückgängig gemacht werden.">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="system">
             <input type="hidden" name="action" value="reset_school_data">
@@ -2647,7 +2663,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 </div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
                   <a class="btn btn-sm" style="border:1px solid var(--stavo-line);" href="?tab=calendar&amp;edit_event=<?= urlencode((string) $ev['id']) ?>">Bearbeiten</a>
-                  <form method="post" onsubmit="return confirm('Termin löschen?');">
+                  <form method="post" data-confirm="Termin löschen?">
                     <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
                     <input type="hidden" name="tab" value="calendar">
                     <input type="hidden" name="action" value="delete_event">
@@ -2671,7 +2687,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       <div class="surface">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
           <h2 style="margin:0; font-size:1.2rem; color:var(--stavo-plum);">Sonderankündigungen</h2>
-          <form method="post" onsubmit="return confirm('Sonderankündigung wirklich löschen und deaktivieren?');">
+          <form method="post" data-confirm="Sonderankündigung wirklich löschen und deaktivieren?">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="announcement">
             <input type="hidden" name="action" value="delete_announcement">
@@ -2751,7 +2767,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             </div>
           </div>
         </template>
-        <script>
+        <script nonce="<?= stavoCspNonce() ?>">
         (function () {
           const items = document.getElementById('announcementItems');
           const template = document.getElementById('announcementTemplate');
@@ -2854,7 +2870,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 <input type="hidden" name="dir" value="down">
                 <button class="btn btn-sm" style="border:1px solid var(--stavo-line);" type="submit" <?= $i === count($blocks) - 1 ? 'disabled' : '' ?>>↓</button>
               </form>
-              <form method="post" onsubmit="return confirm('Block entfernen?');">
+              <form method="post" data-confirm="Block entfernen?">
                 <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
                 <input type="hidden" name="tab" value="builder">
                 <input type="hidden" name="action" value="delete_block">
@@ -3152,5 +3168,6 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
   <?php endif; ?>
 </main>
 <?= stavoRenderAutoSyncScript('api_sync.php', 60000, false) ?>
+<script src="assets/security-ui.js" defer></script>
 </body>
 </html>

@@ -22,11 +22,15 @@ STAVO ist ein generisches, schulweit konfigurierbares Portal für einen eigenst�
 
 ## Ersteinrichtung & Datenbank
 1. Webserver mit PHP 8.1+ (PDO MySQL) und MariaDB/MySQL bereitstellen.
-2. Beim ersten Aufruf einer Seite startet automatisch die Ersteinrichtung (`ensureStavoConfiguredOrRenderSetup()`). Alternativ können Umgebungsvariablen (`STAVO_DB_HOST`, `STAVO_DB_NAME`, `STAVO_DB_USER`, `STAVO_DB_PASS`) gesetzt werden.
+2. Beim ersten Aufruf einer Seite startet automatisch die Ersteinrichtung (`ensureStavoConfiguredOrRenderSetup()`). Alternativ können Umgebungsvariablen (`STAVO_DB_HOST`, `STAVO_DB_NAME`, `STAVO_DB_USER`, `STAVO_DB_PASS`) gesetzt werden. Anmeldesitzungen enden nach 30 Minuten ohne interaktive Anfrage oder spätestens nach 12 Stunden. Bei TLS hinter einem Reverse-Proxy darf `STAVO_TRUST_PROXY_HEADERS=1` nur gesetzt werden, wenn der vertrauenswürdige Proxy eingehende `X-Forwarded-Proto`-Werte überschreibt.
 3. Nach Eingabe der Datenbankdaten und des ersten Admin-Accounts werden die Tabellen sowie Schema-Migrationen bis Version **25** automatisch angelegt. Vor einem Update ein Datenbank-Backup erstellen. Bei einem Upgrade werden bisherige Tabellennamen automatisch auf das STAVO-Präfix umgestellt; die vorhandenen Datensätze bleiben erhalten. Nicht individuell angepasste Standardfarben werden beim Upgrade auf das Lavendel-Design umgestellt.
 4. Seitentitel, Schulname und -anschrift, Schulleitung, Sekretariat, Logos, rechtliche Angaben und Inhalte sind im Team-Studio standortbezogen einzurichten. Für Installationen hinter einem Reverse-Proxy kann `STAVO_PUBLIC_URL` als öffentliche Basis-URL für die QR-Prüfung gesetzt werden. Das System benötigt PHP 8.1+ und MariaDB/MySQL; ein Raspberry Pi kann als selbst gehosteter Server dienen, sofern er diese Laufzeit und eine verlässliche Strom-/Netzwerkversorgung bereitstellt. Eine Installation ist für jeweils einen Schulstandort vorgesehen.
 
 Die sichtbare Produktmarke und neue interne Kennungen lauten **STAVO**. Das Lavendel-Lila ist das Standard-Farbschema; der Hintergrund liegt unter `assets/STAVO Hintergrund.png` und wird seitenweit, auch auf dem Monitor-Board, dezent hinter den Inhalten angezeigt. Standardlogo und Banner liegen unter `assets/STAVO Logo.png` und `assets/STAVO Banner.png`. Neue Umgebungsvariablen beginnen mit `STAVO_`; bisherige `MOSAIC_`-Umgebungsvariablen werden für bestehende Installationen weiterhin gelesen. Alte Datenbankschemata werden bei der Migration automatisch umbenannt. Falls alte und neue Tabellen gleichzeitig vorhanden sind, stoppt die Migration, statt Daten zu überschreiben; sichere dann die Datenbank und führe die Tabellen manuell zusammen. Die frühere Hub-URL bleibt als kompatibler Einstieg erhalten.
+
+## Schulbetrieb und Sicherheitsnachweise
+
+Die Anwendung setzt Sicherheitsheader mit CSP-Nonces, eine begrenzte Anmeldungssitzung und einen GitHub-CodeQL-Workflow für PHP ein. Das ist kein Nachweis einer vollständigen Sicherheitsprüfung oder einer Freigabe für Schuldaten. Vor einer produktiven Nutzung müssen die offenen Betreiber- und Schul-Gates in [docs/official-school-use-readiness.md](docs/official-school-use-readiness.md) geprüft und mit Nachweisen abgeschlossen werden. Insbesondere gibt es derzeit keine MFA für privilegierte Konten und der JSON-Export ist nicht anwendungsseitig verschlüsselt.
 
 ## Quellcode schützen
 

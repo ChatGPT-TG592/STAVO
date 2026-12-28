@@ -264,9 +264,47 @@ function stavoSendSecurityHeaders(): void
     if (headers_sent()) {
         return;
     }
+    $nonce = stavoCspNonce();
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: SAMEORIGIN');
     header('Referrer-Policy: strict-origin-when-cross-origin');
+    header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+    header(
+        "Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; "
+        . "frame-ancestors 'self'; form-action 'self'; script-src 'self' 'nonce-{$nonce}'; "
+        . "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+        . "connect-src 'self' https://api.github.com"
+    );
+    if (stavoRequestIsHttps()) {
+        header('Strict-Transport-Security: max-age=31536000');
+    }
+}
+
+function stavoCspNonce(): string
+{
+    if (!isset($GLOBALS['stavo_csp_nonce']) || !is_string($GLOBALS['stavo_csp_nonce'])) {
+        $GLOBALS['stavo_csp_nonce'] = bin2hex(random_bytes(16));
+    }
+    return $GLOBALS['stavo_csp_nonce'];
+}
+
+function stavoRequestIsHttps(): bool
+{
+    if (
+        (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (string) ($_SERVER['SERVER_PORT'] ?? '') === '443'
+    ) {
+        return true;
+    }
+    return getenv('STAVO_TRUST_PROXY_HEADERS') === '1'
+        && strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+}
+
+function stavoMarkAuthenticatedSession(): void
+{
+    $now = time();
+    $_SESSION['stavo_auth_started_at'] = $now;
+    $_SESSION['stavo_last_activity_at'] = $now;
 }
 
 function stavoSchoolRegionOptions(): array
@@ -296,15 +334,15 @@ function stavoStartSession(): void
 {
     stavoSendSecurityHeaders();
     if (session_status() !== PHP_SESSION_ACTIVE) {
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
-
+        ini_set('session.use_strict_mode', '1');
+        ini_set('session.use_only_cookies', '1');
+        ini_set('session.use_trans_sid', '0');
         session_set_cookie_params([
             'lifetime' => 0,
             'path' => '/',
             'httponly' => true,
             'samesite' => 'Lax',
-            'secure' => $isHttps,
+            'secure' => stavoRequestIsHttps(),
         ]);
         session_start();
     }
@@ -323,6 +361,35 @@ function stavoStartSession(): void
             $_SESSION[$currentKey] = $_SESSION[$legacyKey];
         }
         unset($_SESSION[$legacyKey]);
+    }
+
+    $authKeys = ['stavo_db_user', 'stavo_teacher_user', 'stavo_hub_user', 'stavo_sp_user'];
+    $hasAuthenticatedUser = false;
+    foreach ($authKeys as $authKey) {
+        if (is_string($_SESSION[$authKey] ?? null) && $_SESSION[$authKey] !== '') {
+            $hasAuthenticatedUser = true;
+            break;
+        }
+    }
+    if ($hasAuthenticatedUser) {
+        $now = time();
+        $startedAt = (int) ($_SESSION['stavo_auth_started_at'] ?? $now);
+        $lastActivityAt = (int) ($_SESSION['stavo_last_activity_at'] ?? $now);
+        if (($now - $lastActivityAt) > 1800 || ($now - $startedAt) > 43200) {
+            foreach ($authKeys as $authKey) {
+                unset($_SESSION[$authKey]);
+            }
+            unset(
+                $_SESSION['stavo_teacher_role'],
+                $_SESSION['stavo_hub_role'],
+                $_SESSION['stavo_sp_role'],
+                $_SESSION['stavo_auth_started_at'],
+                $_SESSION['stavo_last_activity_at']
+            );
+            session_regenerate_id(true);
+        } elseif (basename((string) ($_SERVER['PHP_SELF'] ?? '')) !== 'api_sync.php') {
+            $_SESSION['stavo_last_activity_at'] = $now;
+        }
     }
 }
 
@@ -633,12 +700,13 @@ function stavoGetDataFingerprint(PDO $db): string
 function stavoRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $intervalMs = 15000, bool $autoReload = true): string
 {
     $verEsc = htmlspecialchars(STAVO_APP_VERSION, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $nonce = stavoCspNonce();
     $urlJson = json_encode($pollUrl, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG);
     $ms = max(5000, min(120000, $intervalMs));
     $reloadBool = $autoReload ? 'true' : 'false';
 
     return <<<HTML
-<script>
+<script nonce="{$nonce}">
 (function () {
   const POLL_URL = {$urlJson};
   const INTERVAL_MS = {$ms};
@@ -2769,6 +2837,7 @@ function ensureStavoConfiguredOrRenderSetup(): bool
                     if (session_status() === PHP_SESSION_ACTIVE) {
                         session_regenerate_id(true);
                         $_SESSION['stavo_db_user'] = $adminUser !== '' ? $adminUser : 'admin';
+                        stavoMarkAuthenticatedSession();
                     }
                     $target = (basename((string) ($_SERVER['PHP_SELF'] ?? '')) === 'admin.php') ? 'admin.php' : 'index.php';
                     header('Location: ' . $target);
@@ -3019,5 +3088,24 @@ function verifyDbCredentials(string $username, string $password): bool
     if (!$row || (int) ($row['active'] ?? 0) !== 1) {
         return false;
     }
-    return password_verify($password, (string) $row['password_hash']);
+    $passwordHash = (string) $row['password_hash'];
+    if (!password_verify($password, $passwordHash)) {
+        return false;
+    }
+    if (password_needs_rehash($passwordHash, PASSWORD_DEFAULT)) {
+        $newHash = password_hash($password, PASSWORD_DEFAULT);
+        if (!is_string($newHash)) {
+            throw new RuntimeException('Das Passwort konnte nicht mit dem aktuellen Verfahren aktualisiert werden.');
+        }
+        $rehashStmt = stavoDb()->prepare(
+            "UPDATE `stavo_users` SET `password_hash` = :new_hash
+             WHERE LOWER(`username`) = :u AND `password_hash` = :old_hash AND `active` = 1"
+        );
+        $rehashStmt->execute([
+            ':new_hash' => $newHash,
+            ':u' => $user,
+            ':old_hash' => $passwordHash,
+        ]);
+    }
+    return true;
 }

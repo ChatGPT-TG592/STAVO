@@ -366,7 +366,7 @@ if ($incidents !== []) {
   <section class="surface emergency-section monitor-alarm-launch">
     <h2>Alarm auf Monitor-Boards anzeigen</h2>
     <p class="monitor-alarm-warning">Diese Funktion setzt ausschließlich eine hervorgehobene Anzeige auf den STAVO-Monitor-Boards. Sie alarmiert keine Sirenen, Lautsprecher, Leitstelle oder Rettungsdienste. Der Hinweis ist auf den Boards sichtbar: keine Namen oder vertraulichen/personenbezogenen Angaben eintragen. Für einen echten Notfall zusätzlich immer die offiziellen schulischen Alarmwege verwenden.</p>
-    <form method="post" id="monitorAlarmForm" onsubmit="return confirm('Diesen Alarm jetzt auf den Monitor-Boards der Schule anzeigen?');">
+    <form method="post" id="monitorAlarmForm" data-confirm="Diesen Alarm jetzt auf den Monitor-Boards der Schule anzeigen?">
       <input type="hidden" name="csrf_token" value="<?= emergencyBoardEscape(emergencyBoardCsrfToken()) ?>">
       <input type="hidden" name="action" value="activate_monitor_alarm">
       <div class="emergency-grid">
@@ -473,7 +473,7 @@ if ($incidents !== []) {
     <?php endif; ?>
   </section>
 </main>
-<script>
+<script nonce="<?= stavoCspNonce() ?>">
   const monitorAlarmTypes = <?= json_encode(array_map(static function (array $alarm): string {
       return $alarm['confirmation'];
   }, $monitorAlarmTypes), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
@@ -485,5 +485,6 @@ if ($incidents !== []) {
   monitorAlarmTypeSelect.addEventListener('change', updateMonitorAlarmPhrase);
   updateMonitorAlarmPhrase();
 </script>
+<script src="assets/security-ui.js" defer></script>
 </body>
 </html>

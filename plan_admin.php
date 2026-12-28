@@ -645,7 +645,7 @@ if ($availabilityJson === false) {
             <td><?= planAdminEscape((string) $entry['subject']) ?></td>
             <td><?= planAdminEscape((string) $entry['teacher']) ?><?php if ((string) $entry['teacher_user'] !== ''): ?><small style="display:block;color:var(--stavo-muted);">Konto: <?= planAdminEscape((string) $entry['teacher_user']) ?></small><?php endif; ?></td>
             <td><?= planAdminEscape((string) $entry['room']) ?></td>
-            <td><form method="post" onsubmit="return confirm('Stundenplaneintrag löschen?');">
+            <td><form method="post" data-confirm="Stundenplaneintrag löschen?">
               <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
               <input type="hidden" name="action" value="delete_timetable_entry">
               <input type="hidden" name="entry_id" value="<?= planAdminEscape((string) $entry['id']) ?>">
@@ -676,7 +676,7 @@ if ($availabilityJson === false) {
             <td><?= planAdminEscape((string) $substitution['teacher']) ?><?php if ((string) $substitution['teacher_user'] !== ''): ?><small style="display:block;color:var(--stavo-muted);">Konto: <?= planAdminEscape((string) $substitution['teacher_user']) ?></small><?php endif; ?></td>
             <td><?= planAdminEscape((string) $substitution['room']) ?></td>
             <td><?= planAdminEscape((string) $substitution['notes']) ?></td>
-            <td><form method="post" onsubmit="return confirm('Vertretung löschen?');">
+            <td><form method="post" data-confirm="Vertretung löschen?">
               <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
               <input type="hidden" name="action" value="delete_substitution">
               <input type="hidden" name="substitution_id" value="<?= planAdminEscape((string) $substitution['id']) ?>">
@@ -714,7 +714,7 @@ if ($availabilityJson === false) {
                 </ul>
               <?php endif; ?>
             </td>
-            <td><form method="post" onsubmit="return confirm('Interne Abwesenheit löschen?');">
+            <td><form method="post" data-confirm="Interne Abwesenheit löschen?">
               <input type="hidden" name="csrf_token" value="<?= planAdminEscape(planAdminCsrfToken()) ?>">
               <input type="hidden" name="action" value="delete_teacher_absence">
               <input type="hidden" name="absence_id" value="<?= planAdminEscape((string) $absence['id']) ?>">
@@ -728,8 +728,8 @@ if ($availabilityJson === false) {
   </section>
 </main>
 <?= stavoRenderAutoSyncScript('api_sync.php', 60000, false) ?>
-<script id="teacher-availability-data" type="application/json"><?= $availabilityJson ?></script>
-<script>
+<script id="teacher-availability-data" type="application/json" nonce="<?= stavoCspNonce() ?>"><?= $availabilityJson ?></script>
+<script nonce="<?= stavoCspNonce() ?>">
 (() => {
   const dataNode = document.getElementById('teacher-availability-data');
   if (!dataNode) return;
@@ -883,5 +883,6 @@ if ($availabilityJson === false) {
   });
 })();
 </script>
+<script src="assets/security-ui.js" defer></script>
 </body>
 </html>

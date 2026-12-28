@@ -35,10 +35,12 @@ try {
         'display_config' => is_array($displayConfig) ? $displayConfig : [],
     ], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
+    $incidentId = bin2hex(random_bytes(6));
+    error_log('STAVO api_sync failure ' . $incidentId . ': ' . get_class($e));
     http_response_code(500);
     echo json_encode([
         'ok' => false,
         'app_version' => STAVO_APP_VERSION,
-        'error' => $e->getMessage(),
+        'error' => 'Interner Fehler. Anfrage-ID: ' . $incidentId,
     ], JSON_UNESCAPED_UNICODE);
 }

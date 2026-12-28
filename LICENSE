@@ -1,14 +1,84 @@
-Copyright (c) 2026 TeamGreis-Group / Felix Greis. All rights reserved.
+STAVO Proprietary License
+Version 1.0
+Effective: 28 December 2026
 
-STAVO is proprietary software. No permission or license is granted to use,
-copy, reproduce, modify, distribute, sublicense, publish, or create derivative
-works from the original STAVO source code, documentation, or design materials
-without prior written permission from the copyright holder.
+Copyright (c) 2026 TeamGreis-Group / Felix Greis
+All rights reserved.
 
-Access to this repository, including through GitHub, does not by itself grant
-any such rights. Third-party components, trademarks, and school-provided
-materials are not covered by this notice and remain subject to their own
-applicable terms and rights.
+1. OWNERSHIP
 
-The software is provided "as is", without warranties or conditions of any
-kind, to the extent permitted by applicable law.
+STAVO, including its source code, object code, documentation, configuration,
+designs, logos, names, images, and related materials, is proprietary software
+owned and copyrighted by TeamGreis-Group / Felix Greis.
+
+No ownership, copyright, trademark, or other right in STAVO is transferred
+by this license or by access to its repository.
+
+2. LICENSE AND RESTRICTED USE
+
+No right or permission is granted to use, copy, reproduce, modify, adapt,
+translate, merge, publish, distribute, sublicense, lease, sell, transfer,
+publicly display, publicly perform, or create derivative works of STAVO
+without prior written authorization from the copyright holder.
+
+Access to this repository, including viewing or downloading its contents,
+does not grant a license to use or redistribute STAVO. A separate written
+agreement is required for each authorized purpose and may contain additional
+terms.
+
+No implied licenses are granted by estoppel, course of dealing, or otherwise.
+
+3. AUTHORIZED DEPLOYMENT
+
+The copyright holder may authorize use, installation, operation, or
+maintenance of STAVO for a named school or organization. Authorization does
+not permit reuse of the software for any other school, organization, tenant,
+or purpose unless expressly granted in writing.
+
+An authorized operator must preserve all copyright and proprietary notices
+and must not expose credentials, private keys, or internal configuration.
+
+4. THIRD-PARTY MATERIALS
+
+Third-party libraries, services, trademarks, school-provided documents,
+photographs, logos, and other materials remain governed by their respective
+licenses and rights. This license does not grant rights to those materials.
+Where third-party terms conflict with this license, those third-party terms
+apply to the relevant materials.
+
+5. DISCLAIMER OF WARRANTY
+
+STAVO IS PROVIDED "AS IS" AND "AS AVAILABLE", WITH ALL FAULTS AND WITHOUT
+ANY WARRANTY OF ANY KIND. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW,
+THE COPYRIGHT HOLDER DISCLAIMS ALL WARRANTIES, WHETHER EXPRESS, IMPLIED,
+STATUTORY, OR OTHERWISE, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT, ACCURACY, AVAILABILITY,
+AND QUIET ENJOYMENT.
+
+No warranty is given that STAVO will operate uninterrupted, be error-free,
+meet any requirement, or remain free from security vulnerabilities.
+
+6. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE COPYRIGHT HOLDER WILL
+NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY,
+OR PUNITIVE DAMAGES, OR FOR LOST PROFITS, LOST DATA, LOSS OF REPUTATION,
+BUSINESS INTERRUPTION, OR SERVICE FAILURE, ARISING FROM OR RELATED TO STAVO,
+EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+Where liability cannot be excluded, it will be limited to the maximum extent
+permitted by applicable law.
+
+7. TERMINATION
+
+Any unauthorized use terminates automatically. On termination, the user must
+stop using and distributing STAVO and delete unauthorized copies in its
+possession or control, except where deletion is prohibited by law.
+
+8. CONTACT
+
+All licensing requests and written authorizations must come from
+TeamGreis-Group / Felix Greis.
+
+No oral statement, informal agreement, or failure to enforce a provision
+creates a waiver or additional license.

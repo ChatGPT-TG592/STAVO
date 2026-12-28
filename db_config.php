@@ -430,33 +430,222 @@ function stavoInvalidatePasswordSessions(PDO $db, string $username): void
     stavoSyncSessionPasswordGeneration($db, $username);
 }
 
-function stavoSchoolRegionOptions(): array
+function stavoSchoolRegionCatalog(): array
 {
     return [
-        'DE-BW' => 'Baden-Württemberg',
-        'DE-BY' => 'Bayern',
-        'DE-BE' => 'Berlin',
-        'DE-BB' => 'Brandenburg',
-        'DE-HB' => 'Bremen',
-        'DE-HH' => 'Hamburg',
-        'DE-HE' => 'Hessen',
-        'DE-MV' => 'Mecklenburg-Vorpommern',
-        'DE-NI' => 'Niedersachsen',
-        'DE-NW' => 'Nordrhein-Westfalen',
-        'DE-RP' => 'Rheinland-Pfalz',
-        'DE-SL' => 'Saarland',
-        'DE-SN' => 'Sachsen',
-        'DE-ST' => 'Sachsen-Anhalt',
-        'DE-SH' => 'Schleswig-Holstein',
-        'DE-TH' => 'Thüringen',
-        'AT' => 'Österreich',
-        'FR' => 'Frankreich',
-        'LU' => 'Luxemburg',
-        'US' => 'USA',
-        'GB' => 'England / Vereinigtes Königreich',
-        'PL' => 'Polen',
-        'OTHER' => 'Andere Region / anderes Land',
+        'DE' => [
+            'DE-BW' => 'Baden-Württemberg',
+            'DE-BY' => 'Bayern',
+            'DE-BE' => 'Berlin',
+            'DE-BB' => 'Brandenburg',
+            'DE-HB' => 'Bremen',
+            'DE-HH' => 'Hamburg',
+            'DE-HE' => 'Hessen',
+            'DE-MV' => 'Mecklenburg-Vorpommern',
+            'DE-NI' => 'Niedersachsen',
+            'DE-NW' => 'Nordrhein-Westfalen',
+            'DE-RP' => 'Rheinland-Pfalz',
+            'DE-SL' => 'Saarland',
+            'DE-SN' => 'Sachsen',
+            'DE-ST' => 'Sachsen-Anhalt',
+            'DE-SH' => 'Schleswig-Holstein',
+            'DE-TH' => 'Thüringen',
+        ],
+        'AT' => [
+            'AT-1' => 'Burgenland',
+            'AT-2' => 'Kärnten',
+            'AT-3' => 'Niederösterreich',
+            'AT-4' => 'Oberösterreich',
+            'AT-5' => 'Salzburg',
+            'AT-6' => 'Steiermark',
+            'AT-7' => 'Tirol',
+            'AT-8' => 'Vorarlberg',
+            'AT-9' => 'Wien',
+        ],
+        'FR' => [
+            'FR-ARA' => 'Auvergne-Rhône-Alpes',
+            'FR-BFC' => 'Bourgogne-Franche-Comté',
+            'FR-BRE' => 'Bretagne',
+            'FR-CVL' => 'Centre-Val de Loire',
+            'FR-COR' => 'Corse',
+            'FR-GES' => 'Grand Est',
+            'FR-HDF' => 'Hauts-de-France',
+            'FR-IDF' => 'Île-de-France',
+            'FR-NOR' => 'Normandie',
+            'FR-NAQ' => 'Nouvelle-Aquitaine',
+            'FR-OCC' => 'Occitanie',
+            'FR-PDL' => 'Pays de la Loire',
+            'FR-PAC' => 'Provence-Alpes-Côte d’Azur',
+            'FR-GUA' => 'Guadeloupe',
+            'FR-MAQ' => 'Martinique',
+            'FR-GUF' => 'Guyane',
+            'FR-LRE' => 'La Réunion',
+            'FR-MAY' => 'Mayotte',
+        ],
+        'LU' => [
+            'LU-CAP' => 'Capellen',
+            'LU-CLV' => 'Clervaux',
+            'LU-DIK' => 'Diekirch',
+            'LU-ECH' => 'Echternach',
+            'LU-ESL' => 'Esch-sur-Alzette',
+            'LU-GRE' => 'Grevenmacher',
+            'LU-LUX' => 'Luxembourg',
+            'LU-MER' => 'Mersch',
+            'LU-RED' => 'Redange',
+            'LU-REM' => 'Remich',
+            'LU-VIA' => 'Vianden',
+            'LU-WIL' => 'Wiltz',
+        ],
+        'US' => [
+            'US-AL' => 'Alabama',
+            'US-AK' => 'Alaska',
+            'US-AZ' => 'Arizona',
+            'US-AR' => 'Arkansas',
+            'US-CA' => 'California',
+            'US-CO' => 'Colorado',
+            'US-CT' => 'Connecticut',
+            'US-DE' => 'Delaware',
+            'US-FL' => 'Florida',
+            'US-GA' => 'Georgia',
+            'US-HI' => 'Hawaii',
+            'US-ID' => 'Idaho',
+            'US-IL' => 'Illinois',
+            'US-IN' => 'Indiana',
+            'US-IA' => 'Iowa',
+            'US-KS' => 'Kansas',
+            'US-KY' => 'Kentucky',
+            'US-LA' => 'Louisiana',
+            'US-ME' => 'Maine',
+            'US-MD' => 'Maryland',
+            'US-MA' => 'Massachusetts',
+            'US-MI' => 'Michigan',
+            'US-MN' => 'Minnesota',
+            'US-MS' => 'Mississippi',
+            'US-MO' => 'Missouri',
+            'US-MT' => 'Montana',
+            'US-NE' => 'Nebraska',
+            'US-NV' => 'Nevada',
+            'US-NH' => 'New Hampshire',
+            'US-NJ' => 'New Jersey',
+            'US-NM' => 'New Mexico',
+            'US-NY' => 'New York',
+            'US-NC' => 'North Carolina',
+            'US-ND' => 'North Dakota',
+            'US-OH' => 'Ohio',
+            'US-OK' => 'Oklahoma',
+            'US-OR' => 'Oregon',
+            'US-PA' => 'Pennsylvania',
+            'US-RI' => 'Rhode Island',
+            'US-SC' => 'South Carolina',
+            'US-SD' => 'South Dakota',
+            'US-TN' => 'Tennessee',
+            'US-TX' => 'Texas',
+            'US-UT' => 'Utah',
+            'US-VT' => 'Vermont',
+            'US-VA' => 'Virginia',
+            'US-WA' => 'Washington',
+            'US-WV' => 'West Virginia',
+            'US-WI' => 'Wisconsin',
+            'US-WY' => 'Wyoming',
+            'US-DC' => 'District of Columbia',
+        ],
+        'GB' => [
+            'GB-EM' => 'East Midlands',
+            'GB-EE' => 'East of England',
+            'GB-LON' => 'London',
+            'GB-NE' => 'North East',
+            'GB-NW' => 'North West',
+            'GB-SE' => 'South East',
+            'GB-SW' => 'South West',
+            'GB-WM' => 'West Midlands',
+            'GB-YH' => 'Yorkshire and the Humber',
+            'GB-SCT' => 'Scotland',
+            'GB-WLS' => 'Wales',
+            'GB-NIR' => 'Northern Ireland',
+        ],
+        'PL' => [
+            'PL-DS' => 'Dolnośląskie',
+            'PL-KP' => 'Kujawsko-Pomorskie',
+            'PL-LU' => 'Lubelskie',
+            'PL-LB' => 'Lubuskie',
+            'PL-LD' => 'Łódzkie',
+            'PL-MA' => 'Małopolskie',
+            'PL-MZ' => 'Mazowieckie',
+            'PL-OP' => 'Opolskie',
+            'PL-PK' => 'Podkarpackie',
+            'PL-PD' => 'Podlaskie',
+            'PL-PM' => 'Pomorskie',
+            'PL-SL' => 'Śląskie',
+            'PL-SK' => 'Świętokrzyskie',
+            'PL-WN' => 'Warmińsko-Mazurskie',
+            'PL-WP' => 'Wielkopolskie',
+            'PL-ZP' => 'Zachodniopomorskie',
+        ],
     ];
+}
+
+function stavoSchoolRegionOptions(string $country = 'DE'): array
+{
+    $catalog = stavoSchoolRegionCatalog();
+    $regions = $catalog[$country] ?? $catalog['DE'];
+    if ($country !== 'DE' && isset($catalog[$country])) {
+        $regions[$country] = 'Region noch nicht angegeben (Bestandswert)';
+    }
+    return $regions;
+}
+
+function stavoSchoolRegionFieldLabel(string $country): string
+{
+    return match ($country) {
+        'DE', 'AT' => 'Bundesland der Schule',
+        'FR' => 'Region der Schule',
+        'LU' => 'Kanton der Schule',
+        'US' => 'Bundesstaat / District der Schule',
+        'GB' => 'Region / Landesteil der Schule',
+        'PL' => 'Woiwodschaft der Schule',
+        default => 'Region der Schule',
+    };
+}
+
+function stavoSchoolRegionOptionsJson(): string
+{
+    $regionsByCountry = [];
+    $labelsByCountry = [];
+    foreach (stavoSchoolRegionCatalog() as $country => $regions) {
+        if ($country !== 'DE') {
+            $regions[$country] = 'Region noch nicht angegeben (Bestandswert)';
+        }
+        $regionsByCountry[$country] = $regions;
+        $labelsByCountry[$country] = stavoSchoolRegionFieldLabel($country);
+    }
+    $json = json_encode([
+        'regions' => $regionsByCountry,
+        'labels' => $labelsByCountry,
+    ], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_HEX_TAG);
+    return is_string($json) ? $json : '{}';
+}
+
+function stavoSetupFailureMessage(Throwable $exception): string
+{
+    $reference = bin2hex(random_bytes(6));
+    $diagnostic = preg_replace('/[\r\n]+/', ' ', $exception->getMessage()) ?? '';
+    $diagnostic = preg_replace('/\b(password|pass|pwd)\s*=\s*\S+/i', '$1=[redacted]', $diagnostic) ?? '';
+    error_log(
+        'STAVO setup failure ' . $reference . ' [' . get_class($exception) . ']: '
+        . substr($diagnostic, 0, 1000)
+    );
+
+    $isDatabaseFailure = $exception instanceof PDOException
+        || str_contains($exception->getMessage(), 'Datenbankverbindung fehlgeschlagen:');
+    if ($isDatabaseFailure) {
+        return 'Datenbankverbindung abgelehnt oder fehlgeschlagen (Referenz ' . $reference
+            . '). Prüfe Datenbank-Host, Datenbankname, Benutzername und Passwort sowie die Rechte des Datenbankkontos. '
+            . 'Bei einem externen Datenbankserver muss der Webserver-Host ebenfalls zugelassen sein. '
+            . 'Das Passwort wird aus Sicherheitsgründen nicht in der Fehlermeldung angezeigt.';
+    }
+
+    return 'Einrichtung fehlgeschlagen (Referenz ' . $reference
+        . '). Bitte prüfe die Serverprotokolle oder gib der Administration nur diese Referenz weiter.';
 }
 
 function stavoCountryOptions(): array
@@ -3194,13 +3383,13 @@ function ensureStavoConfiguredOrRenderSetup(): bool
         $schoolTimezone = $_POST['school_timezone'] ?? '';
 
         $setupErrors = [];
-        if (!is_string($schoolRegion) || !array_key_exists($schoolRegion, stavoSchoolRegionOptions())) {
-            $setupErrors[] = 'Bitte eine gültige Region auswählen.';
-            $schoolRegion = '';
-        }
         if (!is_string($schoolCountry) || !array_key_exists($schoolCountry, stavoCountryOptions())) {
             $setupErrors[] = 'Bitte ein gültiges Land auswählen.';
             $schoolCountry = 'DE';
+        }
+        if (!is_string($schoolRegion) || !array_key_exists($schoolRegion, stavoSchoolRegionOptions($schoolCountry))) {
+            $setupErrors[] = 'Bitte eine gültige Region für das ausgewählte Land auswählen.';
+            $schoolRegion = '';
         }
         if (!is_string($schoolTimezone) || !array_key_exists($schoolTimezone, stavoTimezoneOptions())) {
             $setupErrors[] = 'Bitte eine gültige IANA-Zeitzone auswählen.';
@@ -3312,7 +3501,7 @@ function ensureStavoConfiguredOrRenderSetup(): bool
                     exit;
                 }
             } catch (Throwable $e) {
-                $setupErrors[] = 'Einrichtung fehlgeschlagen: ' . $e->getMessage();
+                $setupErrors[] = stavoSetupFailureMessage($e);
             }
         }
 
@@ -3557,12 +3746,14 @@ function renderStavoSetupPage(
         <div class="setup-field">
           <label for="db_pass">Datenbank-Passwort</label>
           <input id="db_pass" name="db_pass" type="password" autocomplete="new-password">
+          <small>Bei „Access denied“ Host, Datenbanknutzer, Passwort und Datenbankrechte prüfen. Bei Container-Hosting ist der Datenbank-Host oft der Dienstname statt „localhost“; STAVO kann keine Datenbankkonten oder Serverrechte anlegen.</small>
         </div>
       <?php endif; ?>
 
       <div class="setup-field">
         <label for="school_country">Land der Schule</label>
-        <select id="school_country" name="school_country" required>
+        <select id="school_country" name="school_country" required
+                data-region-options="<?= $esc(stavoSchoolRegionOptionsJson()) ?>">
           <?php foreach (stavoCountryOptions() as $countryCode => $countryLabel): ?>
             <option value="<?= $esc($countryCode) ?>" <?= $schoolCountry === $countryCode ? 'selected' : '' ?>><?= $esc($countryLabel) ?></option>
           <?php endforeach; ?>
@@ -3578,10 +3769,10 @@ function renderStavoSetupPage(
         <small>Datum und Uhrzeit werden automatisch an diese Zeitzone angepasst. Die Browser-Zeitzone wird im laufenden Betrieb zusätzlich verwendet.</small>
       </div>
       <div class="setup-field">
-        <label for="school_region">Bundesland / Region der Schule</label>
+        <label for="school_region"><?= $esc(stavoSchoolRegionFieldLabel($schoolCountry)) ?></label>
         <select id="school_region" name="school_region" required>
           <option value="">Bitte auswählen</option>
-          <?php foreach (stavoSchoolRegionOptions() as $regionCode => $regionLabel): ?>
+          <?php foreach (stavoSchoolRegionOptions($schoolCountry) as $regionCode => $regionLabel): ?>
             <option value="<?= $esc($regionCode) ?>" <?= $schoolRegion === $regionCode ? 'selected' : '' ?>><?= $esc($regionLabel) ?></option>
           <?php endforeach; ?>
         </select>

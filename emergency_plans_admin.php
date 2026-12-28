@@ -26,7 +26,7 @@ $settingsStmt->execute();
 $settingsRaw = $settingsStmt->fetchColumn();
 $schoolSettings = is_string($settingsRaw) ? json_decode($settingsRaw, true) : [];
 $schoolSettings = is_array($schoolSettings) ? $schoolSettings : [];
-$schoolRegions = stavoSchoolRegionOptions();
+$schoolRegions = stavoSchoolRegionOptions((string) ($schoolSettings['school_country'] ?? 'DE'));
 $schoolRegionCode = is_string($schoolSettings['school_region'] ?? null) ? $schoolSettings['school_region'] : '';
 $schoolRegionLabel = $schoolRegions[$schoolRegionCode] ?? 'Nicht konfiguriert';
 

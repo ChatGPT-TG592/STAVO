@@ -32,6 +32,13 @@ try {
     if ($ping !== 1 || (int) $tables !== 2) {
         stavoHealthRespond(503, 'unavailable');
     }
+    $systemState = $db->prepare(
+        "SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'system_started' LIMIT 1"
+    );
+    $systemState->execute();
+    if ($systemState->fetchColumn() !== '1') {
+        stavoHealthRespond(503, 'system_stopped');
+    }
     stavoHealthRespond(200, 'ok');
 } catch (Throwable $exception) {
     $diagnostic = preg_replace('/[\r\n]+/', ' ', $exception->getMessage()) ?? '';

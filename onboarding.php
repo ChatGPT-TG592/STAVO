@@ -76,7 +76,7 @@ $steps = [
         'items' => [
             'Melde dich nur mit deinem eigenen Konto an und teile weder Passwort noch Wiederherstellungscodes.',
             'Ein fehlender Menüpunkt bedeutet nicht unbedingt einen Fehler: Das Modul kann ausgeschaltet sein oder dein Konto besitzt dafür keine Berechtigung.',
-            'Dein von der Schule vorgesehener Einstieg: ' . $roleLabel . ' · <a href="' . htmlspecialchars($portal, ENT_QUOTES, 'UTF-8') . '">Bereich öffnen</a>.',
+            'Dein von der Schule vorgesehener Einstieg: ' . $roleLabel . ' (nach Abschluss dieser Einführung erreichbar).',
         ],
     ],
     [
@@ -95,30 +95,115 @@ $steps = [
         'items' => [
             '<a href="handbook.php">Handbuch öffnen</a> · Suche dort den Abschnitt passend zu deiner Aufgabe.',
             'Bei Zugriffs- oder Kontofragen wende dich an die STAVO-Administration deiner Schule.',
-            'STAVO-Monitorhinweise und die Notfallsperre sind keine Alarmierung von Einsatzkräften. Im echten Notfall gelten die offiziellen schulischen Abläufe und örtlichen Notrufwege.',
-        ],
-    ],
-    [
-        'title' => 'Abschluss: kurz prüfen',
-        'intro' => 'Beantworte die Frage und bestätige, dass du weißt, wie du sicher mit deinem Konto und den Schuldaten umgehst.',
-        'items' => [
-            'Bei einem Bereich, den du für deine Aufgabe nicht verwenden darfst, solltest du nicht nach einem Umweg suchen, sondern deine Administration fragen.',
-            'Mit dem Abschluss wird diese Einführung für dein Konto gespeichert. Das Handbuch bleibt weiterhin verfügbar.',
+            'STAVO-Monitorhinweise und die Systemabschaltung sind keine Alarmierung von Einsatzkräften. Im echten Notfall gelten die offiziellen schulischen Abläufe und örtlichen Notrufwege.',
         ],
     ],
 ];
 
-$progressStmt = $db->prepare(
-    "INSERT IGNORE INTO `stavo_user_onboarding` (`user_id`) VALUES (:user_id)"
-);
-$progressStmt->execute([':user_id' => $userId]);
-$progressStmt = $db->prepare(
-    "SELECT `current_step`, `completed_version` FROM `stavo_user_onboarding`
-     WHERE `user_id` = :user_id LIMIT 1"
-);
-$progressStmt->execute([':user_id' => $userId]);
-$progress = $progressStmt->fetch();
-if (is_array($progress) && (string) $progress['completed_version'] === STAVO_ONBOARDING_VERSION) {
+$roleSteps = match ($role) {
+    'admin' => [
+        [
+            'title' => 'Administration: Standort und Grunddaten einrichten',
+            'intro' => 'Die Auswahl von Land, Region und Zeitzone aus der Ersteinrichtung ist gespeichert. Vor dem regulären Schulbetrieb prüfst du die übrigen Angaben.',
+            'items' => [
+                'Öffne nach Abschluss der Einführung im Team-Studio „Design & Texte“ und trage Schulname, Kontaktstellen, Logos und die für deinen Standort freigegebenen rechtlichen Hinweise ein.',
+                'Prüfe, ob Land, Region und Zeitzone zur Schule passen. Zeitangaben und regionale Notfallpläne hängen von diesen Werten ab.',
+                '<a href="handbook.php#administration">Zum Handbuch: Betreiber- und Standorteinrichtung</a>.',
+            ],
+        ],
+        [
+            'title' => 'Administration: Konten, Gruppen und Rechte',
+            'intro' => 'Richte zuerst die verantwortlichen Personen ein und vergib nur die Rechte, die ihre jeweilige Aufgabe benötigt.',
+            'items' => [
+                'Lege Teamkonten im Bereich „Konten“ an. Lehrkräfte und andere Staff-Konten müssen MFA einrichten; teile keine Passwörter oder Wiederherstellungscodes.',
+                'Erstelle in „Gruppen & Zugriffsrechte“ passende Gruppen und eigene Personalrollen, zum Beispiel Sekretariat oder Hausmeister. Eine Rollenbezeichnung allein vergibt keine zusätzlichen Rechte.',
+                'Verknüpfe Elternkonten ausschließlich mit geprüften Schülerprofilen und kontrolliere individuelle Freigaben.',
+            ],
+        ],
+        [
+            'title' => 'Administration: Funktionen und Schulbetrieb vorbereiten',
+            'intro' => 'Aktiviere nur benötigte Module und fülle Bereiche schrittweise mit geprüften, notwendigen Angaben.',
+            'items' => [
+                'Unter „Backup & System“ schaltest du nur die für die Schule freigegebenen Module ein. Prüfe danach den direkten Seitenaufruf und die Rechte einer passenden Testrolle.',
+                'Richte Klassen, zuständige Lehrkräfte, Stunden- und Vertretungspläne sowie veröffentlichte Kalender- und Startseiteninhalte ein. Verwende keine echten Schuldaten, bevor Datenschutz und Freigabe geklärt sind.',
+                'Plane ein vollständiges Datenbank-Backup samt Wiederherstellungstest. Der STAVO-Export allein ist kein vollständiges Backup; der Healthcheck prüft keine fachliche Vollständigkeit.',
+                '<a href="handbook.php#administration">Zum Handbuch: vollständige Admin-Checkliste</a>.',
+            ],
+        ],
+    ],
+    'teacher' => [
+        [
+            'title' => 'Lehrkraft: Klassen und Tagesablauf',
+            'intro' => 'Das Lehrer-Portal zeigt nur Funktionen und Klassen, für die dein Konto freigeschaltet wurde.',
+            'items' => [
+                'Prüfe deinen Stunden- und Vertretungsplan. Melde falsche Zuordnungen der Administration, statt Konten oder Klassen selbst zu umgehen.',
+                'Im Lehrer-Portal liegen – je nach Berechtigung – Anwesenheit, Aufgaben, Klassenbuch und Entschuldigungen.',
+                'Eine Online-Entschuldigung ist noch keine schulische Genehmigung. Beachte weiterhin die offiziellen Fristen und Abläufe.',
+            ],
+        ],
+        [
+            'title' => 'Lehrkraft: Leistungen und sensible Angaben',
+            'intro' => 'Noten, Anwesenheit und Schülerunterlagen sind besonders schützenswert.',
+            'items' => [
+                'Erfasse Angaben nur für zugewiesene Klassen und prüfe vor dem Speichern die ausgewählte Klasse und Person.',
+                'Noten werden erst nach der vorgesehenen Freigabe sichtbar. Eltern sehen nur freigegebene Angaben zu verknüpften Profilen.',
+                'Korrigiere einen Eintrag über den vorgesehenen Schulweg und teile keine Listen über private Dienste.',
+            ],
+        ],
+    ],
+    'student', 'parent' => [
+        [
+            'title' => 'Schüler:innen und Eltern: Profil und freigegebene Informationen',
+            'intro' => 'Der Schüler- und Elternbereich zeigt nur schulisch zugeordnete und freigegebene Inhalte.',
+            'items' => [
+                'Eltern prüfen, ob sie das richtige verknüpfte Schülerprofil geöffnet haben. Frage bei einer falschen oder fehlenden Zuordnung die Administration.',
+                'Prüfe veröffentlichte Termine, Aufgaben und Klassenbuchinformationen regelmäßig; kurzfristige Änderungen können zusätzlich über offizielle Schulkanäle kommen.',
+                'Nutze nur das eigene Konto. Bitte teile weder Zugangsdaten noch private Ansichten oder Dokumente weiter.',
+            ],
+        ],
+        [
+            'title' => 'Schüler:innen und Eltern: Abgaben und Rückmeldungen',
+            'intro' => 'Abgaben und Entschuldigungen werden an die Schule übermittelt, aber nicht automatisch genehmigt.',
+            'items' => [
+                'Lade bei Aufgaben nur die verlangten Inhalte hoch. Prüfe vor dem Absenden, ob Foto und Datei keine unnötigen privaten Angaben enthalten.',
+                'Bei einer Entschuldigung hältst du dich zusätzlich an die von der Schule vorgegebenen Fristen und Kontaktwege.',
+                'Wenn ein Status unklar ist, sende nicht wiederholt dieselbe Abgabe, sondern frage die zuständige Lehrkraft oder das Sekretariat.',
+            ],
+        ],
+    ],
+    default => [
+        [
+            'title' => 'Schulteam: dein Arbeitsbereich',
+            'intro' => 'Deine Gruppe und individuellen Berechtigungen bestimmen, welche Aufgaben und Daten du sehen darfst.',
+            'items' => [
+                'Öffne nur den Bereich, der zu deiner Aufgabe gehört. Eigene Personalrollen wie Hausmeister oder Sekretariat erhalten ihre Rechte separat.',
+                'Prüfe Empfänger:innen, Klassen und Sichtbarkeit, bevor du interne Inhalte speicherst oder versendest.',
+                'Wenn ein Menüpunkt fehlt oder eine Aktion gesperrt ist, bitte die Administration um eine Rechteprüfung.',
+            ],
+        ],
+        [
+            'title' => 'Schulteam: Inhalte sicher bearbeiten',
+            'intro' => 'Auch bearbeitbare Inhalte können personenbezogene oder vertrauliche Angaben enthalten.',
+            'items' => [
+                'Verwende nur notwendige und freigegebene Daten und prüfe Änderungen vor dem Speichern.',
+                'Veröffentliche keine internen Informationen versehentlich auf der Startseite oder einem öffentlichen Monitor.',
+                'Melde versehentliche Änderungen oder Offenlegungen sofort über den schulischen Meldeweg.',
+            ],
+        ],
+    ],
+};
+$completionStep = [
+    'title' => 'Abschluss: kurz prüfen',
+    'intro' => 'Beantworte die Frage und bestätige, dass du weißt, wie du sicher mit deinem Konto und den Schuldaten umgehst.',
+    'items' => [
+        'Bei einem Bereich, den du für deine Aufgabe nicht verwenden darfst, solltest du nicht nach einem Umweg suchen, sondern deine Administration fragen.',
+        'Mit dem Abschluss wird diese Einführung für dein Konto gespeichert. Das Handbuch bleibt weiterhin verfügbar.',
+    ],
+];
+$steps = array_merge($steps, $roleSteps, [$completionStep]);
+
+$progress = stavoGetOnboardingProgress($db, $userId);
+if ((string) $progress['completed_version'] === STAVO_ONBOARDING_VERSION) {
     header('Location: ' . $portal, true, 303);
     exit;
 }
@@ -201,7 +286,6 @@ $progressPercent = (int) round((($currentStep + 1) / count($steps)) * 100);
     <nav aria-label="Hilfe">
       <ul class="nav-list">
         <li><a href="handbook.php">Handbuch</a></li>
-        <li><a href="<?= $escape($portal) ?>">Mein Bereich</a></li>
       </ul>
     </nav>
   </div>

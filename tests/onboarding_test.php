@@ -10,7 +10,7 @@ function expectOnboarding(bool $condition, string $message): void
     }
 }
 
-expectOnboarding(STAVO_LATEST_SCHEMA_VERSION === 29, 'Onboarding-Migration muss im aktuellen Schema enthalten sein.');
+expectOnboarding(STAVO_LATEST_SCHEMA_VERSION >= 29, 'Onboarding-Migration muss im aktuellen Schema enthalten sein.');
 expectOnboarding(stavoOnboardingStepAfter(0, 'next', 5) === 1, 'Einführung muss genau einen Schritt weitergehen.');
 expectOnboarding(stavoOnboardingStepAfter(1, 'back', 5) === 0, 'Einführung muss einen Schritt zurückgehen können.');
 expectOnboarding(stavoOnboardingStepAfter(0, 'back', 5) === null, 'Einführung darf nicht vor den ersten Schritt zurückspringen.');
@@ -36,17 +36,27 @@ expectOnboarding(
 );
 expectOnboarding(
     is_string($tutorialSource)
+    && is_string($configSource)
     && str_contains($tutorialSource, 'name="csrf_token"')
     && str_contains($tutorialSource, 'ask_school_admin')
-    && str_contains($tutorialSource, 'completed_version'),
-    'Einführung benötigt CSRF-Schutz, Wissensfrage und gespeicherten Abschluss.'
+    && str_contains($tutorialSource, 'completed_version')
+    && str_contains($configSource, 'in_progress:')
+    && str_contains($tutorialSource, 'Administration: Standort und Grunddaten einrichten')
+    && str_contains($tutorialSource, 'Lehrkraft: Klassen und Tagesablauf')
+    && str_contains($tutorialSource, 'Schüler:innen und Eltern: Profil und freigegebene Informationen'),
+    'Einführung benötigt versionierten Fortschritt, Rollen-Tutorials, CSRF-Schutz und gespeicherten Abschluss.'
 );
 expectOnboarding(
     is_string($handbookSource)
     && str_contains($handbookSource, 'id="sicherheit"')
     && str_contains($handbookSource, 'id="portale"')
-    && str_contains($handbookSource, 'id="probleme"'),
-    'Handbuch benötigt Portale, Sicherheit und Fehlerhilfe.'
+    && str_contains($handbookSource, 'id="probleme"')
+    && str_contains($handbookSource, 'id="setup-checklist"'),
+    'Handbuch benötigt Portale, Sicherheit, Fehlerhilfe und ein vollständiges Setup-Tutorial.'
+);
+expectOnboarding(
+    is_string($configSource) && str_contains($configSource, 'STAVO Schritt für Schritt einrichten'),
+    'Die Ersteinrichtung muss als geführter Ablauf mit verständlichen Schritten erklärt werden.'
 );
 
 echo "Onboarding checks passed.\n";

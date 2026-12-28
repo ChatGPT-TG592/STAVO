@@ -156,12 +156,24 @@ foreach ($authKeys as $key) {
 
   <section id="sicherheit" class="surface handbook-section">
     <h2>8. Notfallhinweise und Grenzen</h2>
-    <p>Die Notfallsperre in STAVO ist eine Zugriffssperre innerhalb der Anwendung. Monitorhinweise sind keine Sirene, kein Notruf und keine externe Alarmierung. Bei Gefahr gelten die offiziellen Notfallpläne deiner Schule und die örtlichen Notrufwege. Die Anwendung darf diese nicht ersetzen.</p>
+    <p>Die Systemabschaltung in STAVO sperrt den Zugriff innerhalb der Anwendung. Monitorhinweise sind keine Sirene, kein Notruf und keine externe Alarmierung. Bei Gefahr gelten die offiziellen Notfallpläne deiner Schule und die örtlichen Notrufwege. Die Anwendung darf diese nicht ersetzen.</p>
     <p>Notfallpläne und regionale Abläufe müssen durch die Schule geprüft und aktuell gehalten werden. Verlasse dich nicht auf einen unverifizierten Bildschirmhinweis, wenn die Situation vor Ort anderes erfordert.</p>
   </section>
 
   <section id="administration" class="surface handbook-section">
     <h2>9. Hinweise für Administration</h2>
+    <h3 id="setup-checklist">Einrichtungs-Tutorial: von der Installation bis zum Schulbetrieb</h3>
+    <ol>
+      <li><strong>Server sicher starten.</strong> Für Docker Compose im Repository <code>sh scripts/start-stavo.sh</code> ausführen. Beim ersten Start werden Datenbank, Datenbanknutzer und zufällige Zugangsschlüssel angelegt. Die geschützte <code>.env</code>-Datei sichern und niemals veröffentlichen. Bei manueller Bereitstellung Datenbank, dedizierten Nutzer und <code>STAVO_APP_KEY</code> als Server-Secrets vorbereiten.</li>
+      <li><strong>Ersteinrichtung abschließen.</strong> Land, Region und IANA-Zeitzone sorgfältig auswählen und das erste Admin-Konto anlegen. Das Admin-Passwort darf nicht mit einem Datenbank- oder Serverpasswort identisch sein.</li>
+      <li><strong>MFA und Wiederherstellung sichern.</strong> TOTP für das Admin-Konto aktivieren und Wiederherstellungscodes an einem geschützten, getrennten Ort aufbewahren. Danach am roten Startknopf STAVO starten. Ohne aktiven Admin-Zugang kann die Anwendung nicht wieder eingeschaltet werden.</li>
+      <li><strong>Schulprofil und Betriebshinweise pflegen.</strong> Im Team-Studio unter „Design &amp; Texte“ Schulname, Kontaktstellen, Logos und standortbezogene Hinweise ergänzen. Datenschutz, Impressum und Einsatzfreigaben müssen von der Schule geprüft werden.</li>
+      <li><strong>Konten, Rollen und Gruppen einrichten.</strong> Im Bereich „Konten“ nur benötigte Konten anlegen. Unter „Gruppen &amp; Zugriffsrechte“ Gruppen und eigene Personalrollen erstellen; Rechte nach dem Mindestbedarf vergeben und Eltern nur mit geprüften Schülerprofilen verknüpfen.</li>
+      <li><strong>Module und Inhalte freigeben.</strong> Unter „Backup &amp; System“ nur freigegebene Module aktivieren. Danach Klassen, Lehrkräfte, Stundenpläne, Kalender, Ankündigungen, Monitorfolien und weitere Inhalte schrittweise einrichten. Prüfe Sichtbarkeit und Berechtigungen, bevor Inhalte veröffentlicht werden.</li>
+      <li><strong>Sicherheit und Wiederherstellung testen.</strong> Mit Testkonten die erwarteten Rollen und Zugriffsgrenzen prüfen. Ein vollständiges Datenbank-Backup und einen Wiederherstellungstest außerhalb der App planen; der verschlüsselte STAVO-Teildatenexport ersetzt kein Datenbank-Backup.</li>
+      <li><strong>Einführung für alle Konten beachten.</strong> Nach der Anmeldung muss jedes Konto die rollenbezogene STAVO-Einführung abschließen. Erst danach sind die normalen Bereiche freigeschaltet. Das Handbuch bleibt jederzeit zum Nachschlagen verfügbar.</li>
+    </ol>
+    <p>Die Systemsteuerung kann STAVO vollständig not-abschalten. Danach bleibt für einen aktiven Admin nur die Anmeldung und der Startknopf erreichbar. Bereits veröffentlichte statische Dateien und Offline-Cache-Inhalte lassen sich damit nicht rückwirkend sperren; sensible Daten daher nie in öffentliche Dateien oder Offline-Inhalte legen.</p>
     <ul>
       <li>Richte Schulname, Kontakt- und Rechtsinformationen, Zeitzone, Module, Gruppen und Rollen passend zur konkreten Schule ein.</li>
       <li>Vergib Berechtigungen nach Aufgaben und Mindestbedarf; deaktiviere nicht mehr benötigte Konten zeitnah.</li>

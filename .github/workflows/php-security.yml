@@ -12,8 +12,24 @@ permissions:
 
 jobs:
   php:
-    name: PHP syntax and session checks
+    name: PHP and database regression checks
     runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: test-root-password
+          MARIADB_DATABASE: stavo_test
+          MARIADB_USER: stavo_test
+          MARIADB_PASSWORD: test-app-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+          --health-start-period=30s
     steps:
       - uses: actions/checkout@v7
       - name: Check PHP syntax
@@ -28,6 +44,15 @@ jobs:
         run: php tests/accessibility_theme_test.php
       - name: Check runtime failure responses
         run: php tests/runtime_reliability_test.php
+      - name: Check Docker secret generator
+        run: sh tests/docker_env_test.sh
+      - name: Check clean database bootstrap
+        env:
+          STAVO_DB_HOST: 127.0.0.1
+          STAVO_DB_NAME: stavo_test
+          STAVO_DB_USER: stavo_test
+          STAVO_DB_PASS: test-app-password
+        run: php tests/database_bootstrap_test.php
       - name: Check onboarding
         run: php tests/onboarding_test.php
       - name: Check school country and region options

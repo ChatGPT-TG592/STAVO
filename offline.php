@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/db_config.php';
+stavoStartSession();
+if (!ensureStavoConfiguredOrRenderSetup()) {
+    exit;
+}
+
 header('Cache-Control: no-store');
 ?>
 <!doctype html>

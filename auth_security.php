@@ -177,6 +177,13 @@ function stavoUserRequiresMfa(PDO $db, string $username): bool
     return $role !== '' && !in_array($role, ['student', 'parent'], true);
 }
 
+function stavoSessionPasswordGenerationMatches(array $sessionGenerations, string $username, int $accountGeneration): bool
+{
+    $sessionGeneration = $sessionGenerations[strtolower(trim($username))] ?? null;
+    return (is_int($sessionGeneration) || (is_string($sessionGeneration) && ctype_digit($sessionGeneration)))
+        && (int) $sessionGeneration === $accountGeneration;
+}
+
 function stavoEnforceMfaSession(PDO $db): void
 {
     if (session_status() !== PHP_SESSION_ACTIVE) {
@@ -188,6 +195,15 @@ function stavoEnforceMfaSession(PDO $db): void
     );
     $tableStmt->execute();
     if (!$tableStmt->fetchColumn()) {
+        return;
+    }
+    $generationColumnStmt = $db->prepare(
+        "SELECT 1 FROM information_schema.columns
+         WHERE table_schema = DATABASE() AND table_name = 'stavo_users'
+           AND column_name = 'password_session_generation' LIMIT 1"
+    );
+    $generationColumnStmt->execute();
+    if (!$generationColumnStmt->fetchColumn()) {
         return;
     }
     $contexts = [
@@ -202,7 +218,40 @@ function stavoEnforceMfaSession(PDO $db): void
     $changed = false;
     foreach ($contexts as $userKey => $roleKey) {
         $username = $_SESSION[$userKey] ?? null;
-        if (!is_string($username) || $username === '' || !stavoUserRequiresMfa($db, $username)) {
+        if (!is_string($username) || $username === '') {
+            continue;
+        }
+        $accountStmt = $db->prepare(
+            "SELECT `role`, `password_session_generation` FROM `stavo_users`
+             WHERE LOWER(`username`) = :username AND `active` = 1 LIMIT 1"
+        );
+        $accountStmt->execute([':username' => strtolower(trim($username))]);
+        $account = $accountStmt->fetch();
+        if (!is_array($account)) {
+            unset($_SESSION[$userKey]);
+            if ($roleKey !== null) {
+                unset($_SESSION[$roleKey]);
+            }
+            $changed = true;
+            continue;
+        }
+        $sessionGenerations = is_array($_SESSION['stavo_password_generations'] ?? null)
+            ? $_SESSION['stavo_password_generations']
+            : [];
+        if (!stavoSessionPasswordGenerationMatches(
+            $sessionGenerations,
+            $username,
+            (int) $account['password_session_generation']
+        )) {
+            unset($_SESSION[$userKey]);
+            if ($roleKey !== null) {
+                unset($_SESSION[$roleKey]);
+            }
+            unset($_SESSION['stavo_password_generations'][strtolower(trim($username))]);
+            $changed = true;
+            continue;
+        }
+        if (!stavoUserRequiresMfa($db, $username)) {
             continue;
         }
         if (empty($verifiedUsers[strtolower($username)])) {
@@ -256,13 +305,20 @@ function stavoLoginIsRateLimited(PDO $db, string $username): bool
 {
     $db->exec("DELETE FROM `stavo_auth_attempts` WHERE `updated_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 2 DAY)");
     $scopes = stavoAuthAttemptScopes($db, $username);
-    $placeholders = implode(',', array_fill(0, count($scopes), '?'));
-    $stmt = $db->prepare(
-        "SELECT 1 FROM `stavo_auth_attempts`
-         WHERE `scope_hash` IN ({$placeholders}) AND `blocked_until` > CURRENT_TIMESTAMP LIMIT 1"
+    $accountStmt = $db->prepare(
+        "SELECT `blocked_until` FROM `stavo_auth_attempts`
+         WHERE `scope_hash` = :scope AND `blocked_until` > CURRENT_TIMESTAMP LIMIT 1"
     );
-    $stmt->execute($scopes);
-    $blocked = (bool) $stmt->fetchColumn();
+    $accountStmt->execute([':scope' => $scopes[0]]);
+    $blocked = (bool) $accountStmt->fetchColumn();
+    if (!$blocked) {
+        $ipStmt = $db->prepare(
+            "SELECT `blocked_until` FROM `stavo_auth_attempts`
+             WHERE `scope_hash` = :scope AND `blocked_until` > CURRENT_TIMESTAMP LIMIT 1"
+        );
+        $ipStmt->execute([':scope' => $scopes[1]]);
+        $blocked = (bool) $ipStmt->fetchColumn();
+    }
     if ($blocked) {
         $_SESSION['stavo_login_rate_limited'] = true;
     }
@@ -271,30 +327,51 @@ function stavoLoginIsRateLimited(PDO $db, string $username): bool
 
 function stavoRecordFailedLogin(PDO $db, string $username, bool $includeAccount = true): void
 {
-    $stmt = $db->prepare(
-        "INSERT INTO `stavo_auth_attempts` (`scope_hash`, `failed_attempts`, `window_started_at`)
-         VALUES (:scope, 1, CURRENT_TIMESTAMP)
-         ON DUPLICATE KEY UPDATE
-          `blocked_until` = CASE
-            WHEN `window_started_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE) THEN NULL
-            WHEN `failed_attempts` >= 4 THEN DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE)
-            ELSE `blocked_until`
-          END,
-          `failed_attempts` = CASE
-            WHEN `window_started_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE) THEN 1
-            ELSE `failed_attempts` + 1
-          END,
-          `window_started_at` = CASE
-            WHEN `window_started_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE) THEN CURRENT_TIMESTAMP
-            ELSE `window_started_at`
-          END"
-    );
     $scopes = stavoAuthAttemptScopes($db, $username);
-    if (!$includeAccount) {
-        $scopes = array_slice($scopes, 1);
-    }
-    foreach ($scopes as $scope) {
+    $scopeConfig = [
+        0 => $includeAccount ? ['threshold' => 5, 'account' => true] : null,
+        1 => ['threshold' => 20, 'account' => false],
+    ];
+    foreach ($scopeConfig as $scopeIndex => $config) {
+        if ($config === null) {
+            continue;
+        }
+        $scope = $scopes[$scopeIndex];
+        $stmt = $db->prepare(
+            "INSERT INTO `stavo_auth_attempts` (`scope_hash`, `failed_attempts`, `window_started_at`)
+             VALUES (:scope, 1, CURRENT_TIMESTAMP)
+             ON DUPLICATE KEY UPDATE
+              `failed_attempts` = CASE
+                WHEN `window_started_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE) THEN 1
+                ELSE `failed_attempts` + 1
+              END,
+              `window_started_at` = CASE
+                WHEN `window_started_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE) THEN CURRENT_TIMESTAMP
+                ELSE `window_started_at`
+              END"
+        );
         $stmt->execute([':scope' => $scope]);
+
+        $read = $db->prepare(
+            "SELECT `failed_attempts`, `window_started_at`
+             FROM `stavo_auth_attempts` WHERE `scope_hash` = :scope LIMIT 1"
+        );
+        $read->execute([':scope' => $scope]);
+        $row = $read->fetch();
+        $attempts = (int) ($row['failed_attempts'] ?? 0);
+        $withinWindow = is_array($row)
+            && strtotime((string) $row['window_started_at']) >= time() - 900;
+        if ($withinWindow && $attempts >= $config['threshold']) {
+            $seconds = $config['account']
+                ? min(3600, 60 * (2 ** min(6, $attempts - $config['threshold'])))
+                : 900;
+            $block = $db->prepare(
+                "UPDATE `stavo_auth_attempts`
+                 SET `blocked_until` = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL :seconds SECOND)
+                 WHERE `scope_hash` = :scope"
+            );
+            $block->execute([':seconds' => $seconds, ':scope' => $scope]);
+        }
     }
 }
 
@@ -315,11 +392,12 @@ function stavoConsumeRateLimitNotice(): bool
 function stavoCompleteMfaLogin(PDO $db, string $username, string $context): void
 {
     $stmt = $db->prepare(
-        "SELECT `role` FROM `stavo_users`
+        "SELECT `role`, `password_session_generation` FROM `stavo_users`
          WHERE LOWER(`username`) = :username AND `active` = 1 LIMIT 1"
     );
     $stmt->execute([':username' => strtolower($username)]);
-    $role = strtolower((string) ($stmt->fetchColumn() ?? ''));
+    $account = $stmt->fetch();
+    $role = strtolower((string) ($account['role'] ?? ''));
     if ($role === '' || !in_array($context, ['admin', 'teacher', 'hub', 'student_parent'], true)) {
         throw new RuntimeException('Das Konto ist nicht mehr aktiv oder die MFA-Anmeldung ist ungültig.');
     }
@@ -341,6 +419,7 @@ function stavoCompleteMfaLogin(PDO $db, string $username, string $context): void
         $_SESSION['stavo_mfa_authenticated_users'] = [];
     }
     $_SESSION['stavo_mfa_authenticated_users'][strtolower($username)] = true;
+    stavoSyncSessionPasswordGeneration($db, $username);
     unset(
         $_SESSION['stavo_mfa_pending_user'],
         $_SESSION['stavo_mfa_pending_context'],

@@ -257,6 +257,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
                 $_SESSION['stavo_teacher_user'] = $u;
                 $_SESSION['stavo_teacher_role'] = $role;
                 stavoMarkAuthenticatedSession();
+                stavoSyncSessionPasswordGeneration($db, $u);
                 stavoWriteAuditLog($db, $u, 'auth.teacher_login', 'session', $u, 'Login Lehrer-Portal');
                 header('Location: teachers.php');
                 exit;
@@ -1398,6 +1399,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
     <nav aria-label="Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
+        <li><a href="handbook.php">Handbuch</a></li>
         <li><a href="stavo_hub.php">Team &amp; Hilfe</a></li>
         <li><a href="display.php?audience=teachers">Lehrer-Monitor</a></li>
         <?php if ($tUser !== null && $gradesManage): ?><li><a href="#gradebook">Leistungsbuch</a></li><?php endif; ?>

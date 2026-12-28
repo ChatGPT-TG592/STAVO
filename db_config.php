@@ -5,8 +5,9 @@ const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
 const STAVO_DB_CONNECT_TIMEOUT_SECONDS = 5;
-const STAVO_LATEST_SCHEMA_VERSION = 27;
-const STAVO_APP_VERSION = '5.6.3';
+const STAVO_LATEST_SCHEMA_VERSION = 29;
+const STAVO_APP_VERSION = '5.7.6';
+const STAVO_ONBOARDING_VERSION = '1.0';
 
 require_once __DIR__ . '/auth_security.php';
 require_once __DIR__ . '/backup_crypto.php';
@@ -362,6 +363,73 @@ function stavoMarkAuthenticatedSession(): void
     $_SESSION['stavo_last_activity_at'] = $now;
 }
 
+function stavoOnboardingRequiredForSession(PDO $db): bool
+{
+    $contexts = ['stavo_db_user', 'stavo_teacher_user', 'stavo_hub_user', 'stavo_sp_user'];
+    $checkedUsers = [];
+    $stmt = $db->prepare(
+        "SELECT u.`id`, o.`completed_version`
+         FROM `stavo_users` u
+         LEFT JOIN `stavo_user_onboarding` o ON o.`user_id` = u.`id`
+         WHERE LOWER(u.`username`) = :username AND u.`active` = 1 LIMIT 1"
+    );
+    foreach ($contexts as $context) {
+        $username = $_SESSION[$context] ?? null;
+        if (!is_string($username) || trim($username) === '') {
+            continue;
+        }
+        $username = strtolower(trim($username));
+        if (isset($checkedUsers[$username])) {
+            continue;
+        }
+        $checkedUsers[$username] = true;
+        $stmt->execute([':username' => $username]);
+        $account = $stmt->fetch();
+        if (is_array($account) && (string) ($account['completed_version'] ?? '') !== STAVO_ONBOARDING_VERSION) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function stavoOnboardingStepAfter(int $currentStep, string $direction, int $stepCount): ?int
+{
+    if ($stepCount < 1 || $currentStep < 0 || $currentStep >= $stepCount) {
+        return null;
+    }
+    if ($direction === 'next' && $currentStep < $stepCount - 1) {
+        return $currentStep + 1;
+    }
+    if ($direction === 'back' && $currentStep > 0) {
+        return $currentStep - 1;
+    }
+    return null;
+}
+
+function stavoSyncSessionPasswordGeneration(PDO $db, string $username): void
+{
+    $stmt = $db->prepare(
+        "SELECT `password_session_generation` FROM `stavo_users`
+         WHERE LOWER(`username`) = :username AND `active` = 1 LIMIT 1"
+    );
+    $stmt->execute([':username' => strtolower(trim($username))]);
+    $generation = (int) ($stmt->fetchColumn() ?: 0);
+    if (!is_array($_SESSION['stavo_password_generations'] ?? null)) {
+        $_SESSION['stavo_password_generations'] = [];
+    }
+    $_SESSION['stavo_password_generations'][strtolower(trim($username))] = $generation;
+}
+
+function stavoInvalidatePasswordSessions(PDO $db, string $username): void
+{
+    $db->prepare(
+        "UPDATE `stavo_users`
+         SET `password_session_generation` = `password_session_generation` + 1
+         WHERE LOWER(`username`) = :username"
+    )->execute([':username' => strtolower(trim($username))]);
+    stavoSyncSessionPasswordGeneration($db, $username);
+}
+
 function stavoSchoolRegionOptions(): array
 {
     return [
@@ -381,8 +449,88 @@ function stavoSchoolRegionOptions(): array
         'DE-ST' => 'Sachsen-Anhalt',
         'DE-SH' => 'Schleswig-Holstein',
         'DE-TH' => 'Thüringen',
+        'AT' => 'Österreich',
+        'FR' => 'Frankreich',
+        'LU' => 'Luxemburg',
+        'US' => 'USA',
+        'GB' => 'England / Vereinigtes Königreich',
+        'PL' => 'Polen',
         'OTHER' => 'Andere Region / anderes Land',
     ];
+}
+
+function stavoCountryOptions(): array
+{
+    return [
+        'DE' => 'Deutschland',
+        'AT' => 'Österreich',
+        'FR' => 'Frankreich',
+        'LU' => 'Luxemburg',
+        'US' => 'USA',
+        'GB' => 'England / Vereinigtes Königreich',
+        'PL' => 'Polen',
+    ];
+}
+
+function stavoTimezoneOptions(): array
+{
+    return [
+        'Europe/Berlin' => 'Europa/Berlin (Mitteleuropa)',
+        'Europe/Vienna' => 'Europa/Wien (Österreich)',
+        'Europe/Paris' => 'Europa/Paris (Frankreich)',
+        'Europe/Luxembourg' => 'Europa/Luxemburg',
+        'Europe/London' => 'Europa/London (England)',
+        'Europe/Warsaw' => 'Europa/Warschau (Polen)',
+        'America/New_York' => 'Amerika/New York (Eastern)',
+        'America/Chicago' => 'Amerika/Chicago (Central)',
+        'America/Denver' => 'Amerika/Denver (Mountain)',
+        'America/Los_Angeles' => 'Amerika/Los Angeles (Pacific)',
+        'America/Anchorage' => 'Amerika/Anchorage (Alaska)',
+        'Pacific/Honolulu' => 'Amerika/Honolulu (Hawaii)',
+    ];
+}
+
+function stavoDefaultTimezoneForCountry(string $country): string
+{
+    return match ($country) {
+        'AT' => 'Europe/Vienna',
+        'FR' => 'Europe/Paris',
+        'LU' => 'Europe/Luxembourg',
+        'GB' => 'Europe/London',
+        'PL' => 'Europe/Warsaw',
+        'US' => 'America/New_York',
+        default => 'Europe/Berlin',
+    };
+}
+
+function stavoLocaleForCountry(string $country): string
+{
+    return match ($country) {
+        'AT' => 'de-AT',
+        'FR' => 'fr-FR',
+        'LU' => 'fr-LU',
+        'GB' => 'en-GB',
+        'PL' => 'pl-PL',
+        'US' => 'en-US',
+        default => 'de-DE',
+    };
+}
+
+function stavoApplySchoolTimezone(PDO $db): void
+{
+    $stmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+    $stmt->execute();
+    $raw = $stmt->fetchColumn();
+    $settings = is_string($raw) ? json_decode($raw, true) : [];
+    $timezone = is_array($settings) && is_string($settings['school_timezone'] ?? null)
+        ? (string) $settings['school_timezone']
+        : '';
+    if (!in_array($timezone, stavoTimezoneOptions(), true) && !in_array($timezone, array_keys(stavoTimezoneOptions()), true)) {
+        $timezone = stavoDefaultTimezoneForCountry(is_array($settings) ? (string) ($settings['school_country'] ?? 'DE') : 'DE');
+    }
+    if (in_array($timezone, timezone_identifiers_list(), true)) {
+        date_default_timezone_set($timezone);
+    }
 }
 
 function stavoStartSession(): void
@@ -432,6 +580,9 @@ function stavoStartSession(): void
         }
     }
     if ($hasAuthenticatedUser) {
+        if (stavoLoadConfig() !== null) {
+            stavoDb();
+        }
         $now = time();
         $startedAt = (int) ($_SESSION['stavo_auth_started_at'] ?? $now);
         $lastActivityAt = (int) ($_SESSION['stavo_last_activity_at'] ?? $now);
@@ -452,6 +603,85 @@ function stavoStartSession(): void
             $_SESSION['stavo_last_activity_at'] = $now;
         }
     }
+}
+
+function stavoInvalidateUserSessions(PDO $db, string $username): void
+{
+    $stmt = $db->prepare(
+        "UPDATE `stavo_users`
+         SET `password_session_generation` = `password_session_generation` + 1,
+             `mfa_last_counter` = 0
+         WHERE LOWER(`username`) = :username"
+    );
+    $stmt->execute([':username' => strtolower(trim($username))]);
+}
+
+function stavoReencodeUploadedPhoto(string $tmpName, string $mime): array
+{
+    if (!is_file($tmpName) || !function_exists('imagecreatefromstring')) {
+        throw new RuntimeException('Die Server-Bildverarbeitung ist nicht verfügbar.');
+    }
+    $sourceData = file_get_contents($tmpName);
+    $source = is_string($sourceData) ? @imagecreatefromstring($sourceData) : false;
+    if (!is_resource($source) && !($source instanceof GdImage)) {
+        throw new RuntimeException('Das Bild konnte nicht dekodiert werden.');
+    }
+    $width = imagesx($source);
+    $height = imagesy($source);
+    if ($mime === 'image/jpeg' && function_exists('exif_imagetype') && @exif_imagetype($tmpName) === IMAGETYPE_JPEG) {
+        $orientation = function_exists('exif_read_data') ? (@exif_read_data($tmpName, 'IFD0', true)['IFD0']['Orientation'] ?? null) : null;
+        $orientation = is_numeric($orientation) ? (int) $orientation : 1;
+        if ($orientation === 6) {
+            $rotated = imagerotate($source, -90, 0);
+            if ($rotated !== false) { imagedestroy($source); $source = $rotated; }
+        } elseif ($orientation === 8) {
+            $rotated = imagerotate($source, 90, 0);
+            if ($rotated !== false) { imagedestroy($source); $source = $rotated; }
+        } elseif ($orientation === 3) {
+            $rotated = imagerotate($source, 180, 0);
+            if ($rotated !== false) { imagedestroy($source); $source = $rotated; }
+        } elseif ($orientation === 5) {
+            $rotated = imagerotate($source, -90, 0);
+            if ($rotated !== false) { imagedestroy($source); $source = $rotated; if (function_exists('imageflip')) { imageflip($source, IMG_FLIP_HORIZONTAL); } }
+        } elseif ($orientation === 7) {
+            $rotated = imagerotate($source, 90, 0);
+            if ($rotated !== false) { imagedestroy($source); $source = $rotated; if (function_exists('imageflip')) { imageflip($source, IMG_FLIP_HORIZONTAL); } }
+        } elseif ($orientation === 2 && function_exists('imageflip')) {
+            imageflip($source, IMG_FLIP_HORIZONTAL);
+        } elseif ($orientation === 4 && function_exists('imageflip')) {
+            imageflip($source, IMG_FLIP_VERTICAL);
+        }
+        $width = imagesx($source);
+        $height = imagesy($source);
+    }
+    ob_start();
+    if ($mime === 'image/png') {
+        imagealphablending($source, false);
+        imagesavealpha($source, true);
+        $ok = imagepng($source, null, 6);
+        $outputMime = 'image/png';
+    } elseif ($mime === 'image/webp' && function_exists('imagewebp')) {
+        $ok = imagewebp($source, null, 82);
+        $outputMime = 'image/webp';
+    } else {
+        $background = imagecreatetruecolor($width, $height);
+        imagefill($background, 0, 0, imagecolorallocate($background, 255, 255, 255));
+        imagecopy($background, $source, 0, 0, 0, 0, $width, $height);
+        imagedestroy($source);
+        $source = $background;
+        $ok = imagejpeg($source, null, 88);
+        $outputMime = 'image/jpeg';
+    }
+    $output = ob_get_clean();
+    imagedestroy($source);
+    if (!$ok || !is_string($output) || $output === '') {
+        throw new RuntimeException('Das Bild konnte nicht neu kodiert werden.');
+    }
+    return [
+        'mime' => $outputMime,
+        'data' => $output,
+        'sha256' => hash('sha256', $output),
+    ];
 }
 
 function stavoFormatMonthYear(int $timestamp): string
@@ -614,6 +844,7 @@ function stavoDb(): PDO
 
     $pdo = stavoCreatePdo($cfg, true);
     stavoEnforceMfaSession($pdo);
+    stavoApplySchoolTimezone($pdo);
     return $pdo;
 }
 
@@ -681,6 +912,18 @@ function stavoSyncAppVersion(PDO $db, string $version = STAVO_APP_VERSION): stri
 
 function stavoGetDataFingerprint(PDO $db): string
 {
+    // The change counter is the sync API's cheap fingerprint. It avoids
+    // scanning every application table on every browser poll.
+    $stmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'data_change_counter' LIMIT 1");
+    $stmt->execute();
+    $counter = (string) ($stmt->fetchColumn() ?? '0');
+    if (!preg_match('/^\d+$/', $counter)) {
+        $counter = '0';
+    }
+    return hash('sha256', STAVO_APP_VERSION . '|' . stavoGetSchemaVersion($db) . '|counter|' . $counter);
+
+    /* Full table hashing was intentionally removed. */
+    /*
     $primaryKeys = [
         'stavo_appointments' => ['id'],
         'stavo_audit_logs' => ['id'],
@@ -757,6 +1000,7 @@ function stavoGetDataFingerprint(PDO $db): string
     }
 
     return hash_final($hash);
+    */
 }
 
 function stavoRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $intervalMs = 15000, bool $autoReload = true): string
@@ -2429,7 +2673,72 @@ function runStavoMigrations(PDO $db): void
         $current = 27;
     }
 
+    if ($current < 28) {
+        if (!stavoHasColumn($db, 'stavo_users', 'password_session_generation')) {
+            $db->exec(
+                "ALTER TABLE `stavo_users`
+                 ADD COLUMN `password_session_generation` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `active`"
+            );
+        }
+        $db->exec(
+            "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('data_change_counter', '0')
+             ON DUPLICATE KEY UPDATE `meta_value` = `meta_value`"
+        );
+        $db->exec(
+            "DROP TRIGGER IF EXISTS stavo_data_change_after_insert"
+        );
+        foreach ([
+            'stavo_meta',
+            'stavo_slides',
+            'stavo_events',
+            'stavo_students',
+            'stavo_users',
+            'stavo_tasks',
+            'stavo_timetable_entries',
+            'stavo_emergency_incidents',
+            'stavo_emergency_updates',
+        ] as $table) {
+            foreach ([['INSERT', 'insert'], ['UPDATE', 'update'], ['DELETE', 'delete']] as [$event, $eventName]) {
+                $triggerName = 'stavo_data_change_' . $eventName . '_' . substr($table, 6);
+                $db->exec("DROP TRIGGER IF EXISTS `{$triggerName}`");
+                $reference = $event === 'DELETE' ? 'OLD' : 'NEW';
+                $exclude = $table === 'stavo_meta'
+                    ? "AND {$reference}.`meta_key` <> 'data_change_counter'"
+                    : '';
+                $db->exec(
+                    "CREATE TRIGGER `{$triggerName}` AFTER {$event} ON `{$table}` FOR EACH ROW
+                     BEGIN
+                       IF 1=1 {$exclude} THEN
+                         UPDATE `stavo_meta`
+                         SET `meta_value` = CAST(`meta_value` AS UNSIGNED) + 1
+                         WHERE `meta_key` = 'data_change_counter';
+                       END IF;
+                     END"
+                );
+            }
+        }
+        stavoSetSchemaVersion($db, 28);
+        $current = 28;
+    }
+
+    if ($current < 29) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_user_onboarding` (
+              `user_id` INT UNSIGNED NOT NULL,
+              `completed_version` VARCHAR(16) NOT NULL DEFAULT '',
+              `current_step` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+              `completed_at` DATETIME DEFAULT NULL,
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`user_id`),
+              KEY `idx_user_onboarding_version` (`completed_version`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        stavoSetSchemaVersion($db, 29);
+        $current = 29;
+    }
+
     stavoSyncAppVersion($db, STAVO_APP_VERSION);
+    stavoEnforceMfaSession($db);
 }
 
 function stavoHasPermission(PDO $db, string $username, string $permKey): bool
@@ -2881,11 +3190,21 @@ function ensureStavoConfiguredOrRenderSetup(): bool
         $adminUser = strtolower(trim((string) ($_POST['admin_user'] ?? '')));
         $adminPass = (string) ($_POST['admin_pass'] ?? '');
         $schoolRegion = $_POST['school_region'] ?? '';
+        $schoolCountry = $_POST['school_country'] ?? 'DE';
+        $schoolTimezone = $_POST['school_timezone'] ?? '';
 
         $setupErrors = [];
         if (!is_string($schoolRegion) || !array_key_exists($schoolRegion, stavoSchoolRegionOptions())) {
             $setupErrors[] = 'Bitte eine gültige Region auswählen.';
             $schoolRegion = '';
+        }
+        if (!is_string($schoolCountry) || !array_key_exists($schoolCountry, stavoCountryOptions())) {
+            $setupErrors[] = 'Bitte ein gültiges Land auswählen.';
+            $schoolCountry = 'DE';
+        }
+        if (!is_string($schoolTimezone) || !array_key_exists($schoolTimezone, stavoTimezoneOptions())) {
+            $setupErrors[] = 'Bitte eine gültige IANA-Zeitzone auswählen.';
+            $schoolTimezone = stavoDefaultTimezoneForCountry($schoolCountry);
         }
         if (!$onlyAdminStep && ($host === '' || $name === '' || $user === '')) {
             $setupErrors[] = 'Bitte Host, Datenbankname und Benutzername angeben.';
@@ -2954,6 +3273,9 @@ function ensureStavoConfiguredOrRenderSetup(): bool
                         $schoolSettings = [];
                     }
                     $schoolSettings['school_region'] = $schoolRegion;
+                    $schoolSettings['school_country'] = $schoolCountry;
+                    $schoolSettings['school_timezone'] = $schoolTimezone;
+                    $schoolSettings['school_locale'] = stavoLocaleForCountry($schoolCountry);
                     $saveSettingsStmt = $db->prepare(
                         "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('settings', :value)
                          ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
@@ -2961,6 +3283,7 @@ function ensureStavoConfiguredOrRenderSetup(): bool
                     $saveSettingsStmt->execute([
                         ':value' => json_encode($schoolSettings, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
                     ]);
+                    stavoApplySchoolTimezone($db);
                     $existingUsers = (int) $db->query("SELECT COUNT(*) FROM `stavo_users`")->fetchColumn();
                     if ($existingUsers === 0) {
                         $ins = $db->prepare(
@@ -3000,7 +3323,9 @@ function ensureStavoConfiguredOrRenderSetup(): bool
             $user,
             $adminUser,
             $onlyAdminStep,
-            $schoolRegion
+            $schoolRegion,
+            $schoolCountry,
+            $schoolTimezone
         );
         return false;
     }
@@ -3042,6 +3367,12 @@ function ensureStavoConfiguredOrRenderSetup(): bool
             $schoolRegion = is_array($savedSettings) && is_string($savedSettings['school_region'] ?? null)
                 ? (string) $savedSettings['school_region']
                 : '';
+            $schoolCountry = is_array($savedSettings) && is_string($savedSettings['school_country'] ?? null)
+                ? (string) $savedSettings['school_country']
+                : 'DE';
+            $schoolTimezone = is_array($savedSettings) && is_string($savedSettings['school_timezone'] ?? null)
+                ? (string) $savedSettings['school_timezone']
+                : stavoDefaultTimezoneForCountry($schoolCountry);
             renderStavoSetupPage(
                 ['Datenbank ist bereit – bitte jetzt den ersten Team-Account anlegen.'],
                 $cfg['host'],
@@ -3049,7 +3380,9 @@ function ensureStavoConfiguredOrRenderSetup(): bool
                 $cfg['user'],
                 'admin',
                 true,
-                $schoolRegion
+                $schoolRegion,
+                $schoolCountry,
+                $schoolTimezone
             );
             return false;
         }
@@ -3079,6 +3412,26 @@ function ensureStavoConfiguredOrRenderSetup(): bool
             ], JSON_UNESCAPED_UNICODE);
         } else {
             renderStavoEmergencyLockdownPage();
+        }
+        return false;
+    }
+
+    $requestFile = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+    if (
+        !in_array($requestFile, ['onboarding.php', 'handbook.php', 'mfa.php'], true)
+        && stavoOnboardingRequiredForSession($db)
+    ) {
+        if ($requestFile === 'api_sync.php') {
+            http_response_code(428);
+            header('Content-Type: application/json; charset=utf-8');
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            echo json_encode([
+                'ok' => false,
+                'onboarding_required' => true,
+                'message' => 'Bitte schließe zuerst die STAVO-Einführung ab.',
+            ], JSON_UNESCAPED_UNICODE);
+        } else {
+            header('Location: onboarding.php', true, 303);
         }
         return false;
     }
@@ -3132,11 +3485,19 @@ function renderStavoSetupPage(
     string $user,
     string $adminUser,
     bool $onlyAdminStep = false,
-    string $schoolRegion = ''
+    string $schoolRegion = '',
+    string $schoolCountry = 'DE',
+    string $schoolTimezone = ''
 ): void {
     stavoStartSession();
     http_response_code(200);
     $esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    if (!array_key_exists($schoolCountry, stavoCountryOptions())) {
+        $schoolCountry = 'DE';
+    }
+    if ($schoolTimezone === '' || !array_key_exists($schoolTimezone, stavoTimezoneOptions())) {
+        $schoolTimezone = stavoDefaultTimezoneForCountry($schoolCountry);
+    }
     ?>
 <!doctype html>
 <html lang="de">
@@ -3200,6 +3561,23 @@ function renderStavoSetupPage(
       <?php endif; ?>
 
       <div class="setup-field">
+        <label for="school_country">Land der Schule</label>
+        <select id="school_country" name="school_country" required>
+          <?php foreach (stavoCountryOptions() as $countryCode => $countryLabel): ?>
+            <option value="<?= $esc($countryCode) ?>" <?= $schoolCountry === $countryCode ? 'selected' : '' ?>><?= $esc($countryLabel) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="setup-field">
+        <label for="school_timezone">Zeitzone</label>
+        <select id="school_timezone" name="school_timezone" required>
+          <?php foreach (stavoTimezoneOptions() as $timezoneCode => $timezoneLabel): ?>
+            <option value="<?= $esc($timezoneCode) ?>" <?= $schoolTimezone === $timezoneCode ? 'selected' : '' ?>><?= $esc($timezoneLabel) ?></option>
+          <?php endforeach; ?>
+        </select>
+        <small>Datum und Uhrzeit werden automatisch an diese Zeitzone angepasst. Die Browser-Zeitzone wird im laufenden Betrieb zusätzlich verwendet.</small>
+      </div>
+      <div class="setup-field">
         <label for="school_region">Bundesland / Region der Schule</label>
         <select id="school_region" name="school_region" required>
           <option value="">Bitte auswählen</option>
@@ -3226,6 +3604,7 @@ function renderStavoSetupPage(
     </form>
   </div>
 </main>
+<script nonce="<?= stavoCspNonce() ?>" src="assets/localization.js" defer></script>
 </body>
 </html>
     <?php

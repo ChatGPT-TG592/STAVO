@@ -132,6 +132,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
             session_regenerate_id(true);
             $_SESSION['stavo_db_user'] = $u;
             stavoMarkAuthenticatedSession();
+            stavoSyncSessionPasswordGeneration($db, $u);
             stavoWriteAuditLog($db, $u, 'auth.login', 'session', $u, 'Admin-Login');
             header('Location: admin.php');
             exit;
@@ -1010,8 +1011,14 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $schoolRegion = $_POST['school_region'] ?? '';
                     $schoolRegions = stavoSchoolRegionOptions();
+                    $schoolCountry = (string) ($_POST['school_country'] ?? 'DE');
+                    $schoolTimezone = (string) ($_POST['school_timezone'] ?? '');
                     if (!is_string($schoolRegion) || !array_key_exists($schoolRegion, $schoolRegions)) {
                         $errors[] = 'Bitte ein gültiges Bundesland bzw. eine gültige Region auswählen.';
+                    } elseif (!array_key_exists($schoolCountry, stavoCountryOptions())) {
+                        $errors[] = 'Bitte ein gültiges Land auswählen.';
+                    } elseif (!array_key_exists($schoolTimezone, stavoTimezoneOptions())) {
+                        $errors[] = 'Bitte eine gültige Zeitzone auswählen.';
                     } else {
                         $curSettings = getMeta('settings', []);
                         $p1 = trim((string) ($_POST['accent_primary'] ?? '#7254c6'));
@@ -1038,6 +1045,9 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             $curSettings['deputy_principal_name'] = $deputyPrincipalName;
                             $curSettings['secretary_name'] = $secretaryName;
                             $curSettings['school_region'] = $schoolRegion;
+                            $curSettings['school_country'] = $schoolCountry;
+                            $curSettings['school_timezone'] = $schoolTimezone;
+                            $curSettings['school_locale'] = stavoLocaleForCountry($schoolCountry);
                             $curSettings['hero_eyebrow'] = trim((string) ($_POST['hero_eyebrow'] ?? ''));
                             $curSettings['hero_title'] = trim((string) ($_POST['hero_title'] ?? ''));
                             $curSettings['hero_lead'] = trim((string) ($_POST['hero_lead'] ?? ''));
@@ -1051,6 +1061,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             $curSettings['legal_note'] = trim((string) ($_POST['legal_note'] ?? ''));
                             $curSettings['app_version'] = STAVO_APP_VERSION;
                             setMeta('settings', $curSettings);
+                            stavoApplySchoolTimezone($db);
                             stavoSyncAppVersion($db, STAVO_APP_VERSION);
                             stavoWriteAuditLog($db, $currentUser, 'settings.save', 'meta', 'settings', 'Einstellungen & Logos gespeichert');
                             $notices[] = 'Einstellungen & Logo-Auswahl gespeichert (Version ' . STAVO_APP_VERSION . ').';
@@ -1065,7 +1076,9 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $newPass = (string) ($_POST['new_password'] ?? '');
                     $allowedRoles = ['admin', 'editor', 'teacher', 'student', 'parent', 'custom'];
                     $newRole = in_array($_POST['new_role'] ?? '', $allowedRoles, true) ? (string) $_POST['new_role'] : 'editor';
-                    if (!preg_match('/^[a-z0-9_.-]{2,64}$/', $newUser) || strlen($newPass) < 8) {
+                    if ($newRole === 'admin' && !$isAdministrator) {
+                        $errors[] = 'Nur ein aktiver Admin darf Admin-Accounts anlegen.';
+                    } elseif (!preg_match('/^[a-z0-9_.-]{2,64}$/', $newUser) || strlen($newPass) < 8) {
                         $errors[] = 'Gültigen Benutzernamen (2–64 Zeichen: a-z, 0-9, _, ., -) und Passwort mit mindestens 8 Zeichen angeben.';
                     } else {
                         $ins = $db->prepare(
@@ -1100,19 +1113,64 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'Keine Berechtigung zum Ändern von Accounts (team.manage erforderlich).';
                 } else {
                     $uid = (int) ($_POST['user_id'] ?? 0);
-                    $uStmt = $db->prepare("SELECT `id`, `username`, `active` FROM `stavo_users` WHERE `id` = :id LIMIT 1");
+                    $uStmt = $db->prepare("SELECT `id`, `username`, `role`, `active` FROM `stavo_users` WHERE `id` = :id LIMIT 1");
                     $uStmt->execute([':id' => $uid]);
                     $uRow = $uStmt->fetch();
                     if ($uRow) {
-                        if (strtolower((string) $uRow['username']) === $currentUser && (int) $uRow['active'] === 1) {
-                            $errors[] = 'Du kannst deinen aktuell eingeloggten Account nicht deaktivieren.';
-                        } else {
+                        if (strtolower((string) $uRow['role']) === 'admin' && !$isAdministrator) {
+                            $errors[] = 'Nur ein aktiver Admin darf Admin-Accounts aktivieren oder deaktivieren.';
+                        } elseif (strtolower((string) $uRow['role']) === 'admin' && (int) $uRow['active'] === 1 && $uid === $currentUserId) {
+                            $errors[] = 'Du kannst deinen aktuell eingeloggten Admin-Account nicht deaktivieren.';
+                        }
+                        else {
                             $nextActive = ((int) $uRow['active'] === 1) ? 0 : 1;
                             $upd = $db->prepare("UPDATE `stavo_users` SET `active` = :a WHERE `id` = :id");
                             $upd->execute([':a' => $nextActive, ':id' => $uid]);
                             stavoWriteAuditLog($db, $currentUser, 'user.toggle', 'user', (string) $uRow['username'], 'Aktiv=' . $nextActive);
                             $notices[] = 'Account-Status aktualisiert.';
                         }
+                    }
+                }
+            } elseif ($action === 'change_own_password') {
+                $oldPassword = (string) ($_POST['old_password'] ?? '');
+                $newPassword = (string) ($_POST['new_password'] ?? '');
+                $newPasswordConfirm = (string) ($_POST['new_password_confirm'] ?? '');
+                if ($currentUser === null) {
+                    $errors[] = 'Keine aktive Anmeldung.';
+                } elseif (!verifyDbCredentials($currentUser, $oldPassword)) {
+                    $errors[] = 'Das alte Passwort ist ungültig.';
+                } elseif (strlen($newPassword) < 12 || $newPassword !== $newPasswordConfirm) {
+                    $errors[] = 'Das neue Passwort muss mindestens 12 Zeichen lang sein und identisch wiederholt werden.';
+                } else {
+                    $hash = password_hash($newPassword, PASSWORD_DEFAULT);
+                    $upd = $db->prepare("UPDATE `stavo_users` SET `password_hash` = :hash WHERE LOWER(`username`) = :username");
+                    $upd->execute([':hash' => $hash, ':username' => $currentUser]);
+                    stavoInvalidateUserSessions($db, $currentUser);
+                    stavoWriteAuditLog($db, $currentUser, 'user.password_change', 'user', $currentUser, 'Passwort selbst geändert');
+                    $_SESSION = [];
+                    session_destroy();
+                    header('Location: admin.php?password_changed=1');
+                    exit;
+                }
+            } elseif ($action === 'reset_user_password') {
+                if (!$isAdministrator) {
+                    $errors[] = 'Nur ein aktiver Admin darf Passwörter zurücksetzen.';
+                } else {
+                    $uid = (int) ($_POST['user_id'] ?? 0);
+                    $newPassword = (string) ($_POST['reset_password'] ?? '');
+                    $newPasswordConfirm = (string) ($_POST['reset_password_confirm'] ?? '');
+                    $uStmt = $db->prepare("SELECT `username` FROM `stavo_users` WHERE `id` = :id LIMIT 1");
+                    $uStmt->execute([':id' => $uid]);
+                    $target = $uStmt->fetchColumn();
+                    if (!is_string($target) || strlen($newPassword) < 12 || $newPassword !== $newPasswordConfirm) {
+                        $errors[] = 'Bitte ein gültiges Konto und ein identisches Passwort mit mindestens 12 Zeichen auswählen.';
+                    } else {
+                        $hash = password_hash($newPassword, PASSWORD_DEFAULT);
+                        $upd = $db->prepare("UPDATE `stavo_users` SET `password_hash` = :hash WHERE `id` = :id");
+                        $upd->execute([':hash' => $hash, ':id' => $uid]);
+                        stavoInvalidateUserSessions($db, (string) $target);
+                        stavoWriteAuditLog($db, $currentUser, 'user.password_reset', 'user', (string) $target, 'Passwort durch Admin zurückgesetzt');
+                        $notices[] = 'Passwort zurückgesetzt und alle Sitzungen des Kontos beendet.';
                     }
                 }
             } elseif ($action === 'run_migrations') {
@@ -1256,6 +1314,9 @@ $settings = getMeta('settings', [
     'school_line' => 'Schulname im Team-Studio eintragen',
     'school_address' => '',
     'school_region' => '',
+    'school_country' => 'DE',
+    'school_timezone' => 'Europe/Berlin',
+    'school_locale' => 'de-DE',
     'principal_name' => '',
     'deputy_principal_name' => '',
     'secretary_name' => '',
@@ -1695,6 +1756,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       <span class="brand-sub" style="color:rgba(255,255,255,0.85);">Team- &amp; Admin-Bereich · <?= h((string) $settings['school_line']) ?></span>
     </div>
     <div class="studio-header-actions">
+      <a class="btn btn-outline-light btn-sm" href="handbook.php">Handbuch</a>
       <a class="btn btn-outline-light btn-sm" href="index.php" target="_blank" rel="noopener">Live-Seite</a>
       <details class="studio-portals">
         <summary class="btn btn-outline-light btn-sm">Weitere Portale</summary>
@@ -3025,6 +3087,24 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           </div>
           <div class="grid-2">
             <div class="field">
+              <label for="school_country">Land der Schule</label>
+              <select id="school_country" name="school_country" required>
+                <?php foreach (stavoCountryOptions() as $countryCode => $countryLabel): ?>
+                  <option value="<?= h($countryCode) ?>" <?= (string) ($settings['school_country'] ?? 'DE') === $countryCode ? 'selected' : '' ?>><?= h($countryLabel) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="field">
+              <label for="school_timezone">Zeitzone</label>
+              <select id="school_timezone" name="school_timezone" required>
+                <?php foreach (stavoTimezoneOptions() as $timezoneCode => $timezoneLabel): ?>
+                  <option value="<?= h($timezoneCode) ?>" <?= (string) ($settings['school_timezone'] ?? 'Europe/Berlin') === $timezoneCode ? 'selected' : '' ?>><?= h($timezoneLabel) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
               <label for="hero_eyebrow">Hero-Badge</label>
               <input id="hero_eyebrow" name="hero_eyebrow" type="text" value="<?= h((string) $settings['hero_eyebrow']) ?>">
             </div>
@@ -3071,6 +3151,18 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             <a class="btn" style="background:var(--stavo-wine); color:#fff;" href="access_admin.php">Gruppenrechte verwalten</a>
           </div>
         <?php endif; ?>
+        <div class="surface" style="margin-bottom:18px;">
+          <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Eigenes Passwort ändern</h2>
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
+            <input type="hidden" name="tab" value="team">
+            <input type="hidden" name="action" value="change_own_password">
+            <input type="password" name="old_password" required autocomplete="current-password" placeholder="Altes Passwort">
+            <input type="password" name="new_password" minlength="12" required autocomplete="new-password" placeholder="Neues Passwort (mind. 12 Zeichen)">
+            <input type="password" name="new_password_confirm" minlength="12" required autocomplete="new-password" placeholder="Passwort bestätigen">
+            <button class="btn" type="submit">Passwort ändern</button>
+          </form>
+        </div>
         <div class="grid-2">
           <div class="surface">
             <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Neuen Account anlegen</h2>
@@ -3091,7 +3183,9 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                 <label for="new_role">Rolle</label>
                 <select id="new_role" name="new_role">
                   <option value="editor">Editor (Team-Studio)</option>
-                  <option value="admin">Admin (Team-Studio)</option>
+                  <?php if ($isAdministrator): ?>
+                    <option value="admin">Admin (Team-Studio)</option>
+                  <?php endif; ?>
                   <option value="teacher">Lehrkraft (Lehrer-Portal)</option>
                   <option value="student">Schüler*in (Schüler- &amp; Elternbereich)</option>
                   <option value="parent">Eltern (Schüler- &amp; Elternbereich)</option>
@@ -3123,6 +3217,17 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                     <?= (int) $u['active'] === 1 ? 'Deaktivieren' : 'Aktivieren' ?>
                   </button>
                 </form>
+                <?php if ($isAdministrator): ?>
+                  <form method="post" style="margin-top:8px;">
+                    <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
+                    <input type="hidden" name="tab" value="team">
+                    <input type="hidden" name="action" value="reset_user_password">
+                    <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                    <input type="password" name="reset_password" minlength="12" required autocomplete="new-password" placeholder="Neues Passwort">
+                    <input type="password" name="reset_password_confirm" minlength="12" required autocomplete="new-password" placeholder="Passwort bestätigen">
+                    <button class="btn btn-sm" type="submit">Passwort zurücksetzen</button>
+                  </form>
+                <?php endif; ?>
               </div>
             <?php endforeach; ?>
           </div>

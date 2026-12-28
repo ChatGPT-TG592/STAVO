@@ -96,6 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sp_lo
             $_SESSION['stavo_sp_user'] = $u;
             $_SESSION['stavo_sp_role'] = $role !== '' ? $role : 'student';
             stavoMarkAuthenticatedSession();
+            stavoSyncSessionPasswordGeneration($db, $u);
             stavoWriteAuditLog($db, $u, 'auth.sp_login', 'session', $u, 'Login Schüler/Eltern');
             header('Location: student_parent.php');
             exit;
@@ -170,10 +171,11 @@ if ($spUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     ) {
                         $errors[] = 'Das Foto muss ein gültiges JPEG-, PNG- oder WebP-Bild mit höchstens 5 MB sein.';
                     } else {
-                        $photoData = file_get_contents($file['tmp_name']);
-                        if (!is_string($photoData) || $photoData === '') {
-                            $errors[] = 'Das Foto konnte nicht gelesen werden. Bitte erneut auswählen.';
-                        } else {
+                        try {
+                            $photo = stavoReencodeUploadedPhoto($file['tmp_name'], $mime);
+                            $photoData = $photo['data'];
+                            $photoMime = $photo['mime'];
+                            $photoSha256 = $photo['sha256'];
                             $submissionId = 'hws_' . bin2hex(random_bytes(8));
                             $submissionStmt = $db->prepare(
                                 "INSERT INTO `stavo_homework_submissions`
@@ -188,9 +190,9 @@ if ($spUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             $submissionStmt->bindValue(':homework_id', $homeworkId);
                             $submissionStmt->bindValue(':student_id', $studentId);
                             $submissionStmt->bindValue(':submitted_by', $spUser);
-                            $submissionStmt->bindValue(':photo_mime', $mime);
+                            $submissionStmt->bindValue(':photo_mime', $photoMime);
                             $submissionStmt->bindValue(':photo_data', $photoData, PDO::PARAM_LOB);
-                            $submissionStmt->bindValue(':photo_sha256', hash('sha256', $photoData));
+                            $submissionStmt->bindValue(':photo_sha256', $photoSha256);
                             $db->beginTransaction();
                             $submissionStmt->execute();
                             $db->prepare(
@@ -201,6 +203,8 @@ if ($spUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             stavoWriteAuditLog($db, $spUser, 'homework.submit', 'homework', $homeworkId, $studentId . ' · Foto');
                             header('Location: student_parent.php?homework_submitted=1');
                             exit;
+                        } catch (Throwable $exception) {
+                            $errors[] = $exception->getMessage();
                         }
                     }
                 }
@@ -472,6 +476,7 @@ if ($spUser !== null) {
     <nav aria-label="Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
+        <li><a href="handbook.php">Handbuch</a></li>
         <li><a href="stavo_hub.php">Hilfe &amp; Hub</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
         <?php if ($spUser !== null): ?><li><a href="profile.php?portal=student_parent">Mein Profil &amp; Dokumente</a></li><?php endif; ?>

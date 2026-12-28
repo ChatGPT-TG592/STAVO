@@ -39,6 +39,16 @@ function profileValidDate(string $date): bool
     return checkdate($month, $day, $year);
 }
 
+function profileSanitizePhotoData(string $tmpName, string $mime): array
+{
+    $sanitized = stavoReencodeUploadedPhoto($tmpName, $mime);
+    return [
+        'mime' => (string) $sanitized['mime'],
+        'data' => (string) $sanitized['data'],
+        'sha256' => hash('sha256', (string) $sanitized['data']),
+    ];
+}
+
 $db = stavoDb();
 $errors = [];
 $notices = [];
@@ -89,12 +99,40 @@ if ($status === 'profile_saved') {
     $notices[] = 'Die Bescheinigung wurde ausgestellt.';
 } elseif ($status === 'revoked') {
     $notices[] = 'Die Ausstellung wurde widerrufen.';
+} elseif ($status === 'password_changed') {
+    $notices[] = 'Das Passwort wurde geändert. Bitte melde dich erneut an.';
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
     if (!profileVerifyCsrf()) {
         $errors[] = 'Sicherheitstoken ungültig. Bitte lade die Seite neu.';
+        } elseif ($action === 'change_own_password') {
+            $oldPassword = (string) ($_POST['old_password'] ?? '');
+            $newPassword = (string) ($_POST['new_password'] ?? '');
+            $newPasswordConfirm = (string) ($_POST['new_password_confirm'] ?? '');
+            $stmt = $db->prepare("SELECT `password_hash` FROM `stavo_users` WHERE LOWER(`username`) = :username AND `active` = 1 LIMIT 1");
+            $stmt->execute([':username' => $currentUser]);
+            $hash = $stmt->fetchColumn();
+            if (!is_string($hash) || !password_verify($oldPassword, $hash)) {
+                $errors[] = 'Das alte Passwort ist ungültig.';
+            } elseif (mb_strlen($newPassword, 'UTF-8') < 12 || $newPassword !== $newPasswordConfirm) {
+                $errors[] = 'Das neue Passwort muss mindestens 12 Zeichen lang sein und identisch wiederholt werden.';
+            } else {
+                $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
+                $db->prepare("UPDATE `stavo_users` SET `password_hash` = :hash WHERE LOWER(`username`) = :username")
+                    ->execute([':hash' => $newHash, ':username' => $currentUser]);
+                stavoInvalidateUserSessions($db, $currentUser);
+                stavoWriteAuditLog($db, $currentUser, 'user.password_change', 'user', $currentUser, 'Passwort selbst geändert');
+                $_SESSION = [];
+                if (ini_get('session.use_cookies')) {
+                    $params = session_get_cookie_params();
+                    setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], (bool) $params['secure'], (bool) $params['httponly']);
+                }
+                session_destroy();
+                header('Location: profile.php?status=password_changed');
+                exit;
+            }
     } elseif ($action === 'save_own_profile') {
         $email = is_string($_POST['school_email'] ?? null) ? trim($_POST['school_email']) : '';
         $phone = is_string($_POST['phone'] ?? null) ? trim($_POST['phone']) : '';
@@ -173,15 +211,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ) {
                     $errors[] = 'Das Profilfoto muss ein gültiges JPEG-, PNG- oder WebP-Bild mit höchstens 5 MB sein.';
                 } else {
-                    $photoData = file_get_contents($tmpName);
-                    if (!is_string($photoData) || $photoData === '') {
-                        $errors[] = 'Das Profilfoto konnte nicht gelesen werden.';
-                    } else {
-                        $photo = [
-                            'mime' => $mime,
-                            'data' => $photoData,
-                            'sha256' => hash('sha256', $photoData),
-                        ];
+                    try {
+                        $photo = stavoReencodeUploadedPhoto($tmpName, $mime);
+                    } catch (Throwable $exception) {
+                        $errors[] = $exception->getMessage();
                     }
                 }
             }
@@ -626,6 +659,18 @@ if ($manageProfiles) {
             <div class="profile-field"><label for="phone">Telefon (optional)</label><input id="phone" name="phone" type="tel" maxlength="40" value="<?= profileEscape((string) ($myProfile['phone'] ?? '')) ?>" autocomplete="tel"></div>
           </div>
           <button class="btn" type="submit">Kontaktangaben speichern</button>
+        </form>
+        <form class="profile-form" method="post" style="margin-top:12px;">
+          <input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>">
+          <input type="hidden" name="action" value="change_own_password">
+          <input type="hidden" name="portal" value="<?= profileEscape($portal) ?>">
+          <h2 style="margin:0 0 8px;font-size:1.05rem;color:var(--stavo-plum);">Passwort ändern</h2>
+          <div class="grid-2">
+            <div class="profile-field"><label for="old_password">Altes Passwort</label><input id="old_password" name="old_password" type="password" required autocomplete="current-password"></div>
+            <div class="profile-field"><label for="new_password">Neues Passwort (mind. 12 Zeichen)</label><input id="new_password" name="new_password" type="password" required minlength="12" autocomplete="new-password"></div>
+            <div class="profile-field"><label for="new_password_confirm">Neues Passwort wiederholen</label><input id="new_password_confirm" name="new_password_confirm" type="password" required minlength="12" autocomplete="new-password"></div>
+          </div>
+          <button class="btn" type="submit">Passwort ändern und Sitzungen beenden</button>
         </form>
       </div>
     </div>

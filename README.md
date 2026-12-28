@@ -44,4 +44,4 @@ Ein aktiver Benutzer mit der Rolle `admin` kann unter „Backup & System“ die 
 
 ## Lizenz
 
-STAVO ist proprietäre Software von **TeamGreis-Group / Felix Greis**. Für Nutzungsbedingungen und Rechte siehe [LICENSE](./LICENSE). Der Zugriff auf dieses Repository gewährt keine Lizenz zur Nutzung, Vervielfältigung oder Weitergabe. Drittanbieterkomponenten und bereitgestellte Schulmaterialien unterliegen ihren jeweils eigenen Rechten und Bedingungen.
+STAVO ist proprietäre Software von **Felix Greis (TeamGreis-Group)**. Die maßgebliche deutsche Fassung ist die [STAVO-Lizenz 1.1](documents/LICENSE.md); eine Kopie liegt unter [LICENSE](LICENSE). Die [Nutzungsvereinbarung für STAVO](documents/Nutzungsvereinbarung_STAVO.md) ist eine auszufüllende Vertragsvorlage, keine bereits geschlossene Vereinbarung. Die Aufnahme der Dokumente ins Repository allein gewährt keine Nutzungserlaubnis und ersetzt weder individuelle Rechtsprüfung noch erforderliche Datenschutzverträge. Drittanbieterkomponenten und bereitgestellte Schulmaterialien unterliegen ihren jeweils eigenen Rechten und Bedingungen.

@@ -164,7 +164,7 @@ foreach ($authKeys as $key) {
     <h2>9. Hinweise für Administration</h2>
     <h3 id="setup-checklist">Einrichtungs-Tutorial: von der Installation bis zum Schulbetrieb</h3>
     <ol>
-      <li><strong>Server sicher starten.</strong> Für Docker Compose im Repository <code>sh scripts/start-stavo.sh</code> ausführen. Beim ersten Start werden Datenbank, Datenbanknutzer und zufällige Zugangsschlüssel angelegt. Die geschützte <code>.env</code>-Datei sichern und niemals veröffentlichen. Bei manueller Bereitstellung Datenbank, dedizierten Nutzer und <code>STAVO_APP_KEY</code> als Server-Secrets vorbereiten.</li>
+      <li><strong>Server sicher starten.</strong> Für Docker Compose im Repository <code>sh scripts/start-stavo.sh</code> ausführen. Beim ersten Start werden Datenbank, Datenbanknutzer und zufällige Zugangsschlüssel angelegt. Die geschützte <code>.env</code>-Datei sichern und niemals veröffentlichen. Bei manueller Bereitstellung Datenbank und dedizierten Nutzer vorbereiten; STAVO erzeugt den MFA-Schlüssel bei der ersten MFA-Einrichtung automatisch und speichert ihn geschützt unter <code>data/app-key.php</code>.</li>
       <li><strong>Ersteinrichtung abschließen.</strong> Land, Region und IANA-Zeitzone sorgfältig auswählen und das erste Admin-Konto anlegen. Das Admin-Passwort darf nicht mit einem Datenbank- oder Serverpasswort identisch sein.</li>
       <li><strong>MFA und Wiederherstellung sichern.</strong> TOTP für das Admin-Konto aktivieren und Wiederherstellungscodes an einem geschützten, getrennten Ort aufbewahren. Danach am roten Startknopf STAVO starten. Ohne aktiven Admin-Zugang kann die Anwendung nicht wieder eingeschaltet werden.</li>
       <li><strong>Schulprofil und Betriebshinweise pflegen.</strong> Im Team-Studio unter „Design &amp; Texte“ Schulname, Kontaktstellen, Logos und standortbezogene Hinweise ergänzen. Datenschutz, Impressum und Einsatzfreigaben müssen von der Schule geprüft werden.</li>
@@ -177,7 +177,7 @@ foreach ($authKeys as $key) {
     <ul>
       <li>Richte Schulname, Kontakt- und Rechtsinformationen, Zeitzone, Module, Gruppen und Rollen passend zur konkreten Schule ein.</li>
       <li>Vergib Berechtigungen nach Aufgaben und Mindestbedarf; deaktiviere nicht mehr benötigte Konten zeitnah.</li>
-      <li>Staff-MFA benötigt einen sicher verwahrten `STAVO_APP_KEY`. Ein Passwort-Reset beendet bestehende Kontositzungen.</li>
+      <li>Staff-MFA benötigt den automatisch gespeicherten `STAVO_APP_KEY` aus `data/app-key.php` oder ein identisch gesetztes Server-Secret. Sichere die Schlüsseldatei zusammen mit der Serverkonfiguration; ersetze sie bei bestehenden MFA-Konten nicht durch einen neuen Schlüssel. Ein Passwort-Reset beendet bestehende Kontositzungen.</li>
       <li>Der System-Healthcheck zeigt Datenbank- und Basisschema-Verfügbarkeit, nicht die Vollständigkeit des Backups oder die Verfügbarkeit jeder Funktion.</li>
       <li>Ein Admin-Datenexport ist kein vollständiges Datenbank-Backup. Plane getrennte verschlüsselte Backups, Restore-Tests, Monitoring und einen geregelten Update-/Wiederherstellungsweg.</li>
       <li>Vor produktiver Nutzung mit echten Schuldaten müssen Datenschutz, Rechtsgrundlage, Auftragsverarbeitung, Sicherheitsprüfung, Betrieb und schulische Freigabe für das konkrete Deployment geprüft werden.</li>

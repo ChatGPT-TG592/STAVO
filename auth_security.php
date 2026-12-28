@@ -3,12 +3,144 @@ declare(strict_types=1);
 
 function stavoAppEncryptionKey(): string
 {
-    $encoded = getenv('STAVO_APP_KEY');
-    $key = is_string($encoded) ? base64_decode($encoded, true) : false;
-    if (!is_string($key) || strlen($key) !== 32) {
-        throw new RuntimeException('STAVO_APP_KEY fehlt oder ist ungültig. Erwartet wird Base64 aus genau 32 Zufallsbytes.');
+    $encoded = stavoConfiguredAppKey();
+    if ($encoded === null) {
+        throw new RuntimeException('Der STAVO_APP_KEY wurde noch nicht eingerichtet.');
     }
-    return hash_hkdf('sha256', $key, 32, 'STAVO-MFA-encryption-v1');
+
+    return hash_hkdf('sha256', stavoDecodeAppKey($encoded), 32, 'STAVO-MFA-encryption-v1');
+}
+
+function stavoDecodeAppKey(string $encoded): string
+{
+    $key = base64_decode($encoded, true);
+    if (!is_string($key) || strlen($key) !== 32) {
+        throw new RuntimeException('STAVO_APP_KEY muss Base64 aus genau 32 Zufallsbytes enthalten.');
+    }
+    return $key;
+}
+
+function stavoAppKeyStorageDirectory(): string
+{
+    return defined('STAVO_DATA_DIR') ? STAVO_DATA_DIR : __DIR__ . '/data';
+}
+
+function stavoReadStoredAppKey(?string $directory = null): ?string
+{
+    $path = rtrim($directory ?? stavoAppKeyStorageDirectory(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'app-key.php';
+    if (!file_exists($path)) {
+        return null;
+    }
+    if (!is_file($path) || !is_readable($path)) {
+        throw new RuntimeException('Die gespeicherte STAVO-Schlüsseldatei ist nicht lesbar; prüfe Dateirechte und Backup.');
+    }
+
+    if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate($path, true);
+    }
+    $encoded = require $path;
+    if (!is_string($encoded)) {
+        throw new RuntimeException('Die gespeicherte STAVO-Schlüsseldatei ist ungültig; stelle ein geprüftes Backup wieder her.');
+    }
+    stavoDecodeAppKey($encoded);
+
+    return $encoded;
+}
+
+function stavoConfiguredAppKey(): ?string
+{
+    $environmentKey = getenv('STAVO_APP_KEY');
+    if (is_string($environmentKey) && $environmentKey !== '') {
+        stavoDecodeAppKey($environmentKey);
+    } else {
+        $environmentKey = null;
+    }
+
+    $storedKey = stavoReadStoredAppKey();
+    if (
+        $environmentKey !== null
+        && $storedKey !== null
+        && !hash_equals($storedKey, $environmentKey)
+    ) {
+        throw new RuntimeException('STAVO_APP_KEY stimmt nicht mit dem gespeicherten Schlüssel überein. Stelle den ursprünglichen Schlüssel wieder her.');
+    }
+
+    return $environmentKey ?? $storedKey;
+}
+
+function stavoCreateAppKeyFile(?string $directory = null): string
+{
+    $directory ??= stavoAppKeyStorageDirectory();
+    if (!is_dir($directory) && !@mkdir($directory, 0770, true) && !is_dir($directory)) {
+        throw new RuntimeException('Der STAVO-Schlüssel konnte nicht erstellt werden: data/ ist nicht beschreibbar.');
+    }
+
+    $keyPath = rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'app-key.php';
+    $lockPath = rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'app-key-lock.php';
+    $previousUmask = umask(0077);
+    $lock = @fopen($lockPath, 'c');
+    umask($previousUmask);
+    if (!is_resource($lock)) {
+        throw new RuntimeException('Der STAVO-Schlüssel konnte nicht sicher erstellt werden: data/ ist nicht beschreibbar.');
+    }
+
+    @chmod($lockPath, 0600);
+    if (!flock($lock, LOCK_EX)) {
+        fclose($lock);
+        throw new RuntimeException('Der STAVO-Schlüssel konnte nicht sicher gesperrt werden.');
+    }
+
+    try {
+        $storedKey = stavoReadStoredAppKey($directory);
+        if ($storedKey !== null) {
+            return $storedKey;
+        }
+
+        $encoded = base64_encode(random_bytes(32));
+        $temporaryPath = $keyPath . '.tmp.' . bin2hex(random_bytes(8)) . '.php';
+        $previousUmask = umask(0077);
+        try {
+            $contents = "<?php\ndeclare(strict_types=1);\n\nreturn " . var_export($encoded, true) . ";\n";
+            $written = file_put_contents($temporaryPath, $contents, LOCK_EX);
+            if ($written !== strlen($contents) || !@chmod($temporaryPath, 0600)) {
+                throw new RuntimeException('Die geschützte STAVO-Schlüsseldatei konnte nicht geschrieben werden.');
+            }
+            if (!@rename($temporaryPath, $keyPath)) {
+                throw new RuntimeException('Die geschützte STAVO-Schlüsseldatei konnte nicht gespeichert werden.');
+            }
+            if (function_exists('opcache_invalidate')) {
+                @opcache_invalidate($keyPath, true);
+            }
+        } finally {
+            umask($previousUmask);
+            if (is_file($temporaryPath)) {
+                @unlink($temporaryPath);
+            }
+        }
+
+        return $encoded;
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+function stavoEnsureAppEncryptionKey(PDO $db): bool
+{
+    if (stavoConfiguredAppKey() !== null) {
+        return false;
+    }
+
+    $existingMfaStmt = $db->query(
+        "SELECT COUNT(*) FROM `stavo_users`
+         WHERE `mfa_secret_enc` IS NOT NULL AND `mfa_secret_enc` <> ''"
+    );
+    if ((int) $existingMfaStmt->fetchColumn() > 0) {
+        throw new RuntimeException('Der STAVO_APP_KEY fehlt, obwohl bereits MFA-Geheimnisse gespeichert sind. Stelle den ursprünglichen Schlüssel aus dem Backup wieder her.');
+    }
+
+    stavoCreateAppKeyFile();
+    return true;
 }
 
 function stavoEncryptMfaSecret(string $secret): string
@@ -164,6 +296,20 @@ function stavoBeginMfaChallenge(string $username, string $context): void
     $_SESSION['stavo_mfa_pending_started_at'] = time();
     unset($_SESSION['stavo_mfa_pending_secret'], $_SESSION['stavo_mfa_recovery_codes']);
     $_SESSION['stavo_mfa_csrf'] = bin2hex(random_bytes(32));
+}
+
+function stavoPendingMfaEnrollmentSecret(bool $mfaConfigured): ?string
+{
+    if (!$mfaConfigured) {
+        unset($_SESSION['stavo_mfa_pending_secret']);
+        return null;
+    }
+
+    if (!is_string($_SESSION['stavo_mfa_pending_secret'] ?? null)) {
+        $_SESSION['stavo_mfa_pending_secret'] = stavoBase32Encode(random_bytes(20));
+    }
+
+    return $_SESSION['stavo_mfa_pending_secret'];
 }
 
 function stavoUserRequiresMfa(PDO $db, string $username): bool

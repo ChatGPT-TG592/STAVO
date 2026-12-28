@@ -55,6 +55,9 @@ $errors = [];
 $enrolled = ($_GET['enrolled'] ?? '') === '1';
 $mfaConfigured = true;
 try {
+    if (stavoEnsureAppEncryptionKey($db)) {
+        unset($_SESSION['stavo_mfa_pending_secret']);
+    }
     stavoAppEncryptionKey();
 } catch (RuntimeException $exception) {
     $mfaConfigured = false;
@@ -169,17 +172,16 @@ $provisioningUri = '';
 $qrSvg = '';
 $qrError = '';
 if (empty($account['mfa_secret_enc'])) {
-    if (!is_string($_SESSION['stavo_mfa_pending_secret'] ?? null)) {
-        $_SESSION['stavo_mfa_pending_secret'] = stavoBase32Encode(random_bytes(20));
-    }
-    $enrollmentSecret = $_SESSION['stavo_mfa_pending_secret'];
-    $label = rawurlencode('STAVO:' . strtolower($username));
-    $provisioningUri = 'otpauth://totp/' . $label . '?secret=' . $enrollmentSecret
-        . '&issuer=STAVO&algorithm=SHA1&digits=6&period=30';
-    try {
-        $qrSvg = stavoQrCodeSvg($provisioningUri);
-    } catch (LengthException $exception) {
-        $qrError = 'Die Einrichtungscode-Adresse ist zu lang. Verwende den manuellen Schlüssel.';
+    $enrollmentSecret = stavoPendingMfaEnrollmentSecret($mfaConfigured);
+    if ($enrollmentSecret !== null) {
+        $label = rawurlencode('STAVO:' . strtolower($username));
+        $provisioningUri = 'otpauth://totp/' . $label . '?secret=' . $enrollmentSecret
+            . '&issuer=STAVO&algorithm=SHA1&digits=6&period=30';
+        try {
+            $qrSvg = stavoQrCodeSvg($provisioningUri);
+        } catch (LengthException $exception) {
+            $qrError = 'Die Einrichtungscode-Adresse ist zu lang. Verwende den manuellen Schlüssel.';
+        }
     }
 }
 $csrfToken = stavoMfaCsrfToken();
@@ -217,22 +219,26 @@ $recoveryCodes = $enrolled && is_array($_SESSION['stavo_mfa_recovery_codes'] ?? 
       </form>
     <?php elseif (empty($account['mfa_secret_enc'])): ?>
       <h2>MFA jetzt einrichten</h2>
-      <p>Füge dieses Konto in einer TOTP-kompatiblen Authenticator-App hinzu. Der Server erzeugt den QR-Code lokal. Alternativ kannst du den manuellen Schlüssel verwenden.</p>
-      <?php if ($enrollmentSecret !== null): ?>
+      <?php if (!$mfaConfigured): ?>
+        <p>Die MFA-Einrichtung ist gesperrt, bis ein gültiger Schlüssel verfügbar ist. Bei einer Neuinstallation wird er automatisch geschützt gespeichert; bei bereits eingerichteten MFA-Konten muss der ursprüngliche Schlüssel wiederhergestellt werden. Bis dahin wird kein Einrichtungs-Schlüssel angezeigt.</p>
+      <?php else: ?>
+        <p>Füge dieses Konto in einer TOTP-kompatiblen Authenticator-App hinzu. Der Server erzeugt den QR-Code lokal. Alternativ kannst du den manuellen Schlüssel verwenden.</p>
         <?php if ($qrSvg !== ''): ?>
           <div style="max-width:280px;" aria-label="QR-Code für die Authenticator-App"><?= $qrSvg ?></div>
         <?php elseif ($qrError !== ''): ?>
           <p role="status"><?= htmlspecialchars($qrError, ENT_QUOTES, 'UTF-8') ?></p>
         <?php endif; ?>
-        <p><strong>Manueller Schlüssel:</strong> <code><?= htmlspecialchars($enrollmentSecret, ENT_QUOTES, 'UTF-8') ?></code></p>
+        <p><strong>Manueller Schlüssel:</strong> <code><?= htmlspecialchars((string) $enrollmentSecret, ENT_QUOTES, 'UTF-8') ?></code></p>
+        <form method="post">
+          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+          <input type="hidden" name="action" value="enroll">
+          <label for="code">Sechsstelliger Code</label>
+          <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          <button class="btn" type="submit">MFA aktivieren</button>
+        </form>
       <?php endif; ?>
-      <form method="post">
-        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="action" value="enroll">
-        <label for="code">Sechsstelliger Code</label>
-        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-        <button class="btn" type="submit">MFA aktivieren</button>
-      </form>
+    <?php elseif (!$mfaConfigured): ?>
+      <p role="alert">Die Anmeldung ist gesperrt, bis der ursprüngliche STAVO_APP_KEY wiederhergestellt wurde. Ein neuer Schlüssel könnte vorhandene MFA-Geheimnisse unbrauchbar machen.</p>
     <?php else: ?>
       <form method="post">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">

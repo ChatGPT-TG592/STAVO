@@ -3,3 +3,4 @@
 !.env.example
 data/config.php
 data/config.php.*
+data/app-key.php*

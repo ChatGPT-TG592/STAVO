@@ -1,0 +1,10 @@
+Options -Indexes
+
+<IfModule mod_authz_core.c>
+    <RequireAll>
+        Require all granted
+    </RequireAll>
+</IfModule>
+
+RewriteEngine On
+RewriteRule ^(?:tests|scripts|docs|\.github|\.git)(?:/|$) - [F,L,NC]

@@ -18,6 +18,18 @@ expectAuthSecurity(
     'TOTP-RFC-Testvektor ist fehlgeschlagen.'
 );
 expectAuthSecurity(stavoTotpMatchedCounter($base32, '000000', 59) === null, 'Ungültiger TOTP-Code wurde akzeptiert.');
+expectAuthSecurity(
+    !stavoSessionPasswordGenerationMatches([], 'admin', 2),
+    'Sitzung ohne Generationenmarker darf nach einem Passwort-Reset nicht gültig bleiben.'
+);
+expectAuthSecurity(
+    !stavoSessionPasswordGenerationMatches(['admin' => 1], 'admin', 2),
+    'Sitzung mit veralteter Passwortgeneration wurde akzeptiert.'
+);
+expectAuthSecurity(
+    stavoSessionPasswordGenerationMatches(['admin' => '2'], 'admin', 2),
+    'Aktuelle Passwortgeneration wurde abgelehnt.'
+);
 
 $originalAppKey = getenv('STAVO_APP_KEY');
 putenv('STAVO_APP_KEY=' . base64_encode(random_bytes(32)));

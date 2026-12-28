@@ -81,6 +81,9 @@ $settings = array_merge([
     'own_logo_label' => 'STAVO',
     'school_logo_path' => '',
     'school_logo_label' => 'Schule',
+    'school_country' => 'DE',
+    'school_timezone' => 'Europe/Berlin',
+    'school_locale' => 'de-DE',
 ], $metaMap['settings'] ?? []);
 
 $logoMode = in_array((string) ($settings['logo_mode'] ?? 'none'), ['both', 'own', 'school', 'none'], true)
@@ -171,10 +174,15 @@ if (!empty($a11y['reduced_motion'])) {
 }
 ?>
 <!doctype html>
-<html lang="de">
+<html lang="de" data-locale="<?= h((string) ($settings['school_locale'] ?? 'de-DE')) ?>" data-timezone="<?= h((string) ($settings['school_timezone'] ?? 'Europe/Berlin')) ?>">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#7254c6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="manifest.webmanifest">
   <title><?= h((string) $settings['site_title']) ?> (v<?= h($savedAppVersion) ?>)</title>
   <meta name="description" content="<?= h((string) $settings['hero_lead']) ?>">
   <meta property="og:title" content="<?= h((string) $settings['site_title']) ?>">
@@ -257,7 +265,9 @@ if (!empty($a11y['reduced_motion'])) {
         <?php endif; ?>
         <li><a href="plan.php">Stundenplan</a></li>
         <li><a href="stavo_hub.php">Hilfe</a></li>
+        <li><a href="handbook.php">Handbuch</a></li>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
+        <li><button id="pwaInstallButton" class="btn nav-install-button" type="button" hidden>STAVO installieren</button></li>
       </ul>
     </nav>
   </div>
@@ -479,6 +489,10 @@ if (!empty($a11y['reduced_motion'])) {
 <footer class="site-footer">
   <div class="container footer-inner">
     <span><?= h((string) $settings['legal_note']) ?> · Version <?= h($savedAppVersion) ?></span>
+    <span aria-live="off">
+      <span data-stavo-live-date></span>
+      <span data-stavo-live-clock></span>
+    </span>
     <div style="display:flex; gap:14px; flex-wrap:wrap;">
       <a href="stavo_hub.php">Hilfe &amp; Hub</a>
       <a href="portal_insights.php">Barrierefreiheit &amp; Kennzahlen</a>
@@ -489,6 +503,8 @@ if (!empty($a11y['reduced_motion'])) {
     </div>
   </div>
 </footer>
+<script nonce="<?= stavoCspNonce() ?>" src="assets/pwa.js" defer></script>
+<script nonce="<?= stavoCspNonce() ?>" src="assets/localization.js" defer></script>
 <?= stavoRenderAutoSyncScript('api_sync.php', 60000, true) ?>
 </body>
 </html>

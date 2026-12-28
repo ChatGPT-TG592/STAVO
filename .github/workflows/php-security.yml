@@ -28,6 +28,10 @@ jobs:
         run: php tests/accessibility_theme_test.php
       - name: Check runtime failure responses
         run: php tests/runtime_reliability_test.php
+      - name: Check review hardening
+        run: php tests/session_security_test.php
+      - name: Check PWA shell
+        run: php tests/pwa_test.php
       - name: Check CSP-compatible interactions
         run: node tests/security_ui_test.js
 

@@ -1,0 +1,52 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__) . '/db_config.php';
+
+function expectOnboarding(bool $condition, string $message): void
+{
+    if (!$condition) {
+        throw new RuntimeException($message);
+    }
+}
+
+expectOnboarding(STAVO_LATEST_SCHEMA_VERSION === 29, 'Onboarding-Migration muss im aktuellen Schema enthalten sein.');
+expectOnboarding(stavoOnboardingStepAfter(0, 'next', 5) === 1, 'Einführung muss genau einen Schritt weitergehen.');
+expectOnboarding(stavoOnboardingStepAfter(1, 'back', 5) === 0, 'Einführung muss einen Schritt zurückgehen können.');
+expectOnboarding(stavoOnboardingStepAfter(0, 'back', 5) === null, 'Einführung darf nicht vor den ersten Schritt zurückspringen.');
+expectOnboarding(stavoOnboardingStepAfter(4, 'next', 5) === null, 'Letzter Schritt darf nicht ohne Abschluss übersprungen werden.');
+expectOnboarding(stavoOnboardingStepAfter(5, 'back', 5) === null, 'Abgeschlossene Einführung darf nicht als aktiver Schritt gelten.');
+
+$configSource = file_get_contents(dirname(__DIR__) . '/db_config.php');
+$authSource = file_get_contents(dirname(__DIR__) . '/auth_security.php');
+$tutorialSource = file_get_contents(dirname(__DIR__) . '/onboarding.php');
+$handbookSource = file_get_contents(dirname(__DIR__) . '/handbook.php');
+expectOnboarding(
+    is_string($configSource)
+    && str_contains($configSource, 'stavoOnboardingRequiredForSession($db)')
+    && str_contains($configSource, "'onboarding_required' => true"),
+    'Einführungszwang muss zentrale Seitenaufrufe und Sync-API erfassen.'
+);
+expectOnboarding(
+    is_string($authSource)
+    && is_string($configSource)
+    && str_contains($authSource, "column_name = 'password_session_generation'")
+    && str_contains($configSource, 'stavoEnforceMfaSession($db);'),
+    'Sessionprüfung muss Schema-Upgrades überstehen und nach der Migration wieder greifen.'
+);
+expectOnboarding(
+    is_string($tutorialSource)
+    && str_contains($tutorialSource, 'name="csrf_token"')
+    && str_contains($tutorialSource, 'ask_school_admin')
+    && str_contains($tutorialSource, 'completed_version'),
+    'Einführung benötigt CSRF-Schutz, Wissensfrage und gespeicherten Abschluss.'
+);
+expectOnboarding(
+    is_string($handbookSource)
+    && str_contains($handbookSource, 'id="sicherheit"')
+    && str_contains($handbookSource, 'id="portale"')
+    && str_contains($handbookSource, 'id="probleme"'),
+    'Handbuch benötigt Portale, Sicherheit und Fehlerhilfe.'
+);
+
+echo "Onboarding checks passed.\n";

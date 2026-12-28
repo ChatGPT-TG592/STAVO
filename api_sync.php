@@ -17,6 +17,22 @@ if (!ensureStavoConfiguredOrRenderSetup()) {
 
 try {
     $db = stavoDb();
+    $authenticated = false;
+    foreach (['stavo_db_user', 'stavo_teacher_user', 'stavo_hub_user', 'stavo_sp_user'] as $key) {
+        if (is_string($_SESSION[$key] ?? null) && $_SESSION[$key] !== '') {
+            $authenticated = true;
+            break;
+        }
+    }
+    if (!$authenticated) {
+        http_response_code(403);
+        echo json_encode([
+            'ok' => false,
+            'status' => 'forbidden',
+            'error' => 'Anmeldung erforderlich.',
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     $appVer = stavoSyncAppVersion($db, STAVO_APP_VERSION);
     $schemaVer = stavoGetSchemaVersion($db);
     $fingerprint = stavoGetDataFingerprint($db);

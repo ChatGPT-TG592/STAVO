@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
+stavoStartSession();
 stavoSendSecurityHeaders();
 
 if (!ensureStavoConfiguredOrRenderSetup()) {
@@ -54,6 +55,9 @@ $settings = array_merge([
     'own_logo_label' => 'STAVO',
     'school_logo_path' => '',
     'school_logo_label' => 'Schule',
+    'school_country' => 'DE',
+    'school_timezone' => 'Europe/Berlin',
+    'school_locale' => 'de-DE',
 ], $metaMap['settings'] ?? []);
 
 $displayConfig = array_merge([
@@ -123,10 +127,27 @@ $layout = in_array(strtolower((string) ($displayConfig['layout'] ?? 'split')), [
 $autoRotate = !empty($displayConfig['auto_rotate']);
 
 $sql = "SELECT * FROM `stavo_slides` WHERE `visible` = 1";
+$teacherUser = '';
+foreach (['stavo_db_user', 'stavo_teacher_user', 'stavo_hub_user'] as $sessionKey) {
+    if (is_string($_SESSION[$sessionKey] ?? null) && $_SESSION[$sessionKey] !== '') {
+        $teacherUser = strtolower(trim((string) $_SESSION[$sessionKey]));
+        break;
+    }
+}
+$canViewTeacherSlides = $teacherUser !== ''
+    && (
+        stavoHasPermission($db, $teacherUser, 'display.view')
+        || stavoHasPermission($db, $teacherUser, 'monitor.manage')
+        || stavoHasPermission($db, $teacherUser, 'system.manage')
+    );
 if ($audience === 'public') {
     $sql .= " AND `audience` IN ('both', 'public')";
 } elseif ($audience === 'teachers') {
-    $sql .= " AND `audience` IN ('both', 'teachers')";
+    $sql .= $canViewTeacherSlides
+        ? " AND `audience` IN ('both', 'teachers')"
+        : " AND `audience` IN ('both', 'public')";
+} elseif (!$canViewTeacherSlides) {
+    $sql .= " AND `audience` IN ('both', 'public')";
 }
 $sql .= " ORDER BY `sort_order` ASC, `id` ASC";
 
@@ -194,7 +215,7 @@ foreach ($slides as $sl) {
 }
 ?>
 <!doctype html>
-<html lang="de">
+<html lang="<?= dh((string) ($settings['school_locale'] ?? 'de-DE')) ?>" data-locale="<?= dh((string) ($settings['school_locale'] ?? 'de-DE')) ?>" data-timezone="<?= dh((string) ($settings['school_timezone'] ?? 'Europe/Berlin')) ?>">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -756,6 +777,8 @@ foreach ($slides as $sl) {
     'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
     'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'
   ];
+  const kioskLocale = <?= json_encode((string) ($settings['school_locale'] ?? 'de-DE')) ?>;
+  const kioskTimezone = <?= json_encode((string) ($settings['school_timezone'] ?? 'Europe/Berlin')) ?>;
 
   function pad2(n) {
     return String(n).padStart(2, '0');
@@ -764,15 +787,22 @@ foreach ($slides as $sl) {
   function tickClock() {
     const now = new Date();
     if (clockEl) {
-      clockEl.textContent =
-        pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + ':' + pad2(now.getSeconds());
+      clockEl.textContent = new Intl.DateTimeFormat(kioskLocale, {
+        timeZone: kioskTimezone,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).format(now);
     }
     if (fullDateEl) {
-      fullDateEl.textContent =
-        (weekdaysDe[now.getDay()] || '') + ', ' +
-        now.getDate() + '. ' +
-        (monthsDe[now.getMonth()] || '') + ' ' +
-        now.getFullYear();
+      fullDateEl.textContent = new Intl.DateTimeFormat(kioskLocale, {
+        timeZone: kioskTimezone,
+        weekday: 'long',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      }).format(now);
     }
   }
   tickClock();

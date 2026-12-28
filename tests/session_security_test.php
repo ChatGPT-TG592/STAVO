@@ -18,10 +18,35 @@ foreach ($phpFiles as $file) {
         !$file->isFile()
         || $file->getExtension() !== 'php'
         || $file->getPathname() === __FILE__
+        || str_contains($file->getPathname(), DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR)
         || str_contains($file->getPathname(), DIRECTORY_SEPARATOR . '.git' . DIRECTORY_SEPARATOR)
     ) {
         continue;
     }
+
+    $rootHtaccess = file_get_contents(dirname(__DIR__) . '/.htaccess');
+    expectSessionSecurity(
+        is_string($rootHtaccess)
+        && str_contains($rootHtaccess, 'Options -Indexes')
+        && str_contains($rootHtaccess, 'tests|scripts|docs|\\.github|\\.git'),
+        'Apache-Verzeichnisse für interne Projektdateien sind nicht gesperrt.'
+    );
+
+    $profileSource = file_get_contents(dirname(__DIR__) . '/profile.php');
+    expectSessionSecurity(
+        is_string($profileSource)
+        && str_contains($profileSource, 'change_own_password')
+        && str_contains($profileSource, 'stavoReencodeUploadedPhoto'),
+        'Profil muss Passwortwechsel und sichere Foto-Verarbeitung anbieten.'
+    );
+
+    $adminSource = file_get_contents(dirname(__DIR__) . '/admin.php');
+    expectSessionSecurity(
+        is_string($adminSource)
+        && str_contains($adminSource, 'Nur ein aktiver Admin darf Admin-Accounts anlegen.')
+        && str_contains($adminSource, 'reset_user_password'),
+        'Admin-Rollen und Passwort-Reset sind nicht serverseitig abgesichert.'
+    );
     $source = file_get_contents($file->getPathname());
     if (!is_string($source)) {
         throw new RuntimeException('PHP-Datei konnte für den CSP-Test nicht gelesen werden.');

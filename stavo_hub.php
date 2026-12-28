@@ -68,6 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'hub_l
             $_SESSION['stavo_hub_user'] = $u;
             $_SESSION['stavo_hub_role'] = $role !== '' ? $role : 'student';
             stavoMarkAuthenticatedSession();
+            stavoSyncSessionPasswordGeneration($db, $u);
             stavoWriteAuditLog($db, $u, 'auth.hub_login', 'session', $u, 'Login im STAVO-Hub');
             header('Location: stavo_hub.php');
             exit;
@@ -594,6 +595,7 @@ $canManageSelectedGroup = $selectedGroupId !== ''
     <nav aria-label="Bereichswechsel">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
+        <li><a href="handbook.php">Handbuch</a></li>
         <li><a href="student_parent.php">Schüler &amp; Eltern</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>

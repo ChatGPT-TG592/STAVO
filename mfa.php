@@ -2,7 +2,10 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
+require_once __DIR__ . '/qr_code.php';
 stavoStartSession();
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
 if (!ensureStavoConfiguredOrRenderSetup()) {
     exit;
 }
@@ -163,6 +166,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $enrollmentSecret = null;
 $provisioningUri = '';
+$qrSvg = '';
+$qrError = '';
 if (empty($account['mfa_secret_enc'])) {
     if (!is_string($_SESSION['stavo_mfa_pending_secret'] ?? null)) {
         $_SESSION['stavo_mfa_pending_secret'] = stavoBase32Encode(random_bytes(20));
@@ -171,6 +176,11 @@ if (empty($account['mfa_secret_enc'])) {
     $label = rawurlencode('STAVO:' . strtolower($username));
     $provisioningUri = 'otpauth://totp/' . $label . '?secret=' . $enrollmentSecret
         . '&issuer=STAVO&algorithm=SHA1&digits=6&period=30';
+    try {
+        $qrSvg = stavoQrCodeSvg($provisioningUri);
+    } catch (LengthException $exception) {
+        $qrError = 'Die Einrichtungscode-Adresse ist zu lang. Verwende den manuellen Schlüssel.';
+    }
 }
 $csrfToken = stavoMfaCsrfToken();
 $recoveryCodes = $enrolled && is_array($_SESSION['stavo_mfa_recovery_codes'] ?? null)
@@ -204,9 +214,13 @@ $recoveryCodes = $enrolled && is_array($_SESSION['stavo_mfa_recovery_codes'] ?? 
       </form>
     <?php elseif (empty($account['mfa_secret_enc'])): ?>
       <h2>MFA jetzt einrichten</h2>
-      <p>Füge dieses Konto in einer TOTP-kompatiblen Authenticator-App hinzu. Trage URI oder Schlüssel manuell ein und bestätige anschließend den sechsstelligen Code.</p>
+      <p>Füge dieses Konto in einer TOTP-kompatiblen Authenticator-App hinzu. Der Server erzeugt den QR-Code lokal. Alternativ kannst du den manuellen Schlüssel verwenden.</p>
       <?php if ($enrollmentSecret !== null): ?>
-        <p><strong>Setup-URI:</strong><br><code style="overflow-wrap:anywhere;"><?= htmlspecialchars($provisioningUri, ENT_QUOTES, 'UTF-8') ?></code></p>
+        <?php if ($qrSvg !== ''): ?>
+          <div style="max-width:280px;" aria-label="QR-Code für die Authenticator-App"><?= $qrSvg ?></div>
+        <?php elseif ($qrError !== ''): ?>
+          <p role="status"><?= htmlspecialchars($qrError, ENT_QUOTES, 'UTF-8') ?></p>
+        <?php endif; ?>
         <p><strong>Manueller Schlüssel:</strong> <code><?= htmlspecialchars($enrollmentSecret, ENT_QUOTES, 'UTF-8') ?></code></p>
       <?php endif; ?>
       <form method="post">

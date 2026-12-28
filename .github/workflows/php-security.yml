@@ -30,6 +30,8 @@ jobs:
         run: php tests/runtime_reliability_test.php
       - name: Check onboarding
         run: php tests/onboarding_test.php
+      - name: Check school country and region options
+        run: php tests/school_region_test.php
       - name: Check PWA shell
         run: php tests/pwa_test.php
       - name: Check CSP-compatible interactions

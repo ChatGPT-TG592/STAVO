@@ -1010,13 +1010,13 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'Keine Berechtigung zum Ändern der Systemeinstellungen.';
                 } else {
                     $schoolRegion = $_POST['school_region'] ?? '';
-                    $schoolRegions = stavoSchoolRegionOptions();
                     $schoolCountry = (string) ($_POST['school_country'] ?? 'DE');
+                    $schoolRegions = stavoSchoolRegionOptions($schoolCountry);
                     $schoolTimezone = (string) ($_POST['school_timezone'] ?? '');
-                    if (!is_string($schoolRegion) || !array_key_exists($schoolRegion, $schoolRegions)) {
-                        $errors[] = 'Bitte ein gültiges Bundesland bzw. eine gültige Region auswählen.';
-                    } elseif (!array_key_exists($schoolCountry, stavoCountryOptions())) {
+                    if (!array_key_exists($schoolCountry, stavoCountryOptions())) {
                         $errors[] = 'Bitte ein gültiges Land auswählen.';
+                    } elseif (!is_string($schoolRegion) || !array_key_exists($schoolRegion, $schoolRegions)) {
+                        $errors[] = 'Bitte eine gültige Region für das ausgewählte Land auswählen.';
                     } elseif (!array_key_exists($schoolTimezone, stavoTimezoneOptions())) {
                         $errors[] = 'Bitte eine gültige Zeitzone auswählen.';
                     } else {
@@ -3075,20 +3075,11 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
               <input id="secretary_name" name="secretary_name" type="text" maxlength="120" value="<?= h((string) ($settings['secretary_name'] ?? '')) ?>">
             </div>
           </div>
-          <div class="field">
-            <label for="school_region">Bundesland / Region der Schule</label>
-            <select id="school_region" name="school_region" required>
-              <option value="">Bitte auswählen</option>
-              <?php foreach (stavoSchoolRegionOptions() as $regionCode => $regionLabel): ?>
-                <option value="<?= h($regionCode) ?>" <?= (string) ($settings['school_region'] ?? '') === $regionCode ? 'selected' : '' ?>><?= h($regionLabel) ?></option>
-              <?php endforeach; ?>
-            </select>
-            <small>Regionale Quellen helfen bei der Vorbereitung. Die schulischen Notfallabläufe selbst müssen von der Schule geprüft und freigegeben werden.</small>
-          </div>
           <div class="grid-2">
             <div class="field">
               <label for="school_country">Land der Schule</label>
-              <select id="school_country" name="school_country" required>
+              <select id="school_country" name="school_country" required
+                      data-region-options="<?= h(stavoSchoolRegionOptionsJson()) ?>">
                 <?php foreach (stavoCountryOptions() as $countryCode => $countryLabel): ?>
                   <option value="<?= h($countryCode) ?>" <?= (string) ($settings['school_country'] ?? 'DE') === $countryCode ? 'selected' : '' ?>><?= h($countryLabel) ?></option>
                 <?php endforeach; ?>
@@ -3096,12 +3087,22 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
             </div>
             <div class="field">
               <label for="school_timezone">Zeitzone</label>
-              <select id="school_timezone" name="school_timezone" required>
+              <select id="school_timezone" name="school_timezone" required data-user-selected="true">
                 <?php foreach (stavoTimezoneOptions() as $timezoneCode => $timezoneLabel): ?>
                   <option value="<?= h($timezoneCode) ?>" <?= (string) ($settings['school_timezone'] ?? 'Europe/Berlin') === $timezoneCode ? 'selected' : '' ?>><?= h($timezoneLabel) ?></option>
                 <?php endforeach; ?>
               </select>
             </div>
+          </div>
+          <div class="field">
+            <label for="school_region"><?= h(stavoSchoolRegionFieldLabel((string) ($settings['school_country'] ?? 'DE'))) ?></label>
+            <select id="school_region" name="school_region" required>
+              <option value="">Bitte auswählen</option>
+              <?php foreach (stavoSchoolRegionOptions((string) ($settings['school_country'] ?? 'DE')) as $regionCode => $regionLabel): ?>
+                <option value="<?= h($regionCode) ?>" <?= (string) ($settings['school_region'] ?? '') === $regionCode ? 'selected' : '' ?>><?= h($regionLabel) ?></option>
+              <?php endforeach; ?>
+            </select>
+            <small>Regionale Quellen helfen bei der Vorbereitung. Die schulischen Notfallabläufe selbst müssen von der Schule geprüft und freigegeben werden.</small>
           </div>
           <div class="grid-2">
             <div class="field">
@@ -3300,5 +3301,6 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 </main>
 <?= stavoRenderAutoSyncScript('api_sync.php', 60000, false) ?>
 <script src="assets/security-ui.js" defer></script>
+<script nonce="<?= stavoCspNonce() ?>" src="assets/localization.js" defer></script>
 </body>
 </html>

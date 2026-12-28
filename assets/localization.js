@@ -1,6 +1,7 @@
 (function () {
   const countrySelect = document.getElementById('school_country');
   const timezoneSelect = document.getElementById('school_timezone');
+  const regionSelect = document.getElementById('school_region');
 
   const defaultsByCountry = {
     DE: 'Europe/Berlin',
@@ -18,9 +19,28 @@
       const matchingOption = Array.from(timezoneSelect.options).find((option) => option.value === browserTimezone);
       if (matchingOption) timezoneSelect.value = browserTimezone;
     }
+    const regionData = countrySelect.dataset.regionOptions
+      ? JSON.parse(countrySelect.dataset.regionOptions)
+      : null;
     countrySelect.addEventListener('change', () => {
       const selectedTimezone = defaultsByCountry[countrySelect.value];
       if (selectedTimezone) timezoneSelect.value = selectedTimezone;
+      if (regionSelect && regionData) {
+        const regions = regionData.regions[countrySelect.value] || {};
+        const previousRegion = regionSelect.value;
+        const options = [new Option('Bitte auswählen', '')];
+        Object.entries(regions).forEach(([value, label]) => {
+          options.push(new Option(label, value));
+        });
+        regionSelect.replaceChildren(...options);
+        if (Object.prototype.hasOwnProperty.call(regions, previousRegion)) {
+          regionSelect.value = previousRegion;
+        }
+        const regionLabel = document.querySelector('label[for="school_region"]');
+        if (regionLabel) {
+          regionLabel.textContent = regionData.labels[countrySelect.value] || 'Region der Schule';
+        }
+      }
     });
   }
 

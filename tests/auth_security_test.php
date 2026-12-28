@@ -31,6 +31,49 @@ expectAuthSecurity(
     'Aktuelle Passwortgeneration wurde abgelehnt.'
 );
 
+$_SESSION = ['stavo_mfa_pending_secret' => 'EXPOSED_SETUP_SECRET'];
+expectAuthSecurity(
+    stavoPendingMfaEnrollmentSecret(false) === null && !isset($_SESSION['stavo_mfa_pending_secret']),
+    'Ein MFA-Einrichtungsschlüssel darf ohne STAVO_APP_KEY nicht bestehen bleiben oder angezeigt werden.'
+);
+$pendingSecret = stavoPendingMfaEnrollmentSecret(true);
+expectAuthSecurity(
+    is_string($pendingSecret) && strlen($pendingSecret) === 32
+    && stavoBase32Decode($pendingSecret) !== null
+    && stavoPendingMfaEnrollmentSecret(true) === $pendingSecret,
+    'Ein gültiger MFA-Einrichtungsschlüssel muss sicher erzeugt und während des Einrichtungsablaufs wiederverwendet werden.'
+);
+
+$keyDirectory = sys_get_temp_dir() . '/stavo-app-key-test-' . bin2hex(random_bytes(8));
+try {
+    $generatedAppKey = stavoCreateAppKeyFile($keyDirectory);
+    $storedAppKey = stavoReadStoredAppKey($keyDirectory);
+    expectAuthSecurity(
+        is_string($storedAppKey)
+        && hash_equals($generatedAppKey, $storedAppKey)
+        && strlen((string) base64_decode($generatedAppKey, true)) === 32,
+        'Der automatisch erzeugte STAVO_APP_KEY muss dauerhaft und im erwarteten Format gespeichert werden.'
+    );
+    expectAuthSecurity(
+        stavoCreateAppKeyFile($keyDirectory) === $generatedAppKey,
+        'Ein vorhandener STAVO_APP_KEY darf beim erneuten Aufruf nicht rotiert werden.'
+    );
+    clearstatcache(true, $keyDirectory . '/app-key.php');
+    expectAuthSecurity(
+        (fileperms($keyDirectory . '/app-key.php') & 0077) === 0,
+        'Die gespeicherte STAVO-Schlüsseldatei muss nur für den Dateieigentümer zugänglich sein.'
+    );
+} finally {
+    foreach (['app-key.php', 'app-key-lock.php'] as $keyFile) {
+        if (is_file($keyDirectory . '/' . $keyFile)) {
+            unlink($keyDirectory . '/' . $keyFile);
+        }
+    }
+    if (is_dir($keyDirectory)) {
+        rmdir($keyDirectory);
+    }
+}
+
 $originalAppKey = getenv('STAVO_APP_KEY');
 putenv('STAVO_APP_KEY=' . base64_encode(random_bytes(32)));
 $encrypted = stavoEncryptMfaSecret($base32);

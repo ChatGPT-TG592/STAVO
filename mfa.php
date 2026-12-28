@@ -33,6 +33,7 @@ if (time() - $startedAt > 300) {
         $_SESSION['stavo_mfa_pending_user'],
         $_SESSION['stavo_mfa_pending_context'],
         $_SESSION['stavo_mfa_pending_started_at'],
+        $_SESSION['stavo_mfa_enrollment_allowed'],
         $_SESSION['stavo_mfa_pending_secret'],
         $_SESSION['stavo_mfa_csrf']
     );
@@ -46,9 +47,16 @@ $accountStmt = $db->prepare(
 );
 $accountStmt->execute([':username' => strtolower($username)]);
 $account = $accountStmt->fetch();
-if (!$account || !stavoUserRequiresMfa($db, $username)) {
+if (!$account) {
     http_response_code(403);
     exit('Das Konto ist nicht für diese MFA-Anmeldung zugelassen.');
+}
+$enrollmentAllowed = !empty($_SESSION['stavo_mfa_enrollment_allowed'])
+    && strtolower((string) ($_SESSION['stavo_mfa_pending_user'] ?? '')) === strtolower($username)
+    && empty($account['mfa_secret_enc']);
+if (!stavoUserRequiresMfa($db, $username) && !$enrollmentAllowed) {
+    http_response_code(403);
+    exit('Für dieses Konto wurde keine MFA-Anmeldung oder optionale Einrichtung gestartet.');
 }
 
 $errors = [];
@@ -200,8 +208,10 @@ $recoveryCodes = $enrolled && is_array($_SESSION['stavo_mfa_recovery_codes'] ?? 
 <body>
 <main class="container" style="max-width:620px; margin:48px auto;">
   <section class="surface">
-    <?php if (empty($account['mfa_secret_enc']) || $enrolled): ?>
-      <p class="tag">Ersteinrichtung · Schritt 3 von 3: Konto absichern</p>
+    <?php if (empty($account['mfa_secret_enc'])): ?>
+      <p class="tag">Optionale Kontosicherheit · MFA einrichten</p>
+    <?php elseif ($enrolled): ?>
+      <p class="tag">MFA aktiviert · Wiederherstellungscodes</p>
     <?php endif; ?>
     <h1 style="margin-top:0;">Mehr-Faktor-Anmeldung</h1>
     <p>Kontoinhaber: <strong><?= htmlspecialchars(strtolower($username), ENT_QUOTES, 'UTF-8') ?></strong></p>

@@ -449,17 +449,8 @@ if ($spUser !== null) {
   <title>STAVO – Schüler- &amp; Elternbereich</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
-    .sp-field { margin-bottom: 12px; }
-    .sp-field label { display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 4px; }
-    .sp-field input {
-      width: 100%;
-      padding: 9px 11px;
-      border: 1px solid #d5c7d0;
-      border-radius: 10px;
-      font-family: inherit;
-      font-size: 0.94rem;
-      background: #fff;
-    }
+    .sp-field { min-width: 0; margin-bottom: 14px; }
+    .sp-field label { display: block; color: var(--stavo-ink); font-weight: 650; font-size: 0.9rem; margin-bottom: 6px; }
     .sp-err { background: #fdecec; color: #8c1c23; border: 1px solid #f5c2c7; padding: 12px 14px; border-radius: 12px; margin-top: 14px; font-weight: 600; }
   </style>
 </head>

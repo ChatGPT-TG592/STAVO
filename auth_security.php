@@ -285,7 +285,7 @@ function stavoMfaVerifyCsrf(): bool
     return is_string($expected) && is_string($provided) && hash_equals($expected, $provided);
 }
 
-function stavoBeginMfaChallenge(string $username, string $context): void
+function stavoBeginMfaChallenge(string $username, string $context, bool $allowEnrollment = false): void
 {
     if (!in_array($context, ['admin', 'teacher', 'hub', 'student_parent'], true)) {
         throw new InvalidArgumentException('Ungültiger MFA-Anmeldekontext.');
@@ -294,6 +294,11 @@ function stavoBeginMfaChallenge(string $username, string $context): void
     $_SESSION['stavo_mfa_pending_user'] = strtolower(trim($username));
     $_SESSION['stavo_mfa_pending_context'] = $context;
     $_SESSION['stavo_mfa_pending_started_at'] = time();
+    if ($allowEnrollment) {
+        $_SESSION['stavo_mfa_enrollment_allowed'] = true;
+    } else {
+        unset($_SESSION['stavo_mfa_enrollment_allowed']);
+    }
     unset($_SESSION['stavo_mfa_pending_secret'], $_SESSION['stavo_mfa_recovery_codes']);
     $_SESSION['stavo_mfa_csrf'] = bin2hex(random_bytes(32));
 }
@@ -312,15 +317,26 @@ function stavoPendingMfaEnrollmentSecret(bool $mfaConfigured): ?string
     return $_SESSION['stavo_mfa_pending_secret'];
 }
 
+function stavoMfaEnabledForAccount(string $role, ?string $encryptedSecret): bool
+{
+    return $role !== '' && $encryptedSecret !== null && $encryptedSecret !== '';
+}
+
 function stavoUserRequiresMfa(PDO $db, string $username): bool
 {
     $stmt = $db->prepare(
-        "SELECT `role` FROM `stavo_users`
+        "SELECT `role`, `mfa_secret_enc` FROM `stavo_users`
          WHERE LOWER(`username`) = :username AND `active` = 1 LIMIT 1"
     );
     $stmt->execute([':username' => strtolower(trim($username))]);
-    $role = strtolower((string) ($stmt->fetchColumn() ?? ''));
-    return $role !== '' && !in_array($role, ['student', 'parent'], true);
+    $account = $stmt->fetch();
+    if (!is_array($account)) {
+        return false;
+    }
+    $encryptedSecret = is_string($account['mfa_secret_enc'] ?? null)
+        ? (string) $account['mfa_secret_enc']
+        : null;
+    return stavoMfaEnabledForAccount(strtolower((string) ($account['role'] ?? '')), $encryptedSecret);
 }
 
 function stavoSessionPasswordGenerationMatches(array $sessionGenerations, string $username, int $accountGeneration): bool
@@ -570,6 +586,7 @@ function stavoCompleteMfaLogin(PDO $db, string $username, string $context): void
         $_SESSION['stavo_mfa_pending_user'],
         $_SESSION['stavo_mfa_pending_context'],
         $_SESSION['stavo_mfa_pending_started_at'],
+        $_SESSION['stavo_mfa_enrollment_allowed'],
         $_SESSION['stavo_mfa_pending_secret'],
         $_SESSION['stavo_mfa_csrf'],
         $_SESSION['stavo_mfa_enrolled_user'],

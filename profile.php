@@ -83,6 +83,7 @@ if ($currentUser === '' || $currentRole === '') {
     http_response_code(403);
     exit('Bitte melde dich mit deinem STAVO-Konto an.');
 }
+$mfaEnabled = stavoUserRequiresMfa($db, $currentUser);
 
 $canManageIdentity = stavoHasPermission($db, $currentUser, 'identity.manage');
 $status = is_string($_GET['status'] ?? null) ? $_GET['status'] : '';
@@ -107,7 +108,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
     if (!profileVerifyCsrf()) {
         $errors[] = 'Sicherheitstoken ungültig. Bitte lade die Seite neu.';
-        } elseif ($action === 'change_own_password') {
+    } elseif ($action === 'enable_mfa') {
+        $context = match ($portal) {
+            'admin' => 'admin',
+            'teacher' => 'teacher',
+            'student_parent' => 'student_parent',
+            default => null,
+        };
+        if ($context === null) {
+            $errors[] = 'MFA kann aus diesem Bereich nicht eingerichtet werden.';
+        } elseif (stavoUserRequiresMfa($db, $currentUser)) {
+            $notices[] = 'MFA ist für dieses Konto bereits aktiviert.';
+        } else {
+            stavoBeginMfaChallenge($currentUser, $context, true);
+            header('Location: mfa.php', true, 303);
+            exit;
+        }
+    } elseif ($action === 'change_own_password') {
             $oldPassword = (string) ($_POST['old_password'] ?? '');
             $newPassword = (string) ($_POST['new_password'] ?? '');
             $newPasswordConfirm = (string) ($_POST['new_password_confirm'] ?? '');
@@ -605,9 +622,8 @@ if ($manageProfiles) {
   <title>STAVO · Mein Profil</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
-    .profile-field { margin-bottom:12px; }
-    .profile-field label { display:block; font-size:.88rem; font-weight:650; margin-bottom:4px; }
-    .profile-field input, .profile-field textarea, .profile-field select { width:100%; padding:9px 11px; border:1px solid #d5c7d0; border-radius:10px; font:inherit; background:#fff; }
+    .profile-field { min-width:0; margin-bottom:14px; }
+    .profile-field label { display:block; color:var(--stavo-ink); font-size:.9rem; font-weight:650; margin-bottom:6px; }
     .profile-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
     .profile-actions a { display:inline-flex; align-items:center; min-height:38px; padding:8px 13px; border:1px solid #d8c8df; border-radius:11px; background:#fff; color:var(--stavo-plum); font-size:.88rem; font-weight:650; line-height:1.2; text-decoration:none; transition:background-color .14s ease,transform .14s ease,box-shadow .14s ease; }
     .profile-actions a:hover { background:#f6effa; transform:translateY(-1px); box-shadow:0 5px 14px #27143a14; }
@@ -671,6 +687,18 @@ if ($manageProfiles) {
             <div class="profile-field"><label for="new_password_confirm">Neues Passwort wiederholen</label><input id="new_password_confirm" name="new_password_confirm" type="password" required minlength="12" autocomplete="new-password"></div>
           </div>
           <button class="btn" type="submit">Passwort ändern und Sitzungen beenden</button>
+        </form>
+        <form class="profile-form" method="post" style="margin-top:12px;">
+          <input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>">
+          <input type="hidden" name="action" value="enable_mfa">
+          <input type="hidden" name="portal" value="<?= profileEscape($portal) ?>">
+          <h2 style="margin:0 0 8px;font-size:1.05rem;color:var(--stavo-plum);">Mehr-Faktor-Authentifizierung (optional)</h2>
+          <?php if ($mfaEnabled): ?>
+            <p>MFA ist für dein Konto aktiviert und wird bei der Anmeldung abgefragt.</p>
+          <?php else: ?>
+            <p>Du kannst MFA freiwillig einrichten. Ohne Einrichtung meldest du dich weiterhin mit deinem Passwort an.</p>
+            <button class="btn" type="submit">MFA freiwillig einrichten</button>
+          <?php endif; ?>
         </form>
       </div>
     </div>

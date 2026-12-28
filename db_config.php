@@ -3521,9 +3521,13 @@ function ensureStavoConfiguredOrRenderSetup(): bool
 
                 if (empty($setupErrors)) {
                     if (session_status() === PHP_SESSION_ACTIVE) {
-                        $setupAdmin = $adminUser !== '' ? $adminUser : (string) ($_SESSION['stavo_db_user'] ?? '');
-                        stavoBeginMfaChallenge($setupAdmin, 'admin');
-                        header('Location: mfa.php');
+                        $setupAdmin = strtolower(trim($adminUser));
+                        session_regenerate_id(true);
+                        $_SESSION['stavo_db_user'] = $setupAdmin;
+                        stavoMarkAuthenticatedSession();
+                        stavoSyncSessionPasswordGeneration($db, $setupAdmin);
+                        stavoWriteAuditLog($db, $setupAdmin, 'auth.login', 'session', $setupAdmin, 'Erster Admin-Login ohne verpflichtende MFA');
+                        header('Location: admin.php', true, 303);
                         exit;
                     }
                     $target = (basename((string) ($_SERVER['PHP_SELF'] ?? '')) === 'admin.php') ? 'admin.php' : 'index.php';
@@ -3739,16 +3743,8 @@ function renderStavoSetupPage(
     .setup-guide-steps span { color:var(--stavo-muted); font-size:.86rem; margin-top:4px; }
     .setup-section { border-top:1px solid var(--stavo-line); padding-top:14px; margin-top:16px; }
     .setup-section h2 { margin:0 0 6px; color:var(--stavo-plum); font-size:1.08rem; }
-    .setup-field { margin-bottom: 14px; }
-    .setup-field label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 5px; }
-    .setup-field input {
-      width: 100%; padding: 10px 12px; border: 1px solid #d5c7d0;
-      border-radius: 10px; font-size: 0.95rem; font-family: inherit; background: #fff;
-    }
-    .setup-field select {
-      width: 100%; padding: 10px 12px; border: 1px solid #d5c7d0;
-      border-radius: 10px; font-size: 0.95rem; font-family: inherit; background: #fff;
-    }
+    .setup-field { min-width: 0; margin-bottom: 14px; }
+    .setup-field label { display: block; color: var(--stavo-ink); font-weight: 650; font-size: 0.9rem; margin-bottom: 6px; }
     .setup-err {
       background: #fdecec; color: #8c1c23; border: 1px solid #f5c2c7;
       padding: 12px 14px; border-radius: 12px; margin-bottom: 16px; font-weight: 600;
@@ -3761,13 +3757,13 @@ function renderStavoSetupPage(
     <span class="tag">Erststart · v<?= $esc(STAVO_APP_VERSION) ?></span>
     <h1 style="margin:10px 0 6px; color:var(--stavo-plum); font-size:1.5rem;">STAVO Schritt für Schritt einrichten</h1>
     <p style="margin:0 0 18px; color:var(--stavo-muted); font-size:0.94rem;">
-      Folge den drei Schritten. Nach dem Speichern prüft STAVO die Verbindung, richtet Tabellen und Startinhalte ein und startet die sichere Admin- und MFA-Einrichtung.
+      Folge den drei Schritten. Nach dem Speichern prüft STAVO die Verbindung, richtet Tabellen und Startinhalte ein und meldet das erste Admin-Konto ohne verpflichtende MFA an.
     </p>
 
     <ol class="setup-guide-steps" aria-label="Schritte der Ersteinrichtung">
       <li><strong>1. Server und Datenbank</strong><span><?= $onlyAdminStep ? 'Der gespeicherte Datenbankzugang wird wiederverwendet.' : 'Datenbankverbindung und dedizierten Nutzer angeben.' ?></span></li>
       <li><strong>2. Schulstandort</strong><span>Land, Region und lokale Zeitzone auswählen.</span></li>
-      <li><strong>3. Admin-Konto</strong><span>Erstes Konto erstellen, MFA aktivieren und Einführung durchlaufen.</span></li>
+      <li><strong>3. Admin-Konto</strong><span>Erstes Konto erstellen und Einführung starten; MFA ist freiwillig.</span></li>
     </ol>
 
     <?php foreach ($errors as $err): ?>
@@ -3839,7 +3835,7 @@ function renderStavoSetupPage(
 
       <section class="setup-section" aria-labelledby="setup-admin-heading">
       <h2 id="setup-admin-heading">Schritt 3 · Erstes Admin-Konto</h2>
-      <p style="color:var(--stavo-muted);">Nutze einen eindeutigen Benutzernamen und ein langes, nur hier verwendetes Passwort. Dieses Konto erhält die Admin-Rolle; Staff-MFA ist verpflichtend.</p>
+      <p style="color:var(--stavo-muted);">Nutze einen eindeutigen Benutzernamen und ein langes, nur hier verwendetes Passwort. Dieses Konto erhält die Admin-Rolle. MFA kannst du nach der Anmeldung freiwillig im Profil einrichten.</p>
       <div class="setup-field">
         <label for="admin_user">Erster Team-Benutzername</label>
         <input id="admin_user" name="admin_user" type="text" required value="<?= $esc($adminUser) ?>">
@@ -3850,7 +3846,7 @@ function renderStavoSetupPage(
       </div>
 
       <button class="btn" style="width:100%; justify-content:center; background:var(--stavo-wine); color:#fff;" type="submit">
-        Einrichtung speichern und MFA starten
+        Einrichtung speichern und fortfahren
       </button>
       </section>
     </form>
@@ -3858,7 +3854,7 @@ function renderStavoSetupPage(
       <summary>Was passiert nach dem Speichern?</summary>
       <ol>
         <li>STAVO legt Schema und Startinhalte an und erstellt das erste Admin-Konto.</li>
-        <li>Richte TOTP-MFA ein und speichere die einmaligen Wiederherstellungscodes sicher außerhalb dieses Geräts.</li>
+        <li>Wenn du MFA verwenden möchtest, richte sie nach der Anmeldung freiwillig im Profil ein und bewahre die einmaligen Wiederherstellungscodes sicher auf.</li>
         <li>Melde dich als Admin an und starte STAVO mit dem roten Startknopf.</li>
         <li>Nach dem Start durchläufst du die verpflichtende, rollenbezogene Einführung. Sie führt dich zu den nächsten Einrichtungsaufgaben und ins Handbuch.</li>
       </ol>

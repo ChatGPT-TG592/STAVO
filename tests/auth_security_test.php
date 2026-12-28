@@ -30,6 +30,13 @@ expectAuthSecurity(
     stavoSessionPasswordGenerationMatches(['admin' => '2'], 'admin', 2),
     'Aktuelle Passwortgeneration wurde abgelehnt.'
 );
+expectAuthSecurity(
+    !stavoMfaEnabledForAccount('admin', null)
+    && !stavoMfaEnabledForAccount('teacher', '')
+    && stavoMfaEnabledForAccount('admin', 'encrypted-secret')
+    && stavoMfaEnabledForAccount('student', 'encrypted-secret'),
+    'MFA muss optional sein und nur für Konten mit eingerichtetem Geheimnis abgefragt werden.'
+);
 
 $_SESSION = ['stavo_mfa_pending_secret' => 'EXPOSED_SETUP_SECRET'];
 expectAuthSecurity(

@@ -299,25 +299,30 @@ video {
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  min-height: 40px;
-  padding: 9px 15px;
-  border-radius: 11px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 12px;
   font-weight: 600;
   font-size: 0.9rem;
+  font-family: inherit;
   text-decoration: none;
-  border: 1px solid transparent;
+  color: #fff;
+  background: var(--stavo-wine);
+  border: 1px solid var(--stavo-wine);
+  box-shadow: 0 3px 9px rgba(79, 57, 127, 0.12);
   cursor: pointer;
-  transition: transform 0.14s ease, box-shadow 0.16s ease, background-color 0.14s ease;
+  transition: transform 0.14s ease, box-shadow 0.16s ease, background-color 0.14s ease, border-color 0.14s ease;
 }
 
 .btn:hover {
   transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(30, 21, 34, 0.1);
+  box-shadow: 0 6px 16px rgba(79, 57, 127, 0.18);
 }
 
 .btn:focus-visible {
-  outline: 2px solid currentColor;
+  outline: 3px solid rgba(114, 84, 198, 0.35);
   outline-offset: 2px;
 }
 
@@ -330,6 +335,179 @@ video {
   background: rgba(255, 255, 255, 0.08);
   color: #fff;
   border-color: rgba(255, 255, 255, 0.45);
+}
+
+.btn-sm {
+  min-height: 40px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 0.85rem;
+}
+
+.btn-danger {
+  background: #fff1f2;
+  color: #9f1239;
+  border-color: #fecdd3;
+  box-shadow: none;
+}
+
+.btn-danger:hover {
+  background: #ffe4e8;
+}
+
+.field {
+  min-width: 0;
+  margin-bottom: 14px;
+}
+
+.field label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--stavo-ink);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.field input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]):not([type="range"]):not([type="submit"]):not([type="button"]):not([type="reset"]),
+.field select,
+.field textarea,
+input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]):not([type="range"]):not([type="submit"]):not([type="button"]):not([type="reset"]),
+select,
+textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--stavo-line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--stavo-ink);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.4;
+  box-shadow: inset 0 1px 2px rgba(29, 20, 34, 0.04);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+textarea {
+  min-height: 112px;
+  resize: vertical;
+}
+
+select[multiple] {
+  min-height: 9rem;
+}
+
+input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]):not([type="range"]):not([type="submit"]):not([type="button"]):not([type="reset"]):focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--stavo-wine);
+  outline: 3px solid rgba(114, 84, 198, 0.2);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px rgba(114, 84, 198, 0.08);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--stavo-muted);
+  opacity: 0.78;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background: #f3eff7;
+  color: #75677b;
+  cursor: not-allowed;
+  opacity: 0.8;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--stavo-wine);
+}
+
+input[type="color"] {
+  width: 3.25rem;
+  min-height: 2.75rem;
+  padding: 4px;
+  border: 1px solid var(--stavo-line);
+  border-radius: 11px;
+  background: #fff;
+  cursor: pointer;
+}
+
+input[type="file"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 6px;
+  border: 1px solid var(--stavo-line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--stavo-ink);
+  font: inherit;
+  font-size: 0.92rem;
+}
+
+input[type="file"]::file-selector-button {
+  min-height: 32px;
+  margin-right: 10px;
+  padding: 5px 11px;
+  border: 1px solid var(--stavo-line);
+  border-radius: 8px;
+  background: #f6f1ff;
+  color: var(--stavo-plum);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:not(.btn):not(.power-start-button):not(.nav-install-button),
+input[type="submit"]:not(.btn),
+input[type="button"]:not(.btn),
+input[type="reset"]:not(.btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 9px 16px;
+  border: 1px solid var(--stavo-wine);
+  border-radius: 12px;
+  background: var(--stavo-wine);
+  color: #fff;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.16s ease, background-color 0.14s ease;
+}
+
+button:not(.btn):not(.power-start-button):not(.nav-install-button):hover,
+input[type="submit"]:not(.btn):hover,
+input[type="button"]:not(.btn):hover,
+input[type="reset"]:not(.btn):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(79, 57, 127, 0.18);
+}
+
+button:not(.btn):not(.power-start-button):not(.nav-install-button):focus-visible,
+input[type="submit"]:not(.btn):focus-visible,
+input[type="button"]:not(.btn):focus-visible,
+input[type="reset"]:not(.btn):focus-visible {
+  outline: 3px solid rgba(114, 84, 198, 0.35);
+  outline-offset: 2px;
+}
+
+button:disabled,
+input[type="submit"]:disabled,
+input[type="button"]:disabled,
+input[type="reset"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+  transform: none;
+  box-shadow: none;
 }
 
 .section {
@@ -828,15 +1006,6 @@ video {
   margin-top: 24px;
 }
 
-.guide-form select {
-  width: 100%;
-  min-height: 46px;
-  padding: 10px;
-  border: 1px solid var(--stavo-line);
-  border-radius: 10px;
-  background: #fff;
-}
-
 .guide-confirm {
   display: flex;
   align-items: flex-start;
@@ -995,13 +1164,6 @@ a {
   touch-action: manipulation;
 }
 
-input,
-select,
-textarea {
-  max-width: 100%;
-  font-size: 16px;
-}
-
 @supports (padding: env(safe-area-inset-bottom)) {
   .site-footer {
     padding-bottom: calc(20px + env(safe-area-inset-bottom));
@@ -1048,7 +1210,7 @@ textarea {
   .calendar-layout {
     gap: 12px;
   }
-  .field input,
+  .field input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
   .field select,
   .field textarea {
     min-height: 44px;

@@ -1,0 +1,12 @@
+.git
+.github
+.env*
+Dockerfile
+docker-compose.yml
+README.md
+LICENSE
+docs
+scripts
+tests
+data/config.php
+data/config.php.*

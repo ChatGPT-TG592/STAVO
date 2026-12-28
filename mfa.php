@@ -198,6 +198,9 @@ $recoveryCodes = $enrolled && is_array($_SESSION['stavo_mfa_recovery_codes'] ?? 
 <body>
 <main class="container" style="max-width:620px; margin:48px auto;">
   <section class="surface">
+    <?php if (empty($account['mfa_secret_enc']) || $enrolled): ?>
+      <p class="tag">Ersteinrichtung · Schritt 3 von 3: Konto absichern</p>
+    <?php endif; ?>
     <h1 style="margin-top:0;">Mehr-Faktor-Anmeldung</h1>
     <p>Kontoinhaber: <strong><?= htmlspecialchars(strtolower($username), ENT_QUOTES, 'UTF-8') ?></strong></p>
     <?php foreach ($errors as $error): ?>

@@ -161,7 +161,7 @@ if ($currentUser !== null) {
 
 $canManageSystem = $currentUser !== null && stavoHasPermission($db, $currentUser, 'system.manage');
 $moduleSettings = stavoGetModuleSettings($db);
-$emergencyLockdownEnabled = stavoEmergencyLockdownEnabled($db);
+$systemStarted = stavoSystemStarted($db);
 $canManageTeam = $currentUser !== null && stavoHasPermission($db, $currentUser, 'team.manage');
 $canManageTimetable = $currentUser !== null
     && (stavoHasPermission($db, $currentUser, 'timetable.manage') || $canManageSystem);
@@ -181,6 +181,120 @@ $canViewClassbookAdmin = $currentUser !== null
         || $canManageSystem
     );
 $isAdministrator = $currentUserRole === 'admin';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'system_power') {
+    if (!verifyCsrf()) {
+        $errors[] = 'Sicherheitstoken abgelaufen. Bitte lade die Seite neu.';
+    } elseif (!$isAdministrator || $currentUser === null) {
+        $errors[] = 'Nur ein aktiver Admin darf STAVO starten oder not-abschalten.';
+    } else {
+        $powerAction = $_POST['power_action'] ?? '';
+        $confirmation = $_POST['power_confirmation'] ?? '';
+        $expectedConfirmation = $powerAction === 'start'
+            ? 'STAVO STARTEN'
+            : ($powerAction === 'stop' ? 'STAVO NOTABSCHALTEN' : '');
+        if (
+            !in_array($powerAction, ['start', 'stop'], true)
+            || $confirmation !== $expectedConfirmation
+            || ($powerAction === 'start' && $systemStarted)
+            || ($powerAction === 'stop' && !$systemStarted)
+        ) {
+            $errors[] = 'Sicherheitsbestätigung ungültig oder der Systemstatus hat sich bereits geändert.';
+        } else {
+            $nextState = $powerAction === 'start' ? '1' : '0';
+            $expectedState = $powerAction === 'start' ? '0' : '1';
+            $db->beginTransaction();
+            $transitionSucceeded = false;
+            try {
+                $stateStmt = $db->prepare(
+                    "UPDATE `stavo_meta` SET `meta_value` = :next_state
+                     WHERE `meta_key` = 'system_started' AND `meta_value` = :expected_state"
+                );
+                $stateStmt->execute([
+                    ':next_state' => $nextState,
+                    ':expected_state' => $expectedState,
+                ]);
+                if ($stateStmt->rowCount() !== 1) {
+                    $db->rollBack();
+                    $errors[] = 'Der Systemstatus hat sich bereits geändert. Bitte lade die Seite neu.';
+                } else {
+                    stavoWriteAuditLog(
+                        $db,
+                        $currentUser,
+                        $powerAction === 'start' ? 'system.start' : 'system.emergency_shutdown',
+                        'system',
+                        'system_started',
+                        $powerAction === 'start' ? 'System gestartet' : 'System not-abgeschaltet'
+                    );
+                    $db->commit();
+                    $transitionSucceeded = true;
+                }
+            } catch (Throwable $exception) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+                throw $exception;
+            }
+
+            if ($transitionSucceeded) {
+                header('Location: ' . ($powerAction === 'start' ? 'index.php' : 'admin.php'), true, 303);
+                exit;
+            }
+        }
+    }
+}
+
+if (!$systemStarted && $isAdministrator) {
+    http_response_code(200);
+    $escPowerError = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    ?>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STAVO – Systemstart</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <style>
+    .power-start-button { display:block; width:100%; min-height:84px; border:0; border-radius:16px; background:#b4232f; color:#fff; font-family:inherit; font-size:1.35rem; font-weight:700; cursor:pointer; animation:stavo-start-pulse 1.6s ease-in-out infinite; }
+    @keyframes stavo-start-pulse { 50% { box-shadow:0 0 0 12px rgba(180,35,47,.16); transform:scale(1.015); } }
+    @media (prefers-reduced-motion: reduce) { .power-start-button { animation:none; } }
+  </style>
+</head>
+<body>
+<main class="container" style="max-width:560px;margin:48px auto;">
+  <section class="surface">
+    <span class="tag">System abgeschaltet</span>
+    <h1 style="margin:10px 0 6px;color:var(--stavo-plum);">STAVO wurde not-abgeschaltet.</h1>
+    <p style="color:var(--stavo-muted);">Nur ein aktiver Admin kann das System wieder starten.</p>
+    <div class="surface" style="box-shadow:none;border:1px solid var(--stavo-line);">
+      <h2 style="margin:0 0 8px;font-size:1.05rem;color:var(--stavo-plum);">Ersteinrichtung: nächster Schritt</h2>
+      <ol style="padding-left:22px;margin:0;color:var(--stavo-muted);">
+        <li>Prüfe, dass Land, Region und Zeitzone bei der Ersteinrichtung richtig gewählt wurden.</li>
+        <li>Richte MFA ein und bewahre die einmaligen Wiederherstellungscodes sicher auf.</li>
+        <li>Nach dem Start führt dich die verpflichtende, rollenbezogene STAVO-Einführung weiter. Danach kannst du Schulangaben, Konten, Gruppen, Module und Inhalte im Team-Studio konfigurieren.</li>
+      </ol>
+    </div>
+    <?php foreach ($errors as $error): ?>
+      <div class="notice notice--err"><?= $escPowerError($error) ?></div>
+    <?php endforeach; ?>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= $escPowerError(csrfToken()) ?>">
+      <input type="hidden" name="action" value="system_power">
+      <input type="hidden" name="power_action" value="start">
+      <div class="field">
+        <label for="power_confirmation">Zum Bestätigen exakt „STAVO STARTEN“ eingeben</label>
+        <input id="power_confirmation" name="power_confirmation" required autocomplete="off">
+      </div>
+      <button class="power-start-button" type="submit">STAVO starten</button>
+    </form>
+  </section>
+</main>
+</body>
+</html>
+    <?php
+    exit;
+}
 
 $tabAccess = [
     'overview' => $canViewDashboard,
@@ -341,41 +455,8 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Diese Funktion ist in der Modulverwaltung deaktiviert.';
     } else {
         try {
-            if ($action === 'save_emergency_lockdown') {
-                $requestedState = $_POST['lockdown_enabled'] ?? '';
-                $confirmation = $_POST['lockdown_confirmation'] ?? '';
-                $expectedConfirmation = $requestedState === '1' ? 'STAVO SPERREN' : 'STAVO FREIGEBEN';
-                if (!$isAdministrator) {
-                    $errors[] = 'Nur ein aktiver Admin darf die Notfallsperre verwalten.';
-                } elseif (!in_array($requestedState, ['0', '1'], true) || $confirmation !== $expectedConfirmation) {
-                    $errors[] = 'Sicherheitsbestätigung ungültig. Bitte den angezeigten Bestätigungstext exakt eingeben.';
-                } else {
-                    $db->beginTransaction();
-                    try {
-                        $db->prepare(
-                            "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('emergency_lockdown', :value)
-                             ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
-                        )->execute([':value' => $requestedState]);
-                        stavoWriteAuditLog(
-                            $db,
-                            $currentUser,
-                            $requestedState === '1' ? 'system.emergency_lockdown.enable' : 'system.emergency_lockdown.disable',
-                            'system',
-                            'emergency_lockdown',
-                            $requestedState === '1' ? 'Notfallsperre aktiviert' : 'Notfallsperre aufgehoben'
-                        );
-                        $db->commit();
-                    } catch (Throwable $e) {
-                        if ($db->inTransaction()) {
-                            $db->rollBack();
-                        }
-                        throw $e;
-                    }
-                    $emergencyLockdownEnabled = $requestedState === '1';
-                    $notices[] = $emergencyLockdownEnabled
-                        ? 'Notfallsperre aktiviert. Ausschließlich aktive Admin-Konten können STAVO weiter nutzen.'
-                        : 'Notfallsperre aufgehoben.';
-                }
+            if ($action === 'system_power') {
+                // Bereits vor der normalen Admin-Aktionsverarbeitung validiert.
             } elseif ($action === 'save_modules') {
                 if (!$canManageSystem) {
                     $errors[] = 'Keine Berechtigung zum Verwalten der Module.';
@@ -1282,7 +1363,7 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             ->execute([':current_user_id' => $currentUserId]);
                         $db->exec("DELETE FROM `stavo_user_permissions`");
                         $db->exec("DELETE FROM `stavo_role_permissions` WHERE `role` NOT IN ('admin', 'editor', 'teacher', 'student', 'parent')");
-                        $db->exec("DELETE FROM `stavo_meta` WHERE `meta_key` NOT IN ('schema_version', 'app_version', 'emergency_lockdown')");
+                        $db->exec("DELETE FROM `stavo_meta` WHERE `meta_key` NOT IN ('schema_version', 'app_version', 'system_started')");
                         $db->prepare("UPDATE `stavo_users` SET `role` = 'admin', `active` = 1 WHERE `id` = :id")
                             ->execute([':id' => $currentUserId]);
                         $db->prepare(
@@ -2460,34 +2541,24 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
 
     <?php elseif ($activeTab === 'system'): ?>
       <div class="surface" style="margin-bottom:18px; border:1px solid #e6b7c0;">
-        <h2 style="margin:0 0 8px; font-size:1.2rem; color:#8c1c23;">Notfallsperre der Website</h2>
+        <h2 style="margin:0 0 8px; font-size:1.2rem; color:#8c1c23;">Systemsteuerung</h2>
         <p style="margin:0 0 12px; color:var(--stavo-muted); font-size:0.92rem;">
-          Sperrt alle STAVO-Seiten für Nicht-Admins. Aktive Admins können sich anmelden und die Sperre hier aufheben. Das ist kein Notruf- oder Alarmierungssystem.
+          Status: <strong><?= $systemStarted ? 'In Betrieb' : 'Not-abgeschaltet' ?></strong>
         </p>
-        <p><strong>Status:</strong> <?= $emergencyLockdownEnabled ? 'Aktiv' : 'Nicht aktiv' ?></p>
         <?php if ($isAdministrator): ?>
           <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
             <input type="hidden" name="tab" value="system">
-            <input type="hidden" name="action" value="save_emergency_lockdown">
-            <div class="grid-2">
-              <div class="field">
-                <label for="lockdown_enabled">Sperrstatus</label>
-                <select id="lockdown_enabled" name="lockdown_enabled" required>
-                  <option value="1" <?= $emergencyLockdownEnabled ? 'selected' : '' ?>>Sperren – nur Admin</option>
-                  <option value="0" <?= !$emergencyLockdownEnabled ? 'selected' : '' ?>>Freigeben – regulärer Zugriff</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="lockdown_confirmation">Bestätigungstext</label>
-                <input id="lockdown_confirmation" name="lockdown_confirmation" required autocomplete="off" placeholder="STAVO SPERREN oder STAVO FREIGEBEN">
-                <small>Je nach Auswahl exakt „STAVO SPERREN“ oder „STAVO FREIGEBEN“ eingeben.</small>
-              </div>
+            <input type="hidden" name="action" value="system_power">
+            <input type="hidden" name="power_action" value="stop">
+            <div class="field">
+              <label for="power_confirmation">Zum Notabschalten exakt „STAVO NOTABSCHALTEN“ eingeben</label>
+              <input id="power_confirmation" name="power_confirmation" required autocomplete="off">
             </div>
-            <button class="btn btn-danger" type="submit">Sperrstatus ändern</button>
+            <button class="btn btn-danger" type="submit">STAVO sofort not-abschalten</button>
           </form>
         <?php else: ?>
-          <p style="margin:0; color:var(--stavo-muted);">Nur ein Konto mit der Rolle „admin“ darf diese Sperre ändern.</p>
+          <p style="margin:0; color:var(--stavo-muted);">Nur ein aktiver Admin darf das System starten oder not-abschalten.</p>
         <?php endif; ?>
       </div>
       <div class="surface" style="margin-bottom:18px;">

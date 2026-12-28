@@ -28,7 +28,7 @@ Der GitHub-Actions-Workflow führt PHP-Syntax- und Regressionstests aus. Das ist
 - STAVO bietet derzeit keine In-App-Wiederherstellung, wenn ein Staff-Konto alle MFA-Faktoren verloren hat. Vor dem Schuleinsatz muss der Betreiber einen identitätsverifizierten, protokollierten Wiederherstellungsweg festlegen und testen.
 - Login-Rate-Limits speichern keine Klartextnamen oder IP-Adressen. Fünf Fehlversuche je Konto oder Client in 15 Minuten lösen eine 15-minütige Sperre aus; alte Zähler werden nach zwei Tagen entfernt.
 - Audit-Einträge werden in der Anwendungsdatenbank gespeichert. STAVO stellt dafür weder eine unveränderliche externe Ablage noch eine kryptografische Manipulationserkennung bereit.
-- Die Notfallsperre sperrt den Zugriff innerhalb der Anwendung. Sie schützt nicht automatisch statische Dateien, Server, Datenbank oder Netzwerk und alarmiert keine externen Stellen.
+- Die Systemabschaltung sperrt den Zugriff innerhalb der Anwendung. Sie schützt nicht automatisch statische Dateien, Server, Datenbank oder Netzwerk und alarmiert keine externen Stellen.
 - Der Code-Lock erschwert Schreibzugriffe des Webserver-Prozesses, schützt aber nicht gegen privilegierte Serveradministration und ersetzt keinen geregelten Update-/Rollback-Prozess.
 
 ## Vor der Freigabe auszufüllende Betreiber-Nachweise

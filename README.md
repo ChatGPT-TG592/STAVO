@@ -43,7 +43,7 @@ STAVO enthält ein installierbares PWA-Shell in [manifest.webmanifest](manifest.
 
 Beim Erststart und in den Systemeinstellungen können Deutschland, Österreich, Frankreich, Luxemburg, USA, England/Vereinigtes Königreich und Polen sowie eine IANA-Zeitzone ausgewählt werden. Die Auswahl steuert Sprache/Formate und die serverseitige PHP-Zeitzone. Live-Uhr und Datum werden im Browser zusätzlich mit der gewählten IANA-Zeitzone und dem Gerätebrowser aktualisiert. Dadurch hängt die Anzeige nicht von der Systemzeitzone des Servers ab. Die tatsächliche gesetzliche Zulässigkeit, Datenschutzeinstufung und schulrechtliche Freigabe des jeweiligen Einsatzlandes bleibt eine separate Betreiber-/Rechtsprüfung.
 
-Die Anwendung setzt Sicherheitsheader mit CSP-Nonces, begrenzte Anmeldungssitzungen und einen GitHub-CodeQL-Workflow für PHP ein. Das ist kein Nachweis einer vollständigen Sicherheitsprüfung oder einer Freigabe für Schuldaten. Vor einer produktiven Nutzung müssen die offenen Betreiber- und Schul-Gates in [docs/official-school-use-readiness.md](docs/official-school-use-readiness.md) geprüft und mit Nachweisen abgeschlossen werden.
+Die Anwendung setzt Sicherheitsheader mit CSP-Nonces, begrenzte Anmeldungssitzungen und einen GitHub-Actions-Workflow für PHP-Syntax- und Regressionstests ein. CodeQL unterstützt PHP nicht; der Workflow führt daher keinen CodeQL-Scan der PHP-Dateien durch. Das ist kein Nachweis einer vollständigen Sicherheitsprüfung oder einer Freigabe für Schuldaten. Vor einer produktiven Nutzung müssen die offenen Betreiber- und Schul-Gates in [docs/official-school-use-readiness.md](docs/official-school-use-readiness.md) geprüft und mit Nachweisen abgeschlossen werden.
 
 ## Quellcode schützen
 

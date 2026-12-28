@@ -52,14 +52,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'hub_l
         $u = strtolower(trim((string) ($_POST['username'] ?? '')));
         $p = (string) ($_POST['password'] ?? '');
         if (!verifyDbCredentials($u, $p)) {
-            $errors[] = 'Benutzername oder Passwort ungültig.';
+            $errors[] = stavoConsumeRateLimitNotice()
+                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und versuche es erneut.'
+                : 'Benutzername oder Passwort ungültig.';
         } else {
             $rStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
             $rStmt->execute([':u' => $u]);
             $role = strtolower((string) ($rStmt->fetchColumn() ?? ''));
+            if (stavoUserRequiresMfa($db, $u)) {
+                stavoBeginMfaChallenge($u, 'hub');
+                header('Location: mfa.php');
+                exit;
+            }
             session_regenerate_id(true);
             $_SESSION['stavo_hub_user'] = $u;
             $_SESSION['stavo_hub_role'] = $role !== '' ? $role : 'student';
+            stavoMarkAuthenticatedSession();
             stavoWriteAuditLog($db, $u, 'auth.hub_login', 'session', $u, 'Login im STAVO-Hub');
             header('Location: stavo_hub.php');
             exit;
@@ -1084,7 +1092,7 @@ $canManageSelectedGroup = $selectedGroupId !== ''
                   <div class="h-field"><label>Inhalt</label><textarea name="item_body" rows="4" maxlength="12000"><?= mh((string) $item['body']) ?></textarea></div>
                   <button class="btn btn-sm" type="submit">Änderungen speichern</button>
                 </form>
-                <form method="post" style="margin-top:8px;" onsubmit="return confirm('Gruppeneintrag löschen?');">
+                <form method="post" style="margin-top:8px;" data-confirm="Gruppeneintrag löschen?">
                   <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
                   <input type="hidden" name="sec" value="groups">
                   <input type="hidden" name="action" value="delete_group_item">
@@ -1102,5 +1110,6 @@ $canManageSelectedGroup = $selectedGroupId !== ''
     <div class="surface" role="status">Für diesen Bereich hast du keine Berechtigung oder die Gruppe ist nicht verfügbar.</div>
   <?php endif; ?>
 </main>
+<script src="assets/security-ui.js" defer></script>
 </body>
 </html>

@@ -4,17 +4,362 @@ declare(strict_types=1);
 const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
-const STAVO_LATEST_SCHEMA_VERSION = 23;
-const STAVO_APP_VERSION = '5.0.2';
+const STAVO_DB_CONNECT_TIMEOUT_SECONDS = 5;
+const STAVO_LATEST_SCHEMA_VERSION = 27;
+const STAVO_APP_VERSION = '5.6.3';
+
+require_once __DIR__ . '/auth_security.php';
+require_once __DIR__ . '/backup_crypto.php';
+
+function stavoHandleUncaughtException(Throwable $exception): void
+{
+    $incidentId = bin2hex(random_bytes(8));
+    $diagnostic = preg_replace('/[\r\n]+/', ' ', $exception->getMessage()) ?? '';
+    error_log('STAVO request failure ' . $incidentId . ' [' . get_class($exception) . ']: ' . substr($diagnostic, 0, 1000));
+
+    $isDatabaseFailure = $exception instanceof PDOException;
+    $status = $isDatabaseFailure ? 503 : 500;
+    $script = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+    $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? ''));
+    $isJsonRequest = $script === 'api_sync.php' || str_contains($accept, 'application/json');
+    if (!headers_sent()) {
+        http_response_code($status);
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        if ($isDatabaseFailure) {
+            header('Retry-After: 5');
+        }
+        stavoSendSecurityHeaders();
+        header('Content-Type: ' . ($isJsonRequest ? 'application/json' : 'text/html') . '; charset=utf-8');
+    }
+
+    if ($isJsonRequest) {
+        echo json_encode([
+            'ok' => false,
+            'status' => $isDatabaseFailure ? 'unavailable' : 'error',
+            'error' => 'Anfrage konnte nicht verarbeitet werden.',
+            'request_id' => $incidentId,
+        ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        return;
+    }
+
+    $escapedId = htmlspecialchars($incidentId, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    echo '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        . '<title>STAVO – vorübergehend nicht verfügbar</title></head><body><main>'
+        . '<h1>STAVO ist vorübergehend nicht verfügbar</h1>'
+        . '<p>Die Anfrage konnte nicht abgeschlossen werden. Bitte versuche es später erneut.</p>'
+        . '<p>Anfrage-ID: <code>' . $escapedId . '</code></p>'
+        . '</main></body></html>';
+}
+
+if (PHP_SAPI !== 'cli') {
+    set_exception_handler('stavoHandleUncaughtException');
+}
+
+function stavoModuleCatalog(): array
+{
+    return [
+        'timetable' => [
+            'label' => 'Stunden- und Vertretungsplan',
+            'description' => 'Öffentlicher Stundenplan und geschützte Planverwaltung.',
+            'files' => ['plan.php', 'plan_admin.php'],
+        ],
+        'teacher_portal' => [
+            'label' => 'Lehrerportal',
+            'description' => 'Lehrerportal, Anwesenheit, Aufgaben und Klassenbuch.',
+            'files' => ['teachers.php'],
+        ],
+        'student_parent' => [
+            'label' => 'Schüler- und Elternbereich',
+            'description' => 'Schüler-/Elternportal und Hausaufgabenfoto-Abgabe.',
+            'files' => ['student_parent.php', 'homework_photo.php'],
+        ],
+        'identity' => [
+            'label' => 'Profile und Ausweise',
+            'description' => 'Profile, Ausweise, Bescheinigungen und Verifikation.',
+            'files' => ['profile.php', 'id_card.php', 'school_document.php', 'verify.php'],
+        ],
+        'team_hub' => [
+            'label' => 'Team und Hilfe',
+            'description' => 'Interne Team-Werkzeuge, Ressourcen und Kommunikation.',
+            'files' => ['stavo_hub.php', 'mosaic_hub.php'],
+        ],
+        'emergency' => [
+            'label' => 'Notfallmanagement',
+            'description' => 'Notfallpläne, Lageverwaltung und Mitarbeiter-Lagebild.',
+            'files' => ['emergency_admin.php', 'emergency_plans_admin.php', 'emergency_display.php'],
+        ],
+        'monitor' => [
+            'label' => 'Monitor-Board',
+            'description' => 'Öffentliche Monitoransicht und deren Verwaltung.',
+            'files' => ['display.php'],
+        ],
+        'insights' => [
+            'label' => 'Kennzahlen und Barrierefreiheit',
+            'description' => 'Aggregierte Kennzahlen, Anzeigeoptionen und Audit-Log.',
+            'files' => ['portal_insights.php'],
+        ],
+    ];
+}
+
+function stavoGetModuleSettings(PDO $db): array
+{
+    $settings = array_fill_keys(array_keys(stavoModuleCatalog()), true);
+    $stmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'module_settings' LIMIT 1");
+    $stmt->execute();
+    $raw = $stmt->fetchColumn();
+    $saved = is_string($raw) ? json_decode($raw, true) : null;
+    if (is_array($saved)) {
+        foreach ($settings as $key => $_enabled) {
+            if (array_key_exists($key, $saved)) {
+                $settings[$key] = (bool) $saved[$key];
+            }
+        }
+    }
+    return $settings;
+}
+
+function stavoSaveModuleSettings(PDO $db, array $submitted): array
+{
+    $modules = stavoModuleCatalog();
+    foreach ($submitted as $key => $enabled) {
+        if (!is_string($key) || !array_key_exists($key, $modules) || !is_string($enabled) || !in_array($enabled, ['0', '1'], true)) {
+            throw new InvalidArgumentException('Ungültige Moduleinstellung.');
+        }
+    }
+
+    $settings = [];
+    foreach ($modules as $key => $_module) {
+        $settings[$key] = ($submitted[$key] ?? '0') === '1';
+    }
+
+    $stmt = $db->prepare(
+        "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('module_settings', :value)
+         ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
+    );
+    $stmt->execute([
+        ':value' => json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+    ]);
+    return $settings;
+}
+
+function stavoNormalizeClassTeacherNames(mixed $submitted): array
+{
+    if (!is_string($submitted)) {
+        throw new InvalidArgumentException('Ungültige Liste zuständiger Lehrkräfte.');
+    }
+
+    $names = [];
+    $seen = [];
+    foreach (preg_split('/\r\n|\r|\n/', $submitted) ?: [] as $name) {
+        $name = trim($name);
+        if ($name === '') {
+            continue;
+        }
+        if (mb_strlen($name, 'UTF-8') > 120) {
+            throw new InvalidArgumentException('Jeder Lehrkraftname darf höchstens 120 Zeichen lang sein.');
+        }
+        $normalized = mb_strtolower($name, 'UTF-8');
+        if (!isset($seen[$normalized])) {
+            $seen[$normalized] = true;
+            $names[] = $name;
+        }
+        if (count($names) > 50) {
+            throw new InvalidArgumentException('Pro Klasse können höchstens 50 Lehrkräfte hinterlegt werden.');
+        }
+    }
+    return $names;
+}
+
+function stavoModuleForAdminTab(string $tab): ?string
+{
+    return [
+        'teachers' => 'teacher_portal',
+        'students' => 'student_parent',
+        'classbook' => 'teacher_portal',
+        'monitors' => 'monitor',
+    ][$tab] ?? null;
+}
+
+function stavoModuleForAdminAction(string $action): ?string
+{
+    return match ($action) {
+        'add_duty', 'delete_duty', 'add_classbook', 'delete_classbook' => 'teacher_portal',
+        'save_class', 'delete_class', 'add_student', 'link_parent_student', 'delete_student' => 'student_parent',
+        'save_display_config', 'add_slide', 'toggle_slide', 'delete_slide' => 'monitor',
+        default => null,
+    };
+}
+
+function stavoRequestModule(): ?string
+{
+    $file = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+    foreach (stavoModuleCatalog() as $key => $module) {
+        if (in_array($file, $module['files'], true)) {
+            return $key;
+        }
+    }
+    return null;
+}
+
+function renderStavoModuleDisabledPage(string $moduleName): void
+{
+    http_response_code(404);
+    header('Cache-Control: no-store');
+    $esc = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    ?>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STAVO – Funktion deaktiviert</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<main class="container setup-wrap" style="max-width:560px; margin:48px auto;">
+  <div class="surface">
+    <span class="tag">Funktion deaktiviert</span>
+    <h1 style="margin:10px 0 6px; color:var(--stavo-plum); font-size:1.5rem;"><?= $esc($moduleName) ?></h1>
+    <p style="margin:0; color:var(--stavo-muted);">Diese Funktion ist momentan von der Systemverwaltung deaktiviert.</p>
+    <p style="margin:16px 0 0;"><a class="btn" href="index.php">Zur Startseite</a></p>
+  </div>
+</main>
+</body>
+</html>
+    <?php
+}
+
+function stavoEmergencyLockdownEnabled(PDO $db): bool
+{
+    $stmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'emergency_lockdown' LIMIT 1");
+    $stmt->execute();
+    return $stmt->fetchColumn() === '1';
+}
+
+function stavoCurrentSessionIsAdministrator(PDO $db): bool
+{
+    $username = $_SESSION['stavo_db_user'] ?? '';
+    if (!is_string($username) || trim($username) === '') {
+        return false;
+    }
+
+    $stmt = $db->prepare(
+        "SELECT 1 FROM `stavo_users`
+         WHERE LOWER(`username`) = :username AND `role` = 'admin' AND `active` = 1
+         LIMIT 1"
+    );
+    $stmt->execute([':username' => strtolower(trim($username))]);
+    return (bool) $stmt->fetchColumn();
+}
+
+function stavoEmergencyLockdownAllowsRequest(PDO $db): bool
+{
+    if (stavoCurrentSessionIsAdministrator($db)) {
+        return true;
+    }
+
+    $file = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+    if ($file !== 'admin.php') {
+        if (
+            $file === 'mfa.php'
+            && ($_SESSION['stavo_mfa_pending_context'] ?? null) === 'admin'
+            && !empty($_SESSION['stavo_mfa_pending_user'])
+        ) {
+            return true;
+        }
+        return false;
+    }
+
+    if (isset($_GET['logout'])) {
+        return true;
+    }
+
+    $hasSessionUser = !empty($_SESSION['stavo_db_user']);
+    return !$hasSessionUser
+        && (
+            ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST'
+            || ($_POST['action'] ?? '') === 'login'
+        );
+}
+
+function renderStavoEmergencyLockdownPage(): void
+{
+    http_response_code(503);
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    ?>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STAVO – Notfallsperre aktiv</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<main class="container" style="max-width:620px; margin:48px auto;">
+  <div class="surface">
+    <span class="tag">Notfallsperre aktiv</span>
+    <h1 style="margin:10px 0 6px; color:var(--stavo-plum); font-size:1.5rem;">STAVO ist vorübergehend gesperrt</h1>
+    <p style="margin:0 0 14px; color:var(--stavo-muted);">
+      Der Zugriff ist auf aktive Administrationskonten beschränkt. Wenn du Administrator bist, melde dich über die Team-Verwaltung an.
+    </p>
+    <a class="btn" href="admin.php" style="background:var(--stavo-wine); color:#fff;">Zur Admin-Anmeldung</a>
+    <p style="margin:16px 0 0; color:var(--stavo-muted); font-size:0.85rem;">
+      Diese Website-Sperre ist kein Notruf- oder Alarmierungssystem und benachrichtigt keine Personen.
+    </p>
+  </div>
+</main>
+</body>
+</html>
+    <?php
+}
 
 function stavoSendSecurityHeaders(): void
 {
     if (headers_sent()) {
         return;
     }
+    $nonce = stavoCspNonce();
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: SAMEORIGIN');
     header('Referrer-Policy: strict-origin-when-cross-origin');
+    header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+    header(
+        "Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; "
+        . "frame-ancestors 'self'; form-action 'self'; script-src 'self' 'nonce-{$nonce}'; "
+        . "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+        . "connect-src 'self' https://api.github.com"
+    );
+    if (stavoRequestIsHttps()) {
+        header('Strict-Transport-Security: max-age=31536000');
+    }
+}
+
+function stavoCspNonce(): string
+{
+    if (!isset($GLOBALS['stavo_csp_nonce']) || !is_string($GLOBALS['stavo_csp_nonce'])) {
+        $GLOBALS['stavo_csp_nonce'] = bin2hex(random_bytes(16));
+    }
+    return $GLOBALS['stavo_csp_nonce'];
+}
+
+function stavoRequestIsHttps(): bool
+{
+    if (
+        (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (string) ($_SERVER['SERVER_PORT'] ?? '') === '443'
+    ) {
+        return true;
+    }
+    return getenv('STAVO_TRUST_PROXY_HEADERS') === '1'
+        && strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+}
+
+function stavoMarkAuthenticatedSession(): void
+{
+    $now = time();
+    $_SESSION['stavo_auth_started_at'] = $now;
+    $_SESSION['stavo_last_activity_at'] = $now;
 }
 
 function stavoSchoolRegionOptions(): array
@@ -43,16 +388,21 @@ function stavoSchoolRegionOptions(): array
 function stavoStartSession(): void
 {
     stavoSendSecurityHeaders();
+    if (getenv('STAVO_REQUIRE_HTTPS') === '1' && !stavoRequestIsHttps()) {
+        http_response_code(400);
+        header('Cache-Control: no-store');
+        exit('STAVO ist für diese Installation auf HTTPS beschränkt.');
+    }
     if (session_status() !== PHP_SESSION_ACTIVE) {
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
-
+        ini_set('session.use_strict_mode', '1');
+        ini_set('session.use_only_cookies', '1');
+        ini_set('session.use_trans_sid', '0');
         session_set_cookie_params([
             'lifetime' => 0,
             'path' => '/',
             'httponly' => true,
             'samesite' => 'Lax',
-            'secure' => $isHttps,
+            'secure' => stavoRequestIsHttps(),
         ]);
         session_start();
     }
@@ -71,6 +421,36 @@ function stavoStartSession(): void
             $_SESSION[$currentKey] = $_SESSION[$legacyKey];
         }
         unset($_SESSION[$legacyKey]);
+    }
+
+    $authKeys = ['stavo_db_user', 'stavo_teacher_user', 'stavo_hub_user', 'stavo_sp_user'];
+    $hasAuthenticatedUser = false;
+    foreach ($authKeys as $authKey) {
+        if (is_string($_SESSION[$authKey] ?? null) && $_SESSION[$authKey] !== '') {
+            $hasAuthenticatedUser = true;
+            break;
+        }
+    }
+    if ($hasAuthenticatedUser) {
+        $now = time();
+        $startedAt = (int) ($_SESSION['stavo_auth_started_at'] ?? $now);
+        $lastActivityAt = (int) ($_SESSION['stavo_last_activity_at'] ?? $now);
+        if (($now - $lastActivityAt) > 1800 || ($now - $startedAt) > 43200) {
+            foreach ($authKeys as $authKey) {
+                unset($_SESSION[$authKey]);
+            }
+            unset(
+                $_SESSION['stavo_teacher_role'],
+                $_SESSION['stavo_hub_role'],
+                $_SESSION['stavo_sp_role'],
+                $_SESSION['stavo_auth_started_at'],
+                $_SESSION['stavo_last_activity_at'],
+                $_SESSION['stavo_mfa_authenticated_users']
+            );
+            session_regenerate_id(true);
+        } elseif (basename((string) ($_SERVER['PHP_SELF'] ?? '')) !== 'api_sync.php') {
+            $_SESSION['stavo_last_activity_at'] = $now;
+        }
     }
 }
 
@@ -204,7 +584,7 @@ function stavoCreatePdo(array $cfg, bool $includeDbName = true): PDO
         $port = (int) $m[2];
     }
 
-    $dsn = 'mysql:host=' . $host;
+    $dsn = 'mysql:host=' . $host . ';connect_timeout=' . STAVO_DB_CONNECT_TIMEOUT_SECONDS;
     if ($port !== null && $port > 0 && $port <= 65535) {
         $dsn .= ';port=' . $port;
     }
@@ -233,6 +613,7 @@ function stavoDb(): PDO
     }
 
     $pdo = stavoCreatePdo($cfg, true);
+    stavoEnforceMfaSession($pdo);
     return $pdo;
 }
 
@@ -317,6 +698,8 @@ function stavoGetDataFingerprint(PDO $db): string
         'stavo_group_permissions' => ['group_id', 'perm_key'],
         'stavo_group_workspace_items' => ['id'],
         'stavo_homework' => ['id'],
+        'stavo_assessments' => ['id'],
+        'stavo_student_grades' => ['assessment_id', 'student_id'],
         'stavo_homework_reviews' => ['homework_id', 'student_id'],
         'stavo_homework_submissions' => ['homework_id', 'student_id'],
         'stavo_attendance' => ['id'],
@@ -379,12 +762,13 @@ function stavoGetDataFingerprint(PDO $db): string
 function stavoRenderAutoSyncScript(string $pollUrl = 'api_sync.php', int $intervalMs = 15000, bool $autoReload = true): string
 {
     $verEsc = htmlspecialchars(STAVO_APP_VERSION, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $nonce = stavoCspNonce();
     $urlJson = json_encode($pollUrl, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG);
     $ms = max(5000, min(120000, $intervalMs));
     $reloadBool = $autoReload ? 'true' : 'false';
 
     return <<<HTML
-<script>
+<script nonce="{$nonce}">
 (function () {
   const POLL_URL = {$urlJson};
   const INTERVAL_MS = {$ms};
@@ -464,6 +848,26 @@ function stavoCurrentSchoolYearStart(?DateTimeImmutable $today = null): int
 function stavoSchoolYearLabel(int $startYear): string
 {
     return $startYear . '/' . str_pad((string) (($startYear + 1) % 100), 2, '0', STR_PAD_LEFT);
+}
+
+function stavoCanManageClassGrades(PDO $db, string $username, string $className): bool
+{
+    $user = strtolower(trim($username));
+    $class = trim($className);
+    if ($user === '' || $class === '' || !stavoHasPermission($db, $user, 'grades.manage')) {
+        return false;
+    }
+    if (stavoHasPermission($db, $user, 'system.manage')) {
+        return true;
+    }
+
+    $stmt = $db->prepare(
+        "SELECT 1 FROM `stavo_timetable_entries`
+         WHERE LOWER(`teacher_user`) = :teacher_user AND `class_name` = :class_name
+         LIMIT 1"
+    );
+    $stmt->execute([':teacher_user' => $user, ':class_name' => $class]);
+    return (bool) $stmt->fetchColumn();
 }
 
 function stavoUpgradeLegacyTableNames(PDO $db): void
@@ -1928,6 +2332,103 @@ function runStavoMigrations(PDO $db): void
         $current = 23;
     }
 
+    if ($current < 24) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_class_teachers` (
+              `class_id` VARCHAR(40) NOT NULL,
+              `teacher_name` VARCHAR(120) NOT NULL,
+              `sort_order` INT NOT NULL DEFAULT 0,
+              PRIMARY KEY (`class_id`, `teacher_name`),
+              KEY `idx_class_teacher_order` (`class_id`, `sort_order`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_class_teachers` (`class_id`, `teacher_name`, `sort_order`)
+             SELECT `id`, TRIM(`teacher_1`), 0 FROM `stavo_classes` WHERE TRIM(`teacher_1`) <> ''"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_class_teachers` (`class_id`, `teacher_name`, `sort_order`)
+             SELECT `id`, TRIM(`teacher_2`), 1 FROM `stavo_classes` WHERE TRIM(`teacher_2`) <> ''"
+        );
+        stavoSetSchemaVersion($db, 24);
+        $current = 24;
+    }
+
+    if ($current < 25) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_assessments` (
+              `id` VARCHAR(40) NOT NULL,
+              `class_name` VARCHAR(60) NOT NULL,
+              `subject` VARCHAR(100) NOT NULL DEFAULT '',
+              `title` VARCHAR(180) NOT NULL,
+              `assessment_date` DATE NOT NULL,
+              `max_points` DECIMAL(8,2) DEFAULT NULL,
+              `visible_to_students` TINYINT(1) NOT NULL DEFAULT 0,
+              `visible_to_parents` TINYINT(1) NOT NULL DEFAULT 0,
+              `created_by` VARCHAR(64) NOT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_assessment_class_date` (`class_name`, `assessment_date`, `created_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_student_grades` (
+              `assessment_id` VARCHAR(40) NOT NULL,
+              `student_id` VARCHAR(40) NOT NULL,
+              `grade_value` VARCHAR(24) NOT NULL DEFAULT '',
+              `points` DECIMAL(8,2) DEFAULT NULL,
+              `feedback` TEXT NOT NULL,
+              `updated_by` VARCHAR(64) NOT NULL,
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`assessment_id`, `student_id`),
+              KEY `idx_student_grade_student` (`student_id`, `updated_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_permissions` (`perm_key`, `description`) VALUES
+             ('grades.manage', 'Leistungsnachweise und Noten für zugewiesene Klassen verwalten'),
+             ('grades.view', 'Freigegebene eigene Leistungsnachweise einsehen')"
+        );
+        $db->exec(
+            "INSERT IGNORE INTO `stavo_role_permissions` (`role`, `perm_key`) VALUES
+             ('teacher', 'grades.manage'),
+             ('student', 'grades.view'),
+             ('parent', 'grades.view')"
+        );
+        stavoSetSchemaVersion($db, 25);
+        $current = 25;
+    }
+
+    if ($current < 26) {
+        if (!stavoHasColumn($db, 'stavo_users', 'mfa_secret_enc')) {
+            $db->exec("ALTER TABLE `stavo_users` ADD COLUMN `mfa_secret_enc` VARCHAR(255) DEFAULT NULL AFTER `password_hash`");
+        }
+        if (!stavoHasColumn($db, 'stavo_users', 'mfa_recovery_hashes')) {
+            $db->exec("ALTER TABLE `stavo_users` ADD COLUMN `mfa_recovery_hashes` LONGTEXT DEFAULT NULL AFTER `mfa_secret_enc`");
+        }
+        if (!stavoHasColumn($db, 'stavo_users', 'mfa_last_counter')) {
+            $db->exec("ALTER TABLE `stavo_users` ADD COLUMN `mfa_last_counter` BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER `mfa_recovery_hashes`");
+        }
+        stavoSetSchemaVersion($db, 26);
+        $current = 26;
+    }
+
+    if ($current < 27) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_auth_attempts` (
+              `scope_hash` CHAR(64) NOT NULL,
+              `failed_attempts` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+              `window_started_at` DATETIME NOT NULL,
+              `blocked_until` DATETIME DEFAULT NULL,
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`scope_hash`),
+              KEY `idx_auth_attempts_updated` (`updated_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        stavoSetSchemaVersion($db, 27);
+        $current = 27;
+    }
+
     stavoSyncAppVersion($db, STAVO_APP_VERSION);
 }
 
@@ -2328,14 +2829,55 @@ function ensureStavoSchema(): void
 function ensureStavoConfiguredOrRenderSetup(): bool
 {
     stavoSendSecurityHeaders();
-    $cfg = stavoLoadConfig();
+    try {
+        $cfg = stavoLoadConfig();
+    } catch (Throwable $e) {
+        error_log('STAVO-Konfiguration konnte nicht geladen werden: ' . $e->getMessage());
+        renderStavoUnavailablePage(
+            'Die gespeicherte Konfiguration konnte nicht gelesen werden. Bitte wende dich an die Administration.'
+        );
+        return false;
+    }
 
-    if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['setup_action'] ?? '', ['init_stavo', 'init_mosaic'], true)) {
-        $host = trim((string) ($_POST['db_host'] ?? '127.0.0.1'));
-        $rawName = trim((string) ($_POST['db_name'] ?? 'stavo'));
-        $name = preg_replace('/[^a-zA-Z0-9_]/', '', $rawName) ?: 'stavo';
-        $user = trim((string) ($_POST['db_user'] ?? 'stavo'));
-        $pass = (string) ($_POST['db_pass'] ?? '');
+    $setupAction = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
+        && in_array($_POST['setup_action'] ?? '', ['init_stavo', 'init_mosaic'], true);
+    $bootstrapDb = null;
+    if ($setupAction) {
+        stavoStartSession();
+        if (!stavoVerifySetupCsrfToken()) {
+            http_response_code(400);
+            header('Cache-Control: no-store');
+            echo 'Sicherheitstoken ungültig. Bitte Einrichtung neu laden.';
+            return false;
+        }
+
+        if ($cfg !== null) {
+            try {
+                ensureStavoSchema();
+                $bootstrapDb = stavoDb();
+                $configuredUsers = (int) $bootstrapDb->query("SELECT COUNT(*) FROM `stavo_users`")->fetchColumn();
+                if ($configuredUsers > 0) {
+                    $setupAction = false;
+                }
+            } catch (Throwable $e) {
+                error_log('STAVO-Ersteinrichtung konnte den konfigurierten Datenbankstatus nicht prüfen: ' . $e->getMessage());
+                renderStavoUnavailablePage(
+                    'Die Datenbank konnte für die Ersteinrichtung nicht geprüft werden. Die gespeicherte Einrichtung wurde nicht verändert.'
+                );
+                return false;
+            }
+        }
+    }
+
+    if ($setupAction) {
+        $onlyAdminStep = $cfg !== null;
+        $host = $onlyAdminStep ? (string) $cfg['host'] : trim((string) ($_POST['db_host'] ?? '127.0.0.1'));
+        $rawName = $onlyAdminStep ? (string) $cfg['name'] : trim((string) ($_POST['db_name'] ?? 'stavo'));
+        $name = $onlyAdminStep
+            ? $rawName
+            : (preg_replace('/[^a-zA-Z0-9_]/', '', $rawName) ?: 'stavo');
+        $user = $onlyAdminStep ? (string) $cfg['user'] : trim((string) ($_POST['db_user'] ?? 'stavo'));
+        $pass = $onlyAdminStep ? (string) ($cfg['pass'] ?? '') : (string) ($_POST['db_pass'] ?? '');
         $adminUser = strtolower(trim((string) ($_POST['admin_user'] ?? '')));
         $adminPass = (string) ($_POST['admin_pass'] ?? '');
         $schoolRegion = $_POST['school_region'] ?? '';
@@ -2345,8 +2887,11 @@ function ensureStavoConfiguredOrRenderSetup(): bool
             $setupErrors[] = 'Bitte eine gültige Region auswählen.';
             $schoolRegion = '';
         }
-        if ($host === '' || $name === '' || $user === '') {
+        if (!$onlyAdminStep && ($host === '' || $name === '' || $user === '')) {
             $setupErrors[] = 'Bitte Host, Datenbankname und Benutzername angeben.';
+        }
+        if ($adminUser === '' || mb_strlen($adminPass, 'UTF-8') < 8) {
+            $setupErrors[] = 'Für den ersten Admin-Account bitte einen Benutzernamen und ein Passwort mit mindestens 8 Zeichen angeben.';
         }
 
         if (empty($setupErrors)) {
@@ -2358,52 +2903,66 @@ function ensureStavoConfiguredOrRenderSetup(): bool
                     'pass' => $pass,
                 ];
 
-                $dbConnectError = null;
-                try {
-                    stavoCreatePdo($candidate, true);
-                } catch (PDOException $ex) {
-                    $dbConnectError = $ex->getMessage();
+                if (!$onlyAdminStep) {
+                    $dbConnectError = null;
                     try {
-                        $serverPdo = stavoCreatePdo($candidate, false);
-                        $quotedDb = '`' . str_replace('`', '``', $name) . '`';
-                        $serverPdo->exec(
-                            "CREATE DATABASE IF NOT EXISTS " . $quotedDb . " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-                        );
-                        stavoCreatePdo($candidate, true);
-                        $dbConnectError = null;
-                    } catch (PDOException $ex2) {
-                        $dbConnectError = $ex2->getMessage();
+                        $candidateDb = stavoCreatePdo($candidate, true);
+                    } catch (PDOException $ex) {
+                        $dbConnectError = $ex->getMessage();
+                        try {
+                            $serverPdo = stavoCreatePdo($candidate, false);
+                            $quotedDb = '`' . str_replace('`', '``', $name) . '`';
+                            $serverPdo->exec(
+                                "CREATE DATABASE IF NOT EXISTS " . $quotedDb . " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                            );
+                            $candidateDb = stavoCreatePdo($candidate, true);
+                            $dbConnectError = null;
+                        } catch (PDOException $ex2) {
+                            $dbConnectError = $ex2->getMessage();
+                        }
+                    }
+
+                    if ($dbConnectError !== null) {
+                        throw new RuntimeException('Datenbankverbindung fehlgeschlagen: ' . $dbConnectError);
+                    }
+
+                    $usersTableStmt = $candidateDb->prepare(
+                        "SELECT COUNT(*) FROM information_schema.tables
+                         WHERE table_schema = DATABASE() AND table_name = 'stavo_users'"
+                    );
+                    $usersTableStmt->execute();
+                    if ((int) $usersTableStmt->fetchColumn() > 0) {
+                        $existingUsers = (int) $candidateDb->query("SELECT COUNT(*) FROM `stavo_users`")->fetchColumn();
+                        if ($existingUsers > 0) {
+                            $setupErrors[] = 'Die ausgewählte Datenbank enthält bereits STAVO-Konten. Die Einrichtung wurde nicht übernommen; verwende die bestehende Konfiguration oder melde dich regulär an.';
+                        }
                     }
                 }
 
-                if ($dbConnectError !== null) {
-                    throw new RuntimeException('Datenbankverbindung fehlgeschlagen: ' . $dbConnectError);
-                }
+                if (empty($setupErrors)) {
+                    if (!$onlyAdminStep) {
+                        stavoSaveConfig($candidate);
+                    }
+                    ensureStavoSchema();
 
-                stavoSaveConfig($candidate);
-                ensureStavoSchema();
-
-                $db = stavoDb();
-                $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
-                $settingsStmt->execute();
-                $rawSettings = $settingsStmt->fetchColumn();
-                $schoolSettings = is_string($rawSettings) ? json_decode($rawSettings, true) : [];
-                if (!is_array($schoolSettings)) {
-                    $schoolSettings = [];
-                }
-                $schoolSettings['school_region'] = $schoolRegion;
-                $saveSettingsStmt = $db->prepare(
-                    "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('settings', :value)
-                     ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
-                );
-                $saveSettingsStmt->execute([
-                    ':value' => json_encode($schoolSettings, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
-                ]);
-                $existingUsers = (int) $db->query("SELECT COUNT(*) FROM `stavo_users`")->fetchColumn();
-                if ($existingUsers === 0) {
-                    if ($adminUser === '' || strlen($adminPass) < 8) {
-                        $setupErrors[] = 'Für den ersten Admin-Account bitte einen Benutzernamen und ein Passwort mit mindestens 8 Zeichen angeben.';
-                    } else {
+                    $db = $onlyAdminStep ? $bootstrapDb : stavoDb();
+                    $settingsStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
+                    $settingsStmt->execute();
+                    $rawSettings = $settingsStmt->fetchColumn();
+                    $schoolSettings = is_string($rawSettings) ? json_decode($rawSettings, true) : [];
+                    if (!is_array($schoolSettings)) {
+                        $schoolSettings = [];
+                    }
+                    $schoolSettings['school_region'] = $schoolRegion;
+                    $saveSettingsStmt = $db->prepare(
+                        "INSERT INTO `stavo_meta` (`meta_key`, `meta_value`) VALUES ('settings', :value)
+                         ON DUPLICATE KEY UPDATE `meta_value` = VALUES(`meta_value`)"
+                    );
+                    $saveSettingsStmt->execute([
+                        ':value' => json_encode($schoolSettings, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+                    ]);
+                    $existingUsers = (int) $db->query("SELECT COUNT(*) FROM `stavo_users`")->fetchColumn();
+                    if ($existingUsers === 0) {
                         $ins = $db->prepare(
                             "INSERT INTO `stavo_users` (`username`, `password_hash`, `role`, `active`)
                              VALUES (:u, :h, 'admin', 1)"
@@ -2413,13 +2972,17 @@ function ensureStavoConfiguredOrRenderSetup(): bool
                             ':h' => password_hash($adminPass, PASSWORD_DEFAULT),
                         ]);
                         stavoWriteAuditLog($db, $adminUser, 'setup.init_admin', 'user', $adminUser, 'Initialer Admin-Account angelegt');
+                    } else {
+                        $setupErrors[] = 'Ein anderes Setup hat bereits einen Team-Account angelegt. Bitte melde dich regulär an.';
                     }
                 }
 
                 if (empty($setupErrors)) {
                     if (session_status() === PHP_SESSION_ACTIVE) {
-                        session_regenerate_id(true);
-                        $_SESSION['stavo_db_user'] = $adminUser !== '' ? $adminUser : 'admin';
+                        $setupAdmin = $adminUser !== '' ? $adminUser : (string) ($_SESSION['stavo_db_user'] ?? '');
+                        stavoBeginMfaChallenge($setupAdmin, 'admin');
+                        header('Location: mfa.php');
+                        exit;
                     }
                     $target = (basename((string) ($_SERVER['PHP_SELF'] ?? '')) === 'admin.php') ? 'admin.php' : 'index.php';
                     header('Location: ' . $target);
@@ -2436,13 +2999,28 @@ function ensureStavoConfiguredOrRenderSetup(): bool
             $name,
             $user,
             $adminUser,
-            false,
+            $onlyAdminStep,
             $schoolRegion
         );
         return false;
     }
 
     if ($cfg === null) {
+        if (is_file(STAVO_CONFIG_FILE)) {
+            error_log('STAVO-Konfigurationsdatei ist vorhanden, aber ungültig oder nicht lesbar.');
+            if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) === 'api_sync.php') {
+                http_response_code(503);
+                return false;
+            }
+            renderStavoUnavailablePage(
+                'Die gespeicherte Datenbankkonfiguration ist ungültig oder nicht lesbar. Die Einrichtung wurde nicht zurückgesetzt.'
+            );
+            return false;
+        }
+        if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) === 'api_sync.php') {
+            http_response_code(503);
+            return false;
+        }
         renderStavoSetupPage([], '127.0.0.1', 'stavo', 'stavo', 'admin');
         return false;
     }
@@ -2452,6 +3030,11 @@ function ensureStavoConfiguredOrRenderSetup(): bool
         $db = stavoDb();
         $userCount = (int) $db->query("SELECT COUNT(*) FROM `stavo_users`")->fetchColumn();
         if ($userCount === 0) {
+            stavoStartSession();
+            if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) === 'api_sync.php') {
+                http_response_code(503);
+                return false;
+            }
             $regionStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
             $regionStmt->execute();
             $settingsRaw = $regionStmt->fetchColumn();
@@ -2471,17 +3054,75 @@ function ensureStavoConfiguredOrRenderSetup(): bool
             return false;
         }
     } catch (Throwable $e) {
-        renderStavoSetupPage(
-            ['Datenbankverbindung noch nicht aktiv: ' . $e->getMessage()],
-            $cfg['host'],
-            $cfg['name'],
-            $cfg['user'],
-            'admin'
+        error_log('STAVO-Datenbankprüfung fehlgeschlagen: ' . $e->getMessage());
+        if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) === 'api_sync.php') {
+            http_response_code(503);
+            return false;
+        }
+        renderStavoUnavailablePage(
+            'Die Verbindung zur Datenbank oder die Prüfung der Datenbankstruktur ist vorübergehend fehlgeschlagen. '
+            . 'Die gespeicherte Einrichtung wurde nicht verändert. Bitte versuche es erneut oder wende dich an die Administration.'
         );
         return false;
     }
 
+    if (stavoEmergencyLockdownEnabled($db) && !stavoEmergencyLockdownAllowsRequest($db)) {
+        $file = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+        if ($file === 'api_sync.php') {
+            http_response_code(423);
+            header('Content-Type: application/json; charset=utf-8');
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            echo json_encode([
+                'ok' => false,
+                'locked' => true,
+                'message' => 'STAVO ist durch die Administration vorübergehend gesperrt.',
+            ], JSON_UNESCAPED_UNICODE);
+        } else {
+            renderStavoEmergencyLockdownPage();
+        }
+        return false;
+    }
+
+    if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) !== 'api_sync.php') {
+        $moduleKey = stavoRequestModule();
+        $modules = stavoGetModuleSettings(stavoDb());
+        if ($moduleKey !== null && empty($modules[$moduleKey])) {
+            $catalog = stavoModuleCatalog();
+            renderStavoModuleDisabledPage((string) $catalog[$moduleKey]['label']);
+            return false;
+        }
+    }
+
     return true;
+}
+
+function renderStavoUnavailablePage(string $message): void
+{
+    http_response_code(503);
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    $esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    ?>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STAVO – vorübergehend nicht verfügbar</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <style>.setup-wrap { max-width: 560px; margin: 48px auto; }</style>
+</head>
+<body>
+<main class="container setup-wrap">
+  <div class="surface">
+    <span class="tag">Vorübergehend nicht verfügbar</span>
+    <h1 style="margin:10px 0 6px; color:var(--stavo-plum); font-size:1.5rem;">STAVO konnte gerade nicht gestartet werden</h1>
+    <p style="margin:0 0 18px; color:var(--stavo-muted); font-size:0.94rem;"><?= $esc($message) ?></p>
+    <a class="btn" href="" style="justify-content:center; background:var(--stavo-wine); color:#fff;">Erneut versuchen</a>
+  </div>
+</main>
+</body>
+</html>
+    <?php
 }
 
 function renderStavoSetupPage(
@@ -2493,6 +3134,7 @@ function renderStavoSetupPage(
     bool $onlyAdminStep = false,
     string $schoolRegion = ''
 ): void {
+    stavoStartSession();
     http_response_code(200);
     $esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     ?>
@@ -2535,6 +3177,7 @@ function renderStavoSetupPage(
     <?php endforeach; ?>
 
     <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= $esc(stavoSetupCsrfToken()) ?>">
       <input type="hidden" name="setup_action" value="init_stavo">
 
       <?php if (!$onlyAdminStep): ?>
@@ -2554,11 +3197,6 @@ function renderStavoSetupPage(
           <label for="db_pass">Datenbank-Passwort</label>
           <input id="db_pass" name="db_pass" type="password" autocomplete="new-password">
         </div>
-      <?php else: ?>
-        <input type="hidden" name="db_host" value="<?= $esc($host) ?>">
-        <input type="hidden" name="db_name" value="<?= $esc($name) ?>">
-        <input type="hidden" name="db_user" value="<?= $esc($user) ?>">
-        <input type="hidden" name="db_pass" value="<?= $esc((string) (stavoLoadConfig()['pass'] ?? '')) ?>">
       <?php endif; ?>
 
       <div class="setup-field">
@@ -2593,6 +3231,24 @@ function renderStavoSetupPage(
     <?php
 }
 
+function stavoSetupCsrfToken(): string
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        stavoStartSession();
+    }
+    if (!is_string($_SESSION['stavo_setup_csrf_token'] ?? null)) {
+        $_SESSION['stavo_setup_csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['stavo_setup_csrf_token'];
+}
+
+function stavoVerifySetupCsrfToken(): bool
+{
+    $expected = $_SESSION['stavo_setup_csrf_token'] ?? null;
+    $provided = $_POST['csrf_token'] ?? null;
+    return is_string($expected) && is_string($provided) && hash_equals($expected, $provided);
+}
+
 function verifyDbCredentials(string $username, string $password): bool
 {
     ensureStavoSchema();
@@ -2601,13 +3257,41 @@ function verifyDbCredentials(string $username, string $password): bool
         return false;
     }
 
-    $stmt = stavoDb()->prepare(
+    $db = stavoDb();
+    if (stavoLoginIsRateLimited($db, $user)) {
+        return false;
+    }
+    $stmt = $db->prepare(
         "SELECT `password_hash`, `active` FROM `stavo_users` WHERE LOWER(`username`) = :u LIMIT 1"
     );
     $stmt->execute([':u' => $user]);
     $row = $stmt->fetch();
     if (!$row || (int) ($row['active'] ?? 0) !== 1) {
+        stavoRecordFailedLogin($db, $user, false);
+        stavoLoginIsRateLimited($db, $user);
         return false;
     }
-    return password_verify($password, (string) $row['password_hash']);
+    $passwordHash = (string) $row['password_hash'];
+    if (!password_verify($password, $passwordHash)) {
+        stavoRecordFailedLogin($db, $user);
+        stavoLoginIsRateLimited($db, $user);
+        return false;
+    }
+    stavoClearLoginFailures($db, $user);
+    if (password_needs_rehash($passwordHash, PASSWORD_DEFAULT)) {
+        $newHash = password_hash($password, PASSWORD_DEFAULT);
+        if (!is_string($newHash)) {
+            throw new RuntimeException('Das Passwort konnte nicht mit dem aktuellen Verfahren aktualisiert werden.');
+        }
+        $rehashStmt = $db->prepare(
+            "UPDATE `stavo_users` SET `password_hash` = :new_hash
+             WHERE LOWER(`username`) = :u AND `password_hash` = :old_hash AND `active` = 1"
+        );
+        $rehashStmt->execute([
+            ':new_hash' => $newHash,
+            ':u' => $user,
+            ':old_hash' => $passwordHash,
+        ]);
+    }
+    return true;
 }

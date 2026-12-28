@@ -1,14 +1,66 @@
-Copyright (c) 2026 TeamGreis-Group / Felix Greis. All rights reserved.
+# STAVO – Proprietäre Lizenz
 
-STAVO is proprietary software. No permission or license is granted to use,
-copy, reproduce, modify, distribute, sublicense, publish, or create derivative
-works from the original STAVO source code, documentation, or design materials
-without prior written permission from the copyright holder.
+Version 1.1, Stand: 28. Dezember 2026
+Copyright © 2026 Felix Greis (TeamGreis-Group). Alle Rechte vorbehalten.
 
-Access to this repository, including through GitHub, does not by itself grant
-any such rights. Third-party components, trademarks, and school-provided
-materials are not covered by this notice and remain subject to their own
-applicable terms and rights.
+> English summary (non-binding): STAVO is proprietary software. No use, copying, modification or distribution without prior written permission. The German text is authoritative.
 
-The software is provided "as is", without warranties or conditions of any
-kind, to the extent permitted by applicable law.
+## 1. Rechteinhaber und Gegenstand
+
+(1) Rechteinhaber ist Felix Greis, handelnd unter der Bezeichnung „TeamGreis-Group“.
+
+(2) „STAVO“ umfasst Quellcode, Objektcode, Dokumentation, Konfiguration, Gestaltung, Logos, Namen, Bilder und zugehörige Materialien, soweit dem Rechteinhaber daran Rechte zustehen.
+
+(3) Durch diese Lizenz oder den Zugriff auf das Repository werden keine Urheber-, Marken- oder sonstigen Schutzrechte übertragen.
+
+## 2. Vorbehalt aller Rechte
+
+(1) Ohne vorherige Zustimmung des Rechteinhabers in Textform darf STAVO insbesondere nicht genutzt, vervielfältigt, bearbeitet, übersetzt, verbreitet, öffentlich zugänglich gemacht, unterlizenziert, vermietet, verkauft oder zur Erstellung abgeleiteter Werke verwendet werden.
+
+(2) Der Zugriff auf das Repository, einschließlich Ansehen und Herunterladen, begründet kein Nutzungsrecht. Stillschweigende Lizenzen werden nicht erteilt.
+
+(3) Unberührt bleiben zwingende gesetzliche Befugnisse (insbesondere §§ 44a ff., 69d und 69e UrhG) sowie Rechte, die der Betreiber einer Hosting-Plattform Nutzern durch seine Nutzungsbedingungen verschafft, etwa das Ansehen und Forken öffentlicher Repositories auf GitHub.
+
+## 3. Genehmigter Einsatz
+
+(1) Der Rechteinhaber kann Nutzung, Installation, Betrieb oder Wartung von STAVO für eine namentlich bezeichnete Schule oder Organisation in Textform genehmigen. Umfang, Dauer und Vergütung ergeben sich aus der jeweiligen Vereinbarung. Individuelle Vereinbarungen gehen dieser Lizenz vor.
+
+(2) Eine Genehmigung gilt nicht für andere Schulen, Organisationen, Mandanten oder Zwecke, sofern nicht ausdrücklich vereinbart.
+
+(3) Berechtigte Betreiber müssen Urheber- und Schutzrechtsvermerke erhalten und Zugangsdaten, private Schlüssel und interne Konfiguration vor unbefugtem Zugriff schützen.
+
+## 4. Materialien Dritter
+
+Für Bibliotheken, Dienste, Marken, von Schulen bereitgestellte Dokumente, Fotos, Logos und sonstige Materialien Dritter gelten deren eigene Lizenzen und Rechte. Bei Widersprüchen gehen diese für das jeweilige Material vor.
+
+## 5. Datenschutz
+
+Diese Lizenz regelt nicht die Verarbeitung personenbezogener Daten. Verantwortlichkeiten und erforderliche Verträge, insbesondere nach Art. 28 DSGVO, sind vor dem Einsatz gesondert zu regeln.
+
+## 6. Gewährleistung
+
+Allein durch den Zugriff auf STAVO werden keine Garantien und keine bestimmten Eigenschaften, Verfügbarkeiten oder Sicherheitsstandards zugesagt. Gesetzliche Mängelrechte aus einer Überlassungsvereinbarung und die Haftung nach Abschnitt 7 bleiben unberührt.
+
+## 7. Haftung
+
+(1) Der Rechteinhaber haftet unbeschränkt bei Vorsatz und grober Fahrlässigkeit, bei Verletzung des Lebens, des Körpers oder der Gesundheit, bei arglistigem Verschweigen eines Mangels, bei Übernahme einer Garantie sowie nach dem Produkthaftungsgesetz.
+
+(2) Bei leicht fahrlässiger Verletzung wesentlicher Vertragspflichten ist die Haftung auf den vertragstypischen, vorhersehbaren Schaden begrenzt. Wesentlich sind Pflichten, deren Erfüllung die ordnungsgemäße Durchführung des Vertrags erst ermöglicht und auf deren Einhaltung der Vertragspartner regelmäßig vertrauen darf.
+
+(3) Im Übrigen ist die Haftung für leichte Fahrlässigkeit ausgeschlossen.
+
+(4) Die Absätze 1 bis 3 gelten auch zugunsten von gesetzlichen Vertretern und Erfüllungsgehilfen. Gesetzlich zwingende Haftungsregeln bleiben unberührt.
+
+## 8. Beendigung von Genehmigungen
+
+(1) Befristete Genehmigungen enden mit Fristablauf. Bei erheblichen Verstößen kann der Rechteinhaber eine Genehmigung nach erfolgloser angemessener Abmahnfrist in Textform außerordentlich kündigen; in schweren Fällen ist keine Frist erforderlich.
+
+(2) Nach Beendigung ist die Nutzung einzustellen und sind vorhandene Kopien zu löschen, soweit keine gesetzlichen Aufbewahrungspflichten entgegenstehen. Daten der Schule oder Organisation sind vorher auf Verlangen herauszugeben.
+
+## 9. Schlussbestimmungen
+
+Es gilt das Recht der Bundesrepublik Deutschland unter Ausschluss des UN-Kaufrechts. Zwingende Verbraucherschutzvorschriften bleiben unberührt.
+
+## 10. Kontakt
+
+Lizenzanfragen an: Felix Greis, team.greis@icloud.com

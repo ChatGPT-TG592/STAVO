@@ -746,7 +746,7 @@ if ($manageProfiles) {
           <div><strong><?= (string) $card['card_type'] === 'student' ? 'Schülerausweis' : 'Lehrerausweis' ?> · <?= profileEscape((string) ($card['display_name'] ?? $card['username'])) ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);">Schuljahr <?= stavoSchoolYearLabel((int) $card['school_year_start']) ?> · Verifikations-ID rotiert stündlich<?= $card['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <?php if ($card['revoked_at'] === null && (int) $card['school_year_start'] === stavoCurrentSchoolYearStart()): ?><a class="btn btn-sm" href="id_card.php?id=<?= rawurlencode((string) $card['id']) ?>&amp;portal=admin">Live ansehen</a><?php endif; ?>
-            <?php if ($card['revoked_at'] === null): ?><form method="post" onsubmit="return confirm('Ausweis widerrufen?');"><input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>"><input type="hidden" name="action" value="revoke_card"><input type="hidden" name="record_id" value="<?= profileEscape((string) $card['id']) ?>"><button class="btn btn-sm btn-danger" type="submit">Widerrufen</button></form><?php endif; ?>
+            <?php if ($card['revoked_at'] === null): ?><form method="post" data-confirm="Ausweis widerrufen?"><input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>"><input type="hidden" name="action" value="revoke_card"><input type="hidden" name="record_id" value="<?= profileEscape((string) $card['id']) ?>"><button class="btn btn-sm btn-danger" type="submit">Widerrufen</button></form><?php endif; ?>
           </div>
         </div>
       <?php endforeach; ?>
@@ -754,12 +754,13 @@ if ($manageProfiles) {
         <div class="profile-record">
           <div><strong><?= profileEscape((string) $document['title']) ?> · <?= profileEscape((string) ($document['display_name'] ?? $document['student_username'])) ?></strong><div style="font-size:.84rem;color:var(--stavo-muted);"><?= profileEscape((string) $document['issue_date']) ?> · <?= profileEscape((string) $document['verification_id']) ?><?= $document['revoked_at'] !== null ? ' · widerrufen' : '' ?></div></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <?php if ($document['revoked_at'] === null): ?><a class="btn btn-sm" href="school_document.php?id=<?= rawurlencode((string) $document['id']) ?>&amp;portal=admin">Ansehen</a><form method="post" onsubmit="return confirm('Bescheinigung widerrufen?');"><input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>"><input type="hidden" name="action" value="revoke_document"><input type="hidden" name="record_id" value="<?= profileEscape((string) $document['id']) ?>"><button class="btn btn-sm btn-danger" type="submit">Widerrufen</button></form><?php endif; ?>
+            <?php if ($document['revoked_at'] === null): ?><a class="btn btn-sm" href="school_document.php?id=<?= rawurlencode((string) $document['id']) ?>&amp;portal=admin">Ansehen</a><form method="post" data-confirm="Bescheinigung widerrufen?"><input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>"><input type="hidden" name="action" value="revoke_document"><input type="hidden" name="record_id" value="<?= profileEscape((string) $document['id']) ?>"><button class="btn btn-sm btn-danger" type="submit">Widerrufen</button></form><?php endif; ?>
           </div>
         </div>
       <?php endforeach; ?>
     </section>
   <?php endif; ?>
 </main>
+<script src="assets/security-ui.js" defer></script>
 </body>
 </html>

@@ -29,6 +29,25 @@ function teacherIntegerValue(mixed $value): int|false
     return filter_var($value, FILTER_VALIDATE_INT);
 }
 
+function teacherGradeDecimal(mixed $value): string|false|null
+{
+    if (!is_string($value) && !is_int($value) && !is_float($value)) {
+        return false;
+    }
+    $raw = trim((string) $value);
+    if ($raw === '') {
+        return null;
+    }
+    if (preg_match('/^\d{1,6}(?:[.,]\d{1,2})?$/', $raw) !== 1) {
+        return false;
+    }
+    $normalized = (float) str_replace(',', '.', $raw);
+    if ($normalized > 999999.99) {
+        return false;
+    }
+    return number_format($normalized, 2, '.', '');
+}
+
 function verifyTCsrf(): bool
 {
     $token = $_POST['csrf_token'] ?? '';
@@ -219,7 +238,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
         $u = strtolower(trim((string) ($_POST['username'] ?? '')));
         $p = (string) ($_POST['password'] ?? '');
         if (!verifyDbCredentials($u, $p)) {
-            $errors[] = 'Benutzername oder Passwort ungültig.';
+            $errors[] = stavoConsumeRateLimitNotice()
+                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und versuche es erneut.'
+                : 'Benutzername oder Passwort ungültig.';
         } else {
             $rStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
             $rStmt->execute([':u' => $u]);
@@ -227,9 +248,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
             if ($role === '' || !stavoHasPermission($db, $u, 'teacher.portal.view')) {
                 $errors[] = 'Dieser Account hat keinen Zugang zum Lehrer-Portal.';
             } else {
+                if (stavoUserRequiresMfa($db, $u)) {
+                    stavoBeginMfaChallenge($u, 'teacher');
+                    header('Location: mfa.php');
+                    exit;
+                }
                 session_regenerate_id(true);
                 $_SESSION['stavo_teacher_user'] = $u;
                 $_SESSION['stavo_teacher_role'] = $role;
+                stavoMarkAuthenticatedSession();
                 stavoWriteAuditLog($db, $u, 'auth.teacher_login', 'session', $u, 'Login Lehrer-Portal');
                 header('Location: teachers.php');
                 exit;
@@ -260,6 +287,14 @@ $allStudents = $tUser !== null && stavoHasPermission($db, $tUser, 'students.view
 $allClasses = $tUser !== null && stavoHasPermission($db, $tUser, 'students.view')
     ? $db->query("SELECT * FROM `stavo_classes` ORDER BY `sort_order` ASC, `class_name` ASC")->fetchAll()
     : [];
+$allClassTeachers = [];
+if ($allClasses !== []) {
+    foreach ($db->query(
+        "SELECT `class_id`, `teacher_name` FROM `stavo_class_teachers` ORDER BY `class_id`, `sort_order`, `teacher_name`"
+    )->fetchAll() as $teacherRow) {
+        $allClassTeachers[(string) $teacherRow['class_id']][] = (string) $teacherRow['teacher_name'];
+    }
+}
 
 if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'quick_classbook') {
     if (!verifyTCsrf()) {
@@ -485,12 +520,240 @@ if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
 $attendanceManage = $tUser !== null && stavoHasPermission($db, $tUser, 'attendance.manage');
 $excusesManage = $tUser !== null && stavoHasPermission($db, $tUser, 'excuses.manage');
 $homeworkReview = $tUser !== null && stavoHasPermission($db, $tUser, 'homework.review');
+$gradesManage = $tUser !== null
+    && stavoHasPermission($db, $tUser, 'grades.manage')
+    && stavoHasPermission($db, $tUser, 'students.view');
 
 if ($tUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
-    if (in_array($action, ['save_attendance', 'review_homework', 'save_paper_excuse', 'review_excuse'], true)) {
+    if (in_array($action, ['create_assessment', 'update_assessment_visibility', 'save_assessment_grades', 'save_attendance', 'review_homework', 'save_paper_excuse', 'review_excuse'], true)) {
         if (!verifyTCsrf()) {
             $errors[] = 'Sicherheitstoken abgelaufen. Bitte Seite neu laden.';
+        } elseif ($action === 'create_assessment') {
+            $className = is_string($_POST['class_name'] ?? null) ? trim($_POST['class_name']) : '';
+            $subject = is_string($_POST['subject'] ?? null) ? trim($_POST['subject']) : '';
+            $title = is_string($_POST['title'] ?? null) ? trim($_POST['title']) : '';
+            $assessmentDate = is_string($_POST['assessment_date'] ?? null) ? trim($_POST['assessment_date']) : '';
+            $maxPointsRaw = $_POST['max_points'] ?? '';
+            $maxPoints = teacherGradeDecimal($maxPointsRaw);
+            $validDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $assessmentDate) === 1;
+            if ($validDate) {
+                [$year, $month, $day] = array_map('intval', explode('-', $assessmentDate));
+                $validDate = checkdate($month, $day, $year);
+            }
+            $classExistsStmt = $db->prepare(
+                "SELECT 1 FROM `stavo_classes` WHERE `class_name` = :defined_class
+                 UNION
+                 SELECT 1 FROM `stavo_students` WHERE `class_label` = :student_class AND `active` = 1
+                 UNION
+                 SELECT 1 FROM `stavo_timetable_entries` WHERE `class_name` = :scheduled_class
+                 LIMIT 1"
+            );
+            $classExistsStmt->execute([
+                ':defined_class' => $className,
+                ':student_class' => $className,
+                ':scheduled_class' => $className,
+            ]);
+            if (
+                !$gradesManage
+                || !stavoCanManageClassGrades($db, $tUser, $className)
+                || mb_strlen($className, 'UTF-8') > 60
+                || !$classExistsStmt->fetchColumn()
+                || !$validDate
+                || $subject === ''
+                || mb_strlen($subject, 'UTF-8') > 100
+                || $title === ''
+                || mb_strlen($title, 'UTF-8') > 180
+                || $maxPoints === false
+                || ($maxPoints !== null && (float) $maxPoints <= 0)
+            ) {
+                $errors[] = 'Bitte prüfe deine Berechtigung, Klasse, Fach, Titel, Datum und die maximale Punktzahl.';
+            } else {
+                $assessmentId = 'assess_' . bin2hex(random_bytes(8));
+                $db->prepare(
+                    "INSERT INTO `stavo_assessments`
+                     (`id`, `class_name`, `subject`, `title`, `assessment_date`, `max_points`,
+                      `visible_to_students`, `visible_to_parents`, `created_by`)
+                     VALUES (:id, :class_name, :subject, :title, :assessment_date, :max_points,
+                      :visible_to_students, :visible_to_parents, :created_by)"
+                )->execute([
+                    ':id' => $assessmentId,
+                    ':class_name' => $className,
+                    ':subject' => $subject,
+                    ':title' => $title,
+                    ':assessment_date' => $assessmentDate,
+                    ':max_points' => $maxPoints,
+                    ':visible_to_students' => 0,
+                    ':visible_to_parents' => 0,
+                    ':created_by' => $tUser,
+                ]);
+                stavoWriteAuditLog($db, $tUser, 'grades.assessment_create', 'assessment', $assessmentId, $className . ' · ' . $subject);
+                header('Location: teachers.php?grade_class=' . rawurlencode($className) . '#gradebook');
+                exit;
+            }
+        } elseif ($action === 'update_assessment_visibility') {
+            $assessmentId = is_string($_POST['assessment_id'] ?? null) ? trim($_POST['assessment_id']) : '';
+            $studentsVisible = $_POST['visible_to_students'] ?? null;
+            $parentsVisible = $_POST['visible_to_parents'] ?? null;
+            $assessmentStmt = $db->prepare(
+                "SELECT `class_name` FROM `stavo_assessments` WHERE `id` = :id LIMIT 1"
+            );
+            $assessmentStmt->execute([':id' => $assessmentId]);
+            $assessment = $assessmentStmt->fetch();
+            if (
+                !$gradesManage
+                || preg_match('/^[A-Za-z0-9_-]{1,40}$/', $assessmentId) !== 1
+                || !$assessment
+                || !stavoCanManageClassGrades($db, $tUser, (string) $assessment['class_name'])
+                || !in_array($studentsVisible, ['0', '1'], true)
+                || !in_array($parentsVisible, ['0', '1'], true)
+            ) {
+                $errors[] = 'Diese Freigabe kann von deinem Konto nicht geändert werden.';
+            } else {
+                $db->prepare(
+                    "UPDATE `stavo_assessments`
+                     SET `visible_to_students` = :students_visible, `visible_to_parents` = :parents_visible
+                     WHERE `id` = :id"
+                )->execute([
+                    ':students_visible' => (int) $studentsVisible,
+                    ':parents_visible' => (int) $parentsVisible,
+                    ':id' => $assessmentId,
+                ]);
+                $visibilitySummary = 'Schüler:innen ' . ($studentsVisible === '1' ? 'freigegeben' : 'gesperrt')
+                    . '; Eltern ' . ($parentsVisible === '1' ? 'freigegeben' : 'gesperrt');
+                stavoWriteAuditLog($db, $tUser, 'grades.visibility_update', 'assessment', $assessmentId, $visibilitySummary);
+                header('Location: teachers.php?grade_class=' . rawurlencode((string) $assessment['class_name']) . '#gradebook');
+                exit;
+            }
+        } elseif ($action === 'save_assessment_grades') {
+            $assessmentId = is_string($_POST['assessment_id'] ?? null) ? trim($_POST['assessment_id']) : '';
+            $gradeRows = $_POST['grades'] ?? null;
+            $assessmentStmt = $db->prepare(
+                "SELECT `class_name`, `max_points` FROM `stavo_assessments` WHERE `id` = :id LIMIT 1"
+            );
+            $assessmentStmt->execute([':id' => $assessmentId]);
+            $assessment = $assessmentStmt->fetch();
+            if (
+                !$gradesManage
+                || preg_match('/^[A-Za-z0-9_-]{1,40}$/', $assessmentId) !== 1
+                || !$assessment
+                || !stavoCanManageClassGrades($db, $tUser, (string) $assessment['class_name'])
+                || !is_array($gradeRows)
+            ) {
+                $errors[] = 'Diese Prüfung oder Klasse kann von deinem Konto nicht bearbeitet werden.';
+            } else {
+                $rosterStmt = $db->prepare(
+                    "SELECT `id` FROM `stavo_students`
+                     WHERE `active` = 1 AND `class_label` = :class_name"
+                );
+                $rosterStmt->execute([':class_name' => $assessment['class_name']]);
+                $rosterIds = array_fill_keys(array_map('strval', $rosterStmt->fetchAll(PDO::FETCH_COLUMN)), true);
+                $normalizedRows = [];
+                $deleteGradeStudentIds = [];
+                foreach ($gradeRows as $studentId => $gradeRow) {
+                    if (
+                        (!is_string($studentId) && !is_int($studentId))
+                        || !isset($rosterIds[$studentId])
+                        || !is_array($gradeRow)
+                    ) {
+                        $errors[] = 'Die Schülerzuordnung dieser Noteneingabe ist ungültig.';
+                        break;
+                    }
+                    $studentId = (string) $studentId;
+                    $gradeValueRaw = $gradeRow['grade_value'] ?? '';
+                    $feedbackRaw = $gradeRow['feedback'] ?? '';
+                    $clearGrade = $gradeRow['delete'] ?? '0';
+                    if (
+                        !is_string($gradeValueRaw)
+                        || !is_string($feedbackRaw)
+                        || !in_array($clearGrade, ['0', '1'], true)
+                    ) {
+                        $errors[] = 'Die Noteneingabe enthält ungültige Werte.';
+                        break;
+                    }
+                    $gradeValue = trim($gradeValueRaw);
+                    $points = teacherGradeDecimal($gradeRow['points'] ?? '');
+                    $feedback = trim($feedbackRaw);
+                    if ($clearGrade === '1') {
+                        if ($gradeValue !== '' || $points !== null || $feedback !== '') {
+                            $errors[] = 'Zum Löschen eines Eintrags müssen Note, Punkte und Feedback leer sein.';
+                            break;
+                        }
+                        $deleteGradeStudentIds[] = $studentId;
+                        continue;
+                    }
+                    if (
+                        mb_strlen($gradeValue, 'UTF-8') > 24
+                        || $points === false
+                        || mb_strlen($feedback, 'UTF-8') > 2000
+                        || ($points !== null && (
+                            $assessment['max_points'] === null
+                            || (float) $points > (float) $assessment['max_points']
+                        ))
+                    ) {
+                        $errors[] = 'Bitte prüfe Notenwert, Punktzahl und Feedback. Punkte benötigen eine festgelegte Maximalpunktzahl.';
+                        break;
+                    }
+                    if ($gradeValue === '' && $points === null && $feedback === '') {
+                        continue;
+                    }
+                    if ($gradeValue === '' && $points === null) {
+                        $errors[] = 'Für Feedback muss mindestens eine Note oder Punktzahl eingetragen werden.';
+                        break;
+                    }
+                    $normalizedRows[] = [
+                        'student_id' => $studentId,
+                        'grade_value' => $gradeValue,
+                        'points' => $points,
+                        'feedback' => $feedback,
+                    ];
+                }
+                if ($errors === [] && ($normalizedRows !== [] || $deleteGradeStudentIds !== [])) {
+                    $db->beginTransaction();
+                    $deleteGradeStmt = $db->prepare(
+                        "DELETE FROM `stavo_student_grades`
+                         WHERE `assessment_id` = :assessment_id AND `student_id` = :student_id"
+                    );
+                    foreach ($deleteGradeStudentIds as $studentId) {
+                        $deleteGradeStmt->execute([
+                            ':assessment_id' => $assessmentId,
+                            ':student_id' => $studentId,
+                        ]);
+                    }
+                    $saveGradeStmt = $db->prepare(
+                        "INSERT INTO `stavo_student_grades`
+                         (`assessment_id`, `student_id`, `grade_value`, `points`, `feedback`, `updated_by`)
+                         VALUES (:assessment_id, :student_id, :grade_value, :points, :feedback, :updated_by)
+                         ON DUPLICATE KEY UPDATE
+                          `grade_value` = VALUES(`grade_value`), `points` = VALUES(`points`),
+                          `feedback` = VALUES(`feedback`), `updated_by` = VALUES(`updated_by`)"
+                    );
+                    foreach ($normalizedRows as $row) {
+                        $saveGradeStmt->execute([
+                            ':assessment_id' => $assessmentId,
+                            ':student_id' => $row['student_id'],
+                            ':grade_value' => $row['grade_value'],
+                            ':points' => $row['points'],
+                            ':feedback' => $row['feedback'],
+                            ':updated_by' => $tUser,
+                        ]);
+                    }
+                    $db->commit();
+                    stavoWriteAuditLog(
+                        $db,
+                        $tUser,
+                        'grades.save',
+                        'assessment',
+                        $assessmentId,
+                        (count($normalizedRows) + count($deleteGradeStudentIds)) . ' Schüler:innen'
+                    );
+                    header('Location: teachers.php?grade_class=' . rawurlencode((string) $assessment['class_name']) . '#gradebook');
+                    exit;
+                }
+                if ($errors === [] && $normalizedRows === [] && $deleteGradeStudentIds === []) {
+                    $notices[] = 'Es wurden keine Notenänderungen eingegeben.';
+                }
+            }
         } elseif ($action === 'save_attendance') {
             if (!$attendanceManage) {
                 $errors[] = 'Keine Berechtigung zum Erfassen der Anwesenheit.';
@@ -972,6 +1235,59 @@ if ($tUser !== null && $homeworkReview) {
     unset($assignment);
 }
 
+$gradeClasses = [];
+$gradeAssessments = [];
+$gradeClass = is_string($_GET['grade_class'] ?? null) ? trim($_GET['grade_class']) : '';
+if ($tUser !== null && $gradesManage) {
+    if (stavoHasPermission($db, $tUser, 'system.manage')) {
+        $gradeClassStmt = $db->query(
+            "SELECT `class_name` FROM `stavo_classes`
+             UNION
+             SELECT DISTINCT `class_label` AS `class_name` FROM `stavo_students`
+             WHERE `active` = 1 AND `class_label` != ''
+             ORDER BY `class_name`"
+        );
+        $gradeClasses = array_map('strval', $gradeClassStmt->fetchAll(PDO::FETCH_COLUMN));
+    } else {
+        $gradeClassStmt = $db->prepare(
+            "SELECT DISTINCT `class_name` FROM `stavo_timetable_entries`
+             WHERE LOWER(`teacher_user`) = :teacher_user
+             ORDER BY `class_name`"
+        );
+        $gradeClassStmt->execute([':teacher_user' => $tUser]);
+        $gradeClasses = array_map('strval', $gradeClassStmt->fetchAll(PDO::FETCH_COLUMN));
+    }
+    if (!in_array($gradeClass, $gradeClasses, true)) {
+        $gradeClass = (string) ($gradeClasses[0] ?? '');
+    }
+    if ($gradeClass !== '' && stavoCanManageClassGrades($db, $tUser, $gradeClass)) {
+        $assessmentListStmt = $db->prepare(
+            "SELECT * FROM `stavo_assessments`
+             WHERE `class_name` = :class_name
+             ORDER BY `assessment_date` DESC, `created_at` DESC
+             LIMIT 20"
+        );
+        $assessmentListStmt->execute([':class_name' => $gradeClass]);
+        $gradeAssessments = $assessmentListStmt->fetchAll();
+        $rosterGradesStmt = $db->prepare(
+            "SELECT s.`id` AS student_id, s.`display_name`, g.`grade_value`, g.`points`, g.`feedback`
+             FROM `stavo_students` s
+             LEFT JOIN `stavo_student_grades` g
+               ON g.`student_id` = s.`id` AND g.`assessment_id` = :assessment_id
+             WHERE s.`active` = 1 AND s.`class_label` = :class_name
+             ORDER BY s.`display_name`, s.`id`"
+        );
+        foreach ($gradeAssessments as &$assessmentRow) {
+            $rosterGradesStmt->execute([
+                ':assessment_id' => $assessmentRow['id'],
+                ':class_name' => $gradeClass,
+            ]);
+            $assessmentRow['students'] = $rosterGradesStmt->fetchAll();
+        }
+        unset($assessmentRow);
+    }
+}
+
 $qForm = $disambiguationPrompt['form_data'] ?? [
     'entry_date' => date('Y-m-d'),
     'slot_label' => '1. Pause',
@@ -1053,9 +1369,19 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
       gap: 10px;
       align-items: center;
     }
+    .t-grade-row {
+      display: grid;
+      grid-template-columns: minmax(140px, 1fr) minmax(100px, .5fr) minmax(100px, .5fr) minmax(180px, 1.4fr);
+      gap: 8px;
+      align-items: end;
+      border-top: 1px solid rgba(95,65,112,.14);
+      padding-top: 10px;
+    }
     @media (max-width: 680px) {
       .t-attendance-row { grid-template-columns: 1fr 1fr; }
       .t-attendance-row > strong { grid-column: 1 / -1; }
+      .t-grade-row { grid-template-columns: 1fr 1fr; }
+      .t-grade-row > strong, .t-grade-row .t-grade-feedback { grid-column: 1 / -1; }
     }
   </style>
 </head>
@@ -1074,6 +1400,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
         <li><a href="index.php">Startseite</a></li>
         <li><a href="stavo_hub.php">Team &amp; Hilfe</a></li>
         <li><a href="display.php?audience=teachers">Lehrer-Monitor</a></li>
+        <?php if ($tUser !== null && $gradesManage): ?><li><a href="#gradebook">Leistungsbuch</a></li><?php endif; ?>
         <?php if ($tUser !== null && stavoHasPermission($db, $tUser, 'emergency.view')): ?><li><a href="emergency_display.php">Mitarbeiter-Lagebild</a></li><?php endif; ?>
         <?php if ($tUser !== null): ?><li><a href="profile.php?portal=teacher">Mein Profil &amp; Lehrerausweis</a></li><?php endif; ?>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
@@ -1219,8 +1546,13 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
             <div class="event-card">
               <strong>Klasse <?= th((string) $cl['class_name']) ?></strong>
               <div style="font-size:0.86rem; color:var(--stavo-muted);">
-                Lehrkraft 1: <?= th((string) ($cl['teacher_1'] !== '' ? $cl['teacher_1'] : '–')) ?>
-                · Lehrkraft 2: <?= th((string) ($cl['teacher_2'] !== '' ? $cl['teacher_2'] : '–')) ?>
+                <?php
+                $teacherNames = $allClassTeachers[(string) $cl['id']] ?? array_values(array_filter([
+                    (string) $cl['teacher_1'],
+                    (string) $cl['teacher_2'],
+                ], static fn(string $name): bool => $name !== ''));
+                ?>
+                Zuständige Lehrkräfte: <?= $teacherNames !== [] ? th(implode(' · ', $teacherNames)) : '–' ?>
               </div>
             </div>
           <?php endforeach; ?>
@@ -1407,6 +1739,117 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
       </section>
     <?php endif; ?>
 
+    <?php if ($gradesManage): ?>
+      <section id="gradebook" class="surface" style="margin-top:18px;">
+        <h2 style="margin:0 0 6px;font-size:1.2rem;color:var(--stavo-plum);">Leistungs- &amp; Notenbuch</h2>
+        <p style="margin:0 0 14px;color:var(--stavo-muted);font-size:.9rem;">Prüfungen werden für zugewiesene Klassen geführt. Noten und Feedback bleiben privat, bis du sie getrennt für Schüler:innen oder Eltern freigibst.</p>
+        <?php if ($gradeClasses === []): ?>
+          <p style="margin:0;color:var(--stavo-muted);">Deinem Konto ist keine Klasse im Stundenplan zugewiesen.</p>
+        <?php else: ?>
+          <form method="get" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:16px;">
+            <div class="t-field" style="min-width:min(100%,240px);margin:0;">
+              <label for="grade_class_filter">Klasse</label>
+              <select id="grade_class_filter" name="grade_class">
+                <?php foreach ($gradeClasses as $className): ?>
+                  <option value="<?= th($className) ?>" <?= $gradeClass === $className ? 'selected' : '' ?>><?= th($className) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <button class="btn" type="submit">Klasse laden</button>
+          </form>
+
+          <form method="post" class="event-card" style="margin-bottom:18px;">
+            <h3 style="margin:0 0 12px;font-size:1rem;">Prüfung oder Leistungsnachweis anlegen</h3>
+            <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
+            <input type="hidden" name="action" value="create_assessment">
+            <div class="grid-2">
+              <div class="t-field">
+                <label for="assessment_class">Klasse</label>
+                <select id="assessment_class" name="class_name" required>
+                  <?php foreach ($gradeClasses as $className): ?>
+                    <option value="<?= th($className) ?>" <?= $gradeClass === $className ? 'selected' : '' ?>><?= th($className) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="t-field">
+                <label for="assessment_subject">Fach</label>
+                <input id="assessment_subject" name="subject" maxlength="100" required>
+              </div>
+              <div class="t-field">
+                <label for="assessment_title">Titel</label>
+                <input id="assessment_title" name="title" maxlength="180" required>
+              </div>
+              <div class="t-field">
+                <label for="assessment_date">Datum</label>
+                <input id="assessment_date" name="assessment_date" type="date" value="<?= th(date('Y-m-d')) ?>" required>
+              </div>
+              <div class="t-field">
+                <label for="assessment_max_points">Maximalpunktzahl (optional)</label>
+                <input id="assessment_max_points" name="max_points" type="number" min="0.01" max="999999.99" step="0.01">
+              </div>
+            </div>
+            <button class="btn" style="background:var(--stavo-wine);color:#fff;" type="submit">Leistungsnachweis anlegen</button>
+          </form>
+
+          <?php if ($gradeAssessments === []): ?>
+            <p style="margin:0;color:var(--stavo-muted);">Für diese Klasse sind noch keine Leistungsnachweise angelegt.</p>
+          <?php else: ?>
+            <?php foreach ($gradeAssessments as $assessment): ?>
+              <article class="event-card" style="margin-bottom:14px;">
+                <div class="event-top">
+                  <strong><?= th((string) $assessment['subject']) ?> · <?= th((string) $assessment['title']) ?></strong>
+                  <small><?= th((string) $assessment['assessment_date']) ?><?= $assessment['max_points'] !== null ? ' · Max. ' . th((string) $assessment['max_points']) . ' Punkte' : '' ?></small>
+                </div>
+                <?php if ($assessment['max_points'] === null): ?>
+                  <p style="margin:0 0 10px;font-size:.84rem;color:var(--stavo-muted);">Für diese Prüfung ist keine Maximalpunktzahl hinterlegt; Punkteingabe ist daher deaktiviert.</p>
+                <?php endif; ?>
+                <form method="post" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
+                  <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
+                  <input type="hidden" name="action" value="update_assessment_visibility">
+                  <input type="hidden" name="assessment_id" value="<?= th((string) $assessment['id']) ?>">
+                  <label><input type="hidden" name="visible_to_students" value="0"><input type="checkbox" name="visible_to_students" value="1" <?= (int) $assessment['visible_to_students'] === 1 ? 'checked' : '' ?>> Für Schüler:innen freigeben</label>
+                  <label><input type="hidden" name="visible_to_parents" value="0"><input type="checkbox" name="visible_to_parents" value="1" <?= (int) $assessment['visible_to_parents'] === 1 ? 'checked' : '' ?>> Für Eltern freigeben</label>
+                  <button class="btn" type="submit">Freigabe speichern</button>
+                </form>
+                <?php if ($assessment['students'] === []): ?>
+                  <p style="margin:0;color:var(--stavo-muted);">Für diese Klasse sind keine aktiven Schülerprofile hinterlegt.</p>
+                <?php else: ?>
+                  <form method="post">
+                    <input type="hidden" name="csrf_token" value="<?= th(tCsrfToken()) ?>">
+                    <input type="hidden" name="action" value="save_assessment_grades">
+                    <input type="hidden" name="assessment_id" value="<?= th((string) $assessment['id']) ?>">
+                    <p style="font-size:.84rem;color:var(--stavo-muted);">Leere Zeilen bleiben unverändert. Zum Entfernen einer Note die Löschoption markieren und die anderen Felder der Zeile leer lassen.</p>
+                    <div style="display:grid;gap:10px;">
+                      <?php foreach ($assessment['students'] as $studentRow): ?>
+                        <?php $studentId = (string) $studentRow['student_id']; ?>
+                        <div class="t-grade-row">
+                          <strong><?= th((string) $studentRow['display_name']) ?></strong>
+                          <div class="t-field" style="margin:0;">
+                            <label for="grade_<?= th($studentId) ?>">Note</label>
+                            <input id="grade_<?= th($studentId) ?>" name="grades[<?= th($studentId) ?>][grade_value]" maxlength="24" value="<?= th((string) ($studentRow['grade_value'] ?? '')) ?>">
+                          </div>
+                          <div class="t-field" style="margin:0;">
+                            <label for="points_<?= th($studentId) ?>">Punkte</label>
+                            <input id="points_<?= th($studentId) ?>" name="grades[<?= th($studentId) ?>][points]" type="number" min="0" max="<?= $assessment['max_points'] !== null ? th((string) $assessment['max_points']) : '999999.99' ?>" step="0.01" value="<?= $studentRow['points'] !== null ? th((string) $studentRow['points']) : '' ?>" <?= $assessment['max_points'] === null ? 'disabled' : '' ?>>
+                          </div>
+                          <div class="t-field t-grade-feedback" style="margin:0;">
+                            <label for="feedback_<?= th($studentId) ?>">Feedback (optional)</label>
+                            <textarea id="feedback_<?= th($studentId) ?>" name="grades[<?= th($studentId) ?>][feedback]" maxlength="2000" rows="2"><?= th((string) ($studentRow['feedback'] ?? '')) ?></textarea>
+                            <label style="font-weight:400;margin-top:4px;"><input type="hidden" name="grades[<?= th($studentId) ?>][delete]" value="0"><input type="checkbox" name="grades[<?= th($studentId) ?>][delete]" value="1"> Noteneintrag löschen</label>
+                          </div>
+                        </div>
+                      <?php endforeach; ?>
+                    </div>
+                    <button class="btn" style="margin-top:12px;" type="submit">Noten speichern</button>
+                  </form>
+                <?php endif; ?>
+              </article>
+            <?php endforeach; ?>
+          <?php endif; ?>
+        <?php endif; ?>
+      </section>
+    <?php endif; ?>
+
     <?php if ($attendanceManage): ?>
       <section id="attendance" class="surface" style="margin-top:18px;">
         <h2 style="margin:0 0 6px; font-size:1.2rem; color:var(--stavo-plum);">Stundenweise Anwesenheit</h2>
@@ -1537,7 +1980,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
           <?php endforeach; ?>
         <?php endif; ?>
       </section>
-      <script>
+      <script nonce="<?= stavoCspNonce() ?>">
         (function () {
           const toggle = document.getElementById('paper_all_day');
           const start = document.getElementById('paper_period_start');

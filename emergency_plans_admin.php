@@ -310,7 +310,7 @@ $formPlan = $editingPlan ?: [];
                 </form>
               <?php endif; ?>
               <?php if ($planStatus !== 'archived'): ?>
-                <form method="post" onsubmit="return confirm('Plan archivieren?');">
+                <form method="post" data-confirm="Plan archivieren?">
                   <input type="hidden" name="csrf_token" value="<?= emergencyPlanEscape(emergencyPlanCsrfToken()) ?>">
                   <input type="hidden" name="action" value="archive_plan">
                   <input type="hidden" name="plan_id" value="<?= emergencyPlanEscape((string) $plan['id']) ?>">
@@ -324,5 +324,6 @@ $formPlan = $editingPlan ?: [];
     <?php endif; ?>
   </section>
 </main>
+<script src="assets/security-ui.js" defer></script>
 </body>
 </html>

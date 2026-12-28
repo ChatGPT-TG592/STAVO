@@ -8,6 +8,9 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
 if (!ensureStavoConfiguredOrRenderSetup()) {
+    if (http_response_code() === 423) {
+        exit;
+    }
     echo json_encode(['ok' => false, 'setup_required' => true, 'app_version' => STAVO_APP_VERSION]);
     exit;
 }
@@ -32,10 +35,18 @@ try {
         'display_config' => is_array($displayConfig) ? $displayConfig : [],
     ], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
-    http_response_code(500);
+    $incidentId = bin2hex(random_bytes(6));
+    $diagnostic = preg_replace('/[\r\n]+/', ' ', $e->getMessage()) ?? '';
+    error_log('STAVO api_sync failure ' . $incidentId . ' [' . get_class($e) . ']: ' . substr($diagnostic, 0, 1000));
+    $databaseFailure = $e instanceof PDOException;
+    http_response_code($databaseFailure ? 503 : 500);
+    if ($databaseFailure) {
+        header('Retry-After: 5');
+    }
     echo json_encode([
         'ok' => false,
+        'status' => $databaseFailure ? 'unavailable' : 'error',
         'app_version' => STAVO_APP_VERSION,
-        'error' => $e->getMessage(),
+        'error' => 'Interner Fehler. Anfrage-ID: ' . $incidentId,
     ], JSON_UNESCAPED_UNICODE);
 }

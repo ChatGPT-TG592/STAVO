@@ -37,6 +37,13 @@ expectAuthSecurity(
     && stavoMfaEnabledForAccount('student', 'encrypted-secret'),
     'MFA muss optional sein und nur für Konten mit eingerichtetem Geheimnis abgefragt werden.'
 );
+expectAuthSecurity(
+    stavoFormatLoginRateLimitWait(1) === '1 Minute'
+    && stavoFormatLoginRateLimitWait(60) === '1 Minute'
+    && stavoFormatLoginRateLimitWait(3600) === '60 Minuten'
+    && stavoFormatLoginRateLimitWait(0) === 'jetzt',
+    'Die Sperrmeldung muss die tatsächliche verbleibende Wartezeit korrekt formatieren.'
+);
 
 $_SESSION = ['stavo_mfa_pending_secret' => 'EXPOSED_SETUP_SECRET'];
 expectAuthSecurity(

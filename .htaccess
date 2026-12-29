@@ -6,5 +6,11 @@ Options -Indexes
     </RequireAll>
 </IfModule>
 
+<FilesMatch "^(?:\.env(?:\..*)?|.*\.tmp(?:\..*)?)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+</FilesMatch>
+
 RewriteEngine On
 RewriteRule ^(?:tests|scripts|docs|\.github|\.git)(?:/|$) - [F,L,NC]

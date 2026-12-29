@@ -102,6 +102,8 @@ if ($status === 'profile_saved') {
     $notices[] = 'Die Ausstellung wurde widerrufen.';
 } elseif ($status === 'password_changed') {
     $notices[] = 'Das Passwort wurde geändert. Bitte melde dich erneut an.';
+} elseif ($status === 'mfa_reset') {
+    $notices[] = 'MFA wurde zurückgesetzt. Du kannst sie bei Bedarf erneut einrichten.';
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -123,6 +125,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             stavoBeginMfaChallenge($currentUser, $context, true);
             header('Location: mfa.php', true, 303);
             exit;
+        }
+    } elseif ($action === 'reset_own_mfa') {
+        $password = (string) ($_POST['current_password'] ?? '');
+        if (!$mfaEnabled) {
+            $errors[] = 'Für dieses Konto ist keine MFA eingerichtet.';
+        } elseif (!verifyDbCredentials($currentUser, $password)) {
+            $errors[] = 'Das Passwort ist ungültig; MFA wurde nicht zurückgesetzt.';
+        } else {
+            $resetMfa = $db->prepare(
+                "UPDATE `stavo_users`
+                 SET `mfa_secret_enc` = NULL, `mfa_recovery_hashes` = NULL, `mfa_last_counter` = 0
+                 WHERE LOWER(`username`) = :username AND `active` = 1 AND `mfa_secret_enc` IS NOT NULL"
+            );
+            $resetMfa->execute([':username' => $currentUser]);
+            if ($resetMfa->rowCount() !== 1) {
+                $errors[] = 'MFA wurde zwischenzeitlich geändert. Bitte lade die Seite neu.';
+            } else {
+                stavoWriteAuditLog($db, $currentUser, 'user.mfa_reset_self', 'user', $currentUser, 'MFA und Wiederherstellungscodes selbst zurückgesetzt');
+                header('Location: profile.php?portal=' . rawurlencode($portal) . '&status=mfa_reset', true, 303);
+                exit;
+            }
         }
     } elseif ($action === 'change_own_password') {
             $oldPassword = (string) ($_POST['old_password'] ?? '');
@@ -688,18 +711,28 @@ if ($manageProfiles) {
           </div>
           <button class="btn" type="submit">Passwort ändern und Sitzungen beenden</button>
         </form>
-        <form class="profile-form" method="post" style="margin-top:12px;">
-          <input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>">
-          <input type="hidden" name="action" value="enable_mfa">
-          <input type="hidden" name="portal" value="<?= profileEscape($portal) ?>">
-          <h2 style="margin:0 0 8px;font-size:1.05rem;color:var(--stavo-plum);">Mehr-Faktor-Authentifizierung (optional)</h2>
-          <?php if ($mfaEnabled): ?>
-            <p>MFA ist für dein Konto aktiviert und wird bei der Anmeldung abgefragt.</p>
-          <?php else: ?>
+        <h2 style="margin:12px 0 8px;font-size:1.05rem;color:var(--stavo-plum);">Mehr-Faktor-Authentifizierung (optional)</h2>
+        <?php if ($mfaEnabled): ?>
+          <p>MFA ist für dein Konto aktiviert und wird bei der Anmeldung abgefragt.</p>
+          <form class="profile-form" method="post" style="margin-top:12px;">
+            <input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>">
+            <input type="hidden" name="action" value="reset_own_mfa">
+            <input type="hidden" name="portal" value="<?= profileEscape($portal) ?>">
+            <div class="profile-field">
+              <label for="mfa_reset_password">Passwort zur Bestätigung</label>
+              <input id="mfa_reset_password" name="current_password" type="password" required autocomplete="current-password">
+            </div>
+            <button class="btn btn-danger" type="submit">Meine MFA zurücksetzen</button>
+          </form>
+        <?php else: ?>
+          <form class="profile-form" method="post" style="margin-top:12px;">
+            <input type="hidden" name="csrf_token" value="<?= profileEscape(profileCsrfToken()) ?>">
+            <input type="hidden" name="action" value="enable_mfa">
+            <input type="hidden" name="portal" value="<?= profileEscape($portal) ?>">
             <p>Du kannst MFA freiwillig einrichten. Ohne Einrichtung meldest du dich weiterhin mit deinem Passwort an.</p>
             <button class="btn" type="submit">MFA freiwillig einrichten</button>
-          <?php endif; ?>
-        </form>
+          </form>
+        <?php endif; ?>
       </div>
     </div>
   </section>

@@ -81,7 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sp_lo
         $p = (string) ($_POST['password'] ?? '');
         if (!verifyDbCredentials($u, $p)) {
             $errors[] = stavoConsumeRateLimitNotice()
-                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und versuche es erneut.'
+                ? stavoLoginRateLimitMessage($db, $u)
                 : 'Benutzername oder Passwort ungültig.';
         } else {
             $rStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
@@ -468,7 +468,7 @@ if ($spUser !== null) {
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
         <li><a href="handbook.php">Handbuch</a></li>
-        <li><a href="stavo_hub.php">Hilfe &amp; Hub</a></li>
+        <li><a href="stavo_hub.php">Kommunikation &amp; Hilfe</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
         <?php if ($spUser !== null): ?><li><a href="profile.php?portal=student_parent">Mein Profil &amp; Dokumente</a></li><?php endif; ?>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>

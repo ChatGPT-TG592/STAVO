@@ -18,6 +18,7 @@ $requiredTables = [
     'stavo_events',
     'stavo_blocks',
     'stavo_data_change_state',
+    'stavo_hub_files',
 ];
 $tableStmt = $db->prepare(
     "SELECT COUNT(*) FROM information_schema.tables
@@ -30,6 +31,18 @@ foreach ($requiredTables as $tableName) {
         'Ersteinrichtung hat Tabelle nicht angelegt: ' . $tableName
     );
 }
+
+$audienceColumnStmt = $db->prepare(
+    "SELECT COUNT(*) FROM information_schema.columns
+     WHERE table_schema = DATABASE()
+       AND table_name = 'stavo_hub_files'
+       AND column_name = 'audience'"
+);
+$audienceColumnStmt->execute();
+expectDatabaseBootstrap(
+    (int) $audienceColumnStmt->fetchColumn() === 1,
+    'Die Dateizielgruppe wurde durch die Datenbankmigration nicht angelegt.'
+);
 
 expectDatabaseBootstrap(
     date_default_timezone_get() === 'Europe/Berlin',
@@ -185,5 +198,19 @@ expectDatabaseBootstrap(
 );
 $deleteEvent = $db->prepare("DELETE FROM `stavo_events` WHERE `id` = :id");
 $deleteEvent->execute([':id' => $testEventId]);
+
+$initialFingerprint = stavoGetDataFingerprint($db);
+$testFileId = bin2hex(random_bytes(16));
+$insertFile = $db->prepare(
+    "INSERT INTO `stavo_hub_files`
+     (`id`, `uploader_user`, `original_name`, `mime_type`, `audience`, `file_size`, `content`)
+     VALUES (:id, 'bootstrap-test', 'bootstrap.txt', 'text/plain', 'staff', 1, 'x')"
+);
+$insertFile->execute([':id' => $testFileId]);
+expectDatabaseBootstrap(
+    stavoGetDataFingerprint($db) !== $initialFingerprint,
+    'Eine Dateiänderung hat den Sync-Fingerprint nicht aktualisiert.'
+);
+$db->prepare("DELETE FROM `stavo_hub_files` WHERE `id` = :id")->execute([':id' => $testFileId]);
 
 echo "Database bootstrap checks passed.\n";

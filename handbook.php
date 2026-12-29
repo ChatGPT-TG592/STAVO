@@ -76,7 +76,7 @@ foreach ($authKeys as $key) {
     <p>Ein Konto ist einer Rolle und möglicherweise mehreren schulischen Gruppen zugeordnet. Gruppen können zum Beispiel Klassen- oder Arbeitsgruppen oder eigene Personalrollen sein. Berechtigungen werden durch die Administration vergeben; Gruppenmitgliedschaft allein ist keine Erlaubnis, Daten beliebiger anderer Personen einzusehen.</p>
     <ul>
       <li>Schüler:innen und Eltern nutzen den Schüler- &amp; Elternbereich; Elternzugriffe hängen von der eingerichteten Zuordnung und Freigabe ab.</li>
-      <li>Lehrkräfte und berechtigte Teammitglieder nutzen je nach Aufgabe das Lehrer-Portal, Team &amp; Hilfe oder freigegebene Verwaltungsbereiche.</li>
+      <li>Lehrkräfte und berechtigte Teammitglieder nutzen je nach Aufgabe das Lehrer-Portal, Kommunikation &amp; Hilfe oder freigegebene Verwaltungsbereiche.</li>
       <li>Die Administration verwaltet Konten, Gruppen, Module und Inhalte. Rechte sollten nach dem Prinzip der notwendigen Mindestberechtigung vergeben werden.</li>
       <li>Wenn du eine benötigte Funktion nicht siehst, bitte die schulische STAVO-Administration um Prüfung. Verwende nicht das Konto einer anderen Person.</li>
     </ul>
@@ -89,7 +89,7 @@ foreach ($authKeys as $key) {
       <article><h3>Stunden- und Vertretungsplan</h3><p>Der Planbereich zeigt veröffentlichte Wochenpläne und datumsbezogene Vertretungen, sofern die Schule diese pflegt.</p><a href="plan.php">Planbereich öffnen</a></article>
       <article><h3>Schüler:innen &amp; Eltern</h3><p>Je nach Freigabe: Profil, Klassenbuchinformationen, Hausaufgaben, Anwesenheit, Entschuldigungen und verknüpfte Schülerprofile.</p><a href="student_parent.php">Bereich öffnen</a></article>
       <article><h3>Lehrer-Portal</h3><p>Berechtigte Lehrkräfte können unter anderem Hausaufgaben, Klassenbuch, Anwesenheit, Entschuldigungen und Leistungsnachweise für zugewiesene Klassen verwalten.</p><a href="teachers.php">Bereich öffnen</a></article>
-      <article><h3>Team &amp; Hilfe</h3><p>Je nach Berechtigung: Ressourcen, vertrauliche Gesprächsanfragen, Aufgaben, Mitteilungen, Räume und Gruppenarbeitsbereiche.</p><a href="stavo_hub.php">Bereich öffnen</a></article>
+      <article><h3>Kommunikation &amp; Hilfe</h3><p>Je nach Berechtigung: interne Nachrichten, sichere Dateien, Ressourcen, vertrauliche Gesprächsanfragen, Aufgaben, Räume und Gruppenarbeitsbereiche.</p><a href="stavo_hub.php">Bereich öffnen</a></article>
       <article><h3>Team-Studio</h3><p>Verwaltung für berechtigte Personen: Inhalte, Kalender, Konten, Klassen, Design, Module, Systemeinstellungen und weitere Schulfunktionen.</p><a href="admin.php">Anmelden / öffnen</a></article>
       <article><h3>Monitor-Board</h3><p>Für öffentliche Folien ist kein Login nötig. Interne bzw. Lehrkräfte-Folien sind zugriffsbeschränkt; Monitore im Lehrerzimmer benötigen den von der Schule eingerichteten Zugang.</p><a href="display.php">Monitor-Board öffnen</a></article>
       <article><h3>Profile und Dokumente</h3><p>Das Profil zeigt die für dein Konto freigegebenen Kontaktdaten und Dokumente. Ausweise und Bescheinigungen sind nur für berechtigte Personen zugänglich.</p><a href="profile.php">Profil öffnen</a></article>
@@ -146,7 +146,7 @@ foreach ($authKeys as $key) {
       <dt>Mein Zugang funktioniert, aber ein Bereich fehlt.</dt>
       <dd>Prüfe, ob du das passende Konto verwendest. Bitte die Administration, Modulstatus und individuelle Gruppen-/Rechtezuweisung zu prüfen.</dd>
       <dt>Ich kann mich nicht anmelden oder habe MFA verloren.</dt>
-      <dd>Wiederhole Passwörter oder Einmalcodes nicht endlos. Nutze einen noch vorhandenen Wiederherstellungscode. Wenn alle Faktoren verloren sind, wende dich an die Administration; STAVO hat keinen selbstbedienten MFA-Reset.</dd>
+      <dd>Wiederhole Passwörter oder Einmalcodes nicht endlos. Nutze einen noch vorhandenen Wiederherstellungscode. Wenn du noch angemeldet bist, kannst du MFA im Profil nach Passwortbestätigung zurücksetzen. Andernfalls kann ein aktiver Admin MFA für dein Konto nach eigener Passwortbestätigung zurücksetzen. Ist kein anderer Admin verfügbar, wende dich an den Betreiber über den festgelegten Identitätsprüfungsweg.</dd>
       <dt>Meine Änderung oder Abgabe scheint nicht gespeichert.</dt>
       <dd>Prüfe die Bestätigung in STAVO und lade nicht mehrfach ab, wenn du unsicher bist. Notiere Zeitpunkt und betroffene Funktion und frage die zuständige Person, ob der Eintrag angekommen ist.</dd>
       <dt>Die Seite ist langsam oder nicht erreichbar.</dt>
@@ -164,7 +164,7 @@ foreach ($authKeys as $key) {
     <h2>9. Hinweise für Administration</h2>
     <h3 id="setup-checklist">Einrichtungs-Tutorial: von der Installation bis zum Schulbetrieb</h3>
     <ol>
-      <li><strong>Server sicher starten.</strong> Für Docker Compose im Repository <code>sh scripts/start-stavo.sh</code> ausführen. Beim ersten Start werden Datenbank, Datenbanknutzer und zufällige Zugangsschlüssel angelegt. Die geschützte <code>.env</code>-Datei sichern und niemals veröffentlichen. Bei manueller Bereitstellung Datenbank und dedizierten Nutzer vorbereiten; STAVO erzeugt den MFA-Schlüssel bei der ersten MFA-Einrichtung automatisch und speichert ihn geschützt unter <code>data/app-key.php</code>.</li>
+      <li><strong>Server sicher starten.</strong> Für Docker Compose im Repository <code>sh scripts/start-stavo.sh</code> ausführen. Beim ersten Start werden Datenbank, Datenbanknutzer und zufällige Zugangsschlüssel angelegt. Die geschützte <code>.env</code>-Datei sichern und niemals veröffentlichen. Apache sperrt sensible Dateien über <code>.htaccess</code>; Nginx/YunoHost ignoriert diese Dateien und muss die Regeln aus <code>docs/nginx-sensitive-paths.conf</code> serverseitig einbinden. Bei manueller Bereitstellung Datenbank und dedizierten Nutzer vorbereiten; STAVO erzeugt den MFA-Schlüssel bei der ersten MFA-Einrichtung automatisch und speichert ihn geschützt unter <code>data/app-key.php</code>.</li>
       <li><strong>Ersteinrichtung abschließen.</strong> Land, Region und IANA-Zeitzone sorgfältig auswählen und das erste Admin-Konto anlegen. Das Admin-Passwort darf nicht mit einem Datenbank- oder Serverpasswort identisch sein.</li>
       <li><strong>Optional MFA aktivieren.</strong> Wenn du MFA verwenden möchtest, richte sie im Profil ein und bewahre die Wiederherstellungscodes getrennt und geschützt auf. STAVO lässt sich auch ohne MFA starten. Danach am roten Startknopf STAVO starten. Ohne aktiven Admin-Zugang kann die Anwendung nicht wieder eingeschaltet werden.</li>
       <li><strong>Schulprofil und Betriebshinweise pflegen.</strong> Im Team-Studio unter „Design &amp; Texte“ Schulname, Kontaktstellen, Logos und standortbezogene Hinweise ergänzen. Datenschutz, Impressum und Einsatzfreigaben müssen von der Schule geprüft werden.</li>

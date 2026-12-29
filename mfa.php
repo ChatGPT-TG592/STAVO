@@ -76,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!stavoMfaVerifyCsrf()) {
         $errors[] = 'Sicherheitstoken ungültig. Bitte Seite neu laden.';
     } elseif (stavoLoginIsRateLimited($db, $username)) {
-        $errors[] = 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und starte die Anmeldung erneut.';
+        $errors[] = stavoLoginRateLimitMessage($db, $username);
     } elseif (!$mfaConfigured) {
         $errors[] = 'MFA ist ohne den STAVO_APP_KEY nicht verfügbar.';
     } elseif (($_POST['action'] ?? '') === 'finish_enrollment' && $enrolled) {
@@ -96,7 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!is_string($secret) || $counter === null) {
             stavoRecordFailedLogin($db, $username);
             $errors[] = stavoLoginIsRateLimited($db, $username)
-                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und starte die Anmeldung erneut.'
+                ? stavoLoginRateLimitMessage($db, $username)
                 : 'Der Einmalcode ist ungültig. Prüfe die Uhrzeit des Geräts und versuche es erneut.';
         } else {
             $recovery = stavoGenerateRecoveryCodes();
@@ -167,7 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             stavoRecordFailedLogin($db, $username);
             $errors[] = stavoLoginIsRateLimited($db, $username)
-                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und starte die Anmeldung erneut.'
+                ? stavoLoginRateLimitMessage($db, $username)
                 : 'Der Einmal- oder Wiederherstellungscode ist ungültig oder wurde bereits verwendet.';
         }
     } else {

@@ -12,7 +12,7 @@ if (!ensureStavoConfiguredOrRenderSetup()) {
 $contexts = [
     'stavo_db_user' => ['portal' => 'admin.php', 'label' => 'Team-Studio'],
     'stavo_teacher_user' => ['portal' => 'teachers.php', 'label' => 'Lehrer-Portal'],
-    'stavo_hub_user' => ['portal' => 'stavo_hub.php', 'label' => 'Team & Hilfe'],
+    'stavo_hub_user' => ['portal' => 'stavo_hub.php', 'label' => 'Kommunikation & Hilfe'],
     'stavo_sp_user' => ['portal' => 'student_parent.php', 'label' => 'Schüler- & Elternbereich'],
 ];
 $username = null;
@@ -65,7 +65,7 @@ $steps = [
         'title' => 'Orientierung: Startseite und Navigation',
         'intro' => 'Auf der Startseite findest du schulweite Informationen, Termine und – wenn von der Schule aktiviert – weitere öffentliche Bereiche.',
         'items' => [
-            'Nutze die Navigation, um zwischen Startseite, Plan, Team & Hilfe und deinem freigegebenen Portal zu wechseln.',
+            'Nutze die Navigation, um zwischen Startseite, Plan, Kommunikation & Hilfe und deinem freigegebenen Portal zu wechseln.',
             'Welche Bereiche sichtbar und nutzbar sind, hängt von der Konfiguration deiner Schule ab.',
             'Die STAVO-Kopfzeile führt zur Startseite; das Handbuch bleibt jederzeit erreichbar.',
         ],

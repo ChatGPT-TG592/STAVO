@@ -3404,6 +3404,16 @@ function ensureStavoSchema(): void
     stavoApplySchoolTimezone($db);
 }
 
+function stavoIsSetupEntryPoint(string $scriptName): bool
+{
+    return in_array(basename($scriptName), ['index.php', 'admin.php'], true);
+}
+
+function stavoRedirectToSetupEntryPoint(): void
+{
+    header('Location: index.php', true, 303);
+}
+
 function ensureStavoConfiguredOrRenderSetup(): bool
 {
     stavoSendSecurityHeaders();
@@ -3419,6 +3429,10 @@ function ensureStavoConfiguredOrRenderSetup(): bool
 
     $setupAction = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
         && ($_POST['setup_action'] ?? '') === 'init_stavo';
+    if ($setupAction && !stavoIsSetupEntryPoint((string) ($_SERVER['SCRIPT_NAME'] ?? ''))) {
+        stavoRedirectToSetupEntryPoint();
+        return false;
+    }
     $bootstrapDb = null;
     if ($setupAction) {
         stavoStartSession();
@@ -3615,8 +3629,13 @@ function ensureStavoConfiguredOrRenderSetup(): bool
             );
             return false;
         }
-        if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) === 'api_sync.php') {
+        $scriptName = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
+        if (basename($scriptName) === 'api_sync.php') {
             http_response_code(503);
+            return false;
+        }
+        if (!stavoIsSetupEntryPoint($scriptName)) {
+            stavoRedirectToSetupEntryPoint();
             return false;
         }
         renderStavoSetupPage([], '127.0.0.1', 'stavo', 'stavo', 'admin');
@@ -3629,8 +3648,13 @@ function ensureStavoConfiguredOrRenderSetup(): bool
         $userCount = (int) $db->query("SELECT COUNT(*) FROM `stavo_users`")->fetchColumn();
         if ($userCount === 0) {
             stavoStartSession();
-            if (basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) === 'api_sync.php') {
+            $scriptName = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
+            if (basename($scriptName) === 'api_sync.php') {
                 http_response_code(503);
+                return false;
+            }
+            if (!stavoIsSetupEntryPoint($scriptName)) {
+                stavoRedirectToSetupEntryPoint();
                 return false;
             }
             $regionStmt = $db->prepare("SELECT `meta_value` FROM `stavo_meta` WHERE `meta_key` = 'settings' LIMIT 1");
@@ -3770,6 +3794,9 @@ function renderStavoSetupPage(
 ): void {
     stavoStartSession();
     http_response_code(200);
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('Expires: 0');
     $esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     if (!array_key_exists($schoolCountry, stavoCountryOptions())) {
         $schoolCountry = 'DE';

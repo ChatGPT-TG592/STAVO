@@ -466,25 +466,48 @@ function stavoAuthAttemptScopes(PDO $db, string $username): array
 function stavoLoginIsRateLimited(PDO $db, string $username): bool
 {
     $db->exec("DELETE FROM `stavo_auth_attempts` WHERE `updated_at` < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 2 DAY)");
-    $scopes = stavoAuthAttemptScopes($db, $username);
-    $accountStmt = $db->prepare(
-        "SELECT `blocked_until` FROM `stavo_auth_attempts`
-         WHERE `scope_hash` = :scope AND `blocked_until` > CURRENT_TIMESTAMP LIMIT 1"
-    );
-    $accountStmt->execute([':scope' => $scopes[0]]);
-    $blocked = (bool) $accountStmt->fetchColumn();
-    if (!$blocked) {
-        $ipStmt = $db->prepare(
-            "SELECT `blocked_until` FROM `stavo_auth_attempts`
-             WHERE `scope_hash` = :scope AND `blocked_until` > CURRENT_TIMESTAMP LIMIT 1"
-        );
-        $ipStmt->execute([':scope' => $scopes[1]]);
-        $blocked = (bool) $ipStmt->fetchColumn();
-    }
+    $blocked = stavoLoginRateLimitRemainingSeconds($db, $username) > 0;
     if ($blocked) {
         $_SESSION['stavo_login_rate_limited'] = true;
     }
     return $blocked;
+}
+
+function stavoLoginRateLimitRemainingSeconds(PDO $db, string $username): int
+{
+    $scopes = stavoAuthAttemptScopes($db, $username);
+    $stmt = $db->prepare(
+        "SELECT COALESCE(MAX(TIMESTAMPDIFF(SECOND, CURRENT_TIMESTAMP, `blocked_until`)), 0)
+         FROM `stavo_auth_attempts`
+         WHERE `scope_hash` IN (:account_scope, :address_scope)
+           AND `blocked_until` > CURRENT_TIMESTAMP"
+    );
+    $stmt->execute([
+        ':account_scope' => $scopes[0],
+        ':address_scope' => $scopes[1],
+    ]);
+    return max(0, (int) $stmt->fetchColumn());
+}
+
+function stavoFormatLoginRateLimitWait(int $remainingSeconds): string
+{
+    if ($remainingSeconds <= 0) {
+        return 'jetzt';
+    }
+
+    $minutes = max(1, (int) ceil($remainingSeconds / 60));
+    return $minutes . ' ' . ($minutes === 1 ? 'Minute' : 'Minuten');
+}
+
+function stavoLoginRateLimitMessage(PDO $db, string $username): string
+{
+    $remainingSeconds = stavoLoginRateLimitRemainingSeconds($db, $username);
+    if ($remainingSeconds === 0) {
+        return 'Zu viele Anmeldeversuche. Bitte versuche es erneut.';
+    }
+    return 'Zu viele Anmeldeversuche. Bitte warte '
+        . stavoFormatLoginRateLimitWait($remainingSeconds)
+        . ' und versuche es erneut.';
 }
 
 function stavoRecordFailedLogin(PDO $db, string $username, bool $includeAccount = true): void

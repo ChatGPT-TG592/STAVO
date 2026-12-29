@@ -119,7 +119,7 @@ if (!empty($a11y['reduced_motion'])) {
     <nav aria-label="Navigation">
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
-        <li><a href="stavo_hub.php">Team &amp; Hilfe</a></li>
+        <li><a href="stavo_hub.php?sec=messages">Nachrichten &amp; Hilfe</a></li>
         <li><a href="student_parent.php">Schüler &amp; Eltern</a></li>
         <li><a href="teachers.php">Lehrer-Portal</a></li>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>

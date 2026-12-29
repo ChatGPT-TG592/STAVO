@@ -121,7 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
         $p = (string) ($_POST['password'] ?? '');
         if (!verifyDbCredentials($u, $p)) {
             $errors[] = stavoConsumeRateLimitNotice()
-                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und versuche es erneut.'
+                ? stavoLoginRateLimitMessage($db, $u)
                 : 'Benutzername oder Passwort ungültig (oder Account inaktiv).';
         } else {
             if (stavoUserRequiresMfa($db, $u)) {
@@ -1214,6 +1214,44 @@ if ($currentUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         }
                     }
                 }
+            } elseif ($action === 'reset_user_mfa') {
+                if (!$isAdministrator) {
+                    $errors[] = 'Nur ein aktiver Admin darf MFA für andere Konten zurücksetzen.';
+                } else {
+                    $uid = (int) ($_POST['user_id'] ?? 0);
+                    $adminPassword = (string) ($_POST['admin_password'] ?? '');
+                    $targetStmt = $db->prepare(
+                        "SELECT `username`, `mfa_secret_enc` FROM `stavo_users` WHERE `id` = :id LIMIT 1"
+                    );
+                    $targetStmt->execute([':id' => $uid]);
+                    $target = $targetStmt->fetch();
+                    if ($uid === $currentUserId) {
+                        $errors[] = 'Deine eigene MFA verwaltest du im Profil.';
+                    } elseif (!verifyDbCredentials((string) $currentUser, $adminPassword)) {
+                        $errors[] = 'Das Admin-Passwort ist ungültig; MFA wurde nicht zurückgesetzt.';
+                    } elseif (
+                        !is_array($target)
+                        || !is_string($target['mfa_secret_enc'] ?? null)
+                        || $target['mfa_secret_enc'] === ''
+                    ) {
+                        $errors[] = 'Für dieses Konto ist keine MFA eingerichtet.';
+                    } else {
+                        $targetUsername = (string) $target['username'];
+                        $resetMfa = $db->prepare(
+                            "UPDATE `stavo_users`
+                             SET `mfa_secret_enc` = NULL, `mfa_recovery_hashes` = NULL, `mfa_last_counter` = 0
+                             WHERE `id` = :id AND `mfa_secret_enc` IS NOT NULL"
+                        );
+                        $resetMfa->execute([':id' => $uid]);
+                        if ($resetMfa->rowCount() !== 1) {
+                            $errors[] = 'MFA wurde zwischenzeitlich geändert. Bitte Seite neu laden.';
+                        } else {
+                            stavoInvalidateUserSessions($db, $targetUsername);
+                            stavoWriteAuditLog($db, $currentUser, 'user.mfa_reset', 'user', $targetUsername, 'MFA und Wiederherstellungscodes zurückgesetzt');
+                            $notices[] = 'MFA zurückgesetzt. Alle Sitzungen des Kontos wurden beendet; es kann sich erneut mit Passwort anmelden.';
+                        }
+                    }
+                }
             } elseif ($action === 'change_own_password') {
                 $oldPassword = (string) ($_POST['old_password'] ?? '');
                 $newPassword = (string) ($_POST['new_password'] ?? '');
@@ -1502,7 +1540,11 @@ $slides = $canManageSystem
     ? $db->query("SELECT * FROM `stavo_slides` ORDER BY `sort_order` ASC, `id` ASC")->fetchAll()
     : [];
 $users = $canManageTeam
-    ? $db->query("SELECT `id`, `username`, `role`, `active`, `created_at` FROM `stavo_users` ORDER BY `id` ASC")->fetchAll()
+    ? $db->query(
+        "SELECT `id`, `username`, `role`, `active`, `created_at`,
+                CASE WHEN `mfa_secret_enc` IS NOT NULL AND `mfa_secret_enc` <> '' THEN 1 ELSE 0 END AS `mfa_enabled`
+         FROM `stavo_users` ORDER BY `username` ASC"
+    )->fetchAll()
     : [];
 $openTasksCount = $canViewDashboard
     ? (int) $db->query("SELECT COUNT(*) FROM `stavo_tasks` WHERE `status` != 'done'")->fetchColumn()
@@ -1649,6 +1691,15 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       white-space: nowrap;
       clip-path: inset(50%);
     }
+    .studio-current-context {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: -4px 0 16px;
+      color: var(--stavo-muted);
+      font-size: 0.9rem;
+    }
+    .studio-current-context strong { color: var(--stavo-plum); }
     .studio-menu-home,
     .studio-menu-trigger {
       display: inline-flex;
@@ -1773,6 +1824,51 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     .cal-chip { display: block; background: var(--stavo-wine); color: #fff; border-radius: 6px; padding: 2px 6px; margin-top: 3px; font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .btn-danger { background: #fff1f2; color: #9f1239; border-color: #fecdd3; }
     .user-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--stavo-line); border-radius: 12px; background: #fff; margin-bottom: 10px; min-width: 0; overflow-wrap: anywhere; }
+    .student-directory-filter,
+    .account-directory-filter { margin: 0 0 14px; }
+    .student-class-group,
+    .account-card {
+      min-width: 0;
+      margin: 0 0 10px;
+      padding: 0 12px;
+      border: 1px solid var(--stavo-line);
+      border-radius: 12px;
+      background: #fff;
+    }
+    .student-class-group > summary,
+    .account-card > summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 48px;
+      padding: 9px 0;
+      color: var(--stavo-plum);
+      font-weight: 700;
+      cursor: pointer;
+      list-style: none;
+    }
+    .student-class-group > summary::-webkit-details-marker,
+    .account-card > summary::-webkit-details-marker { display: none; }
+    .student-class-group > summary::after,
+    .account-card > summary::after { content: "＋"; flex: 0 0 auto; color: var(--stavo-wine); }
+    .student-class-group[open] > summary::after,
+    .account-card[open] > summary::after { content: "−"; }
+    .student-class-list,
+    .account-card-actions { display: grid; gap: 8px; padding: 0 0 12px; }
+    .student-class-list .user-row { margin: 0; }
+    .student-class-group[hidden],
+    .student-directory-row[hidden],
+    .account-card[hidden] { display: none; }
+    .account-card-actions form { margin: 0; }
+    .account-security-details {
+      padding: 8px 10px;
+      border: 1px solid var(--stavo-line);
+      border-radius: 10px;
+      background: #fbf9ff;
+    }
+    .account-security-details > summary { color: var(--stavo-plum); font-weight: 650; cursor: pointer; }
+    .account-security-details form { margin-top: 12px; }
     .picker-box {
       border: 1px solid var(--stavo-line);
       border-radius: 12px;
@@ -1825,7 +1921,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       <details class="studio-portals">
         <summary class="btn btn-outline-light btn-sm">Weitere Portale</summary>
         <div class="studio-portals-menu">
-          <a href="stavo_hub.php">Team &amp; Hilfe</a>
+          <a href="stavo_hub.php?sec=messages">Nachrichten &amp; Hilfe</a>
           <a href="portal_insights.php">Kennzahlen &amp; A11y</a>
           <a href="teachers.php">Lehrer-Portal</a>
           <a href="student_parent.php">Schüler &amp; Eltern</a>
@@ -1891,6 +1987,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           ['title' => 'Schulbetrieb', 'tabs' => ['teachers', 'students', 'classbook'], 'links' => []],
           ['title' => 'Sicherheit', 'tabs' => [], 'links' => []],
           ['title' => 'Verwaltung', 'tabs' => ['settings', 'team', 'system'], 'links' => []],
+          ['title' => 'Kommunikation', 'tabs' => [], 'links' => []],
       ];
       if ($canManageTimetable) {
           $studioNavGroups[1]['links'][] = ['label' => 'Stundenplan verwalten', 'href' => 'plan_admin.php'];
@@ -1905,6 +2002,15 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       if ($canViewEmergency) {
           $studioNavGroups[2]['links'][] = ['label' => 'Mitarbeiter-Lagebild', 'href' => 'emergency_display.php'];
       }
+      if ($currentUser !== null && (
+          stavoHasPermission($db, $currentUser, 'hub.messages.view')
+          || stavoHasPermission($db, $currentUser, 'hub.messages.send')
+      )) {
+          $studioNavGroups[4]['links'][] = ['label' => 'Nachrichten', 'href' => 'stavo_hub.php?sec=messages'];
+      }
+      if ($currentUser !== null && stavoHasPermission($db, $currentUser, 'hub.resources.view')) {
+          $studioNavGroups[4]['links'][] = ['label' => 'Dateien & Materialien', 'href' => 'stavo_hub.php?sec=files'];
+      }
       foreach ($studioNavGroups as $group):
           $visibleTabs = array_values(array_filter(
               $group['tabs'],
@@ -1917,7 +2023,7 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           }
           $groupIsActive = in_array($activeTab, $visibleTabs, true);
       ?>
-        <details class="studio-menu-group">
+        <details class="studio-menu-group" <?= $groupIsActive ? 'open' : '' ?>>
           <summary class="studio-menu-trigger <?= $groupIsActive ? 'is-active' : '' ?>"><?= h($group['title']) ?></summary>
           <div class="studio-nav-links">
             <?php foreach ($visibleTabs as $key): ?>
@@ -1930,6 +2036,10 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
         </details>
       <?php endforeach; ?>
     </nav>
+    <p class="studio-current-context" aria-label="Aktueller Verwaltungsbereich">
+      <span>Team-Studio</span><span aria-hidden="true">›</span>
+      <strong><?= h($tabs[$activeTab] ?? 'Übersicht') ?></strong>
+    </p>
     <script nonce="<?= stavoCspNonce() ?>">
       (function () {
         const groups = Array.from(document.querySelectorAll('.studio-menu-group'));
@@ -1963,9 +2073,11 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
       <div class="surface" style="margin-top:18px;">
         <h2 style="margin:0 0 8px; font-size:1.15rem; color:var(--stavo-plum);">Weitere Arbeitsbereiche (Version v<?= h($savedAppVersion) ?>)</h2>
         <p style="margin:0 0 12px; color:var(--stavo-muted); font-size:0.92rem;">
-          Aufgaben, interne Nachrichten, Ressourcen, Räume sowie vertrauliche Gesprächsanfragen pflegst du unter <strong>Team &amp; Hilfe</strong>, Kennzahlen und Audit-Protokolle unter <strong>Kennzahlen &amp; A11y</strong>.
+          Nachrichten und Dateien erreichst du direkt unter <strong>Kommunikation</strong>; Aufgaben, Ressourcen, Räume und vertrauliche Gesprächsanfragen liegen unter <strong>Kommunikation &amp; Hilfe</strong>.
         </p>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <a class="btn" style="background:var(--stavo-wine); color:#fff;" href="stavo_hub.php?sec=messages">Nachrichten öffnen</a>
+          <a class="btn" style="background:var(--stavo-wine); color:#fff;" href="stavo_hub.php?sec=files">Dateien &amp; Materialien</a>
           <a class="btn" style="background:var(--stavo-wine); color:#fff;" href="stavo_hub.php?sec=tasks">Aufgaben öffnen</a>
           <a class="btn" style="background:var(--stavo-wine); color:#fff;" href="stavo_hub.php?sec=support">Gesprächsanfragen</a>
           <a class="btn" style="border:1px solid var(--stavo-line);" href="portal_insights.php">Kennzahlen &amp; Audit-Log</a>
@@ -2243,13 +2355,20 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           <?php if (empty($studentsByClass)): ?>
             <p style="margin:0 0 16px; color:var(--stavo-muted);">Noch keine Schülerprofile angelegt.</p>
           <?php else: ?>
+            <div class="field student-directory-filter">
+              <label for="studentDirectorySearch">Schüler*innen suchen</label>
+              <input id="studentDirectorySearch" type="search" autocomplete="off" placeholder="Name, Klasse oder Account">
+              <small id="studentDirectoryCount" aria-live="polite"><?= count($students) ?> Schülerprofile</small>
+            </div>
             <?php foreach ($studentsByClass as $grpClass => $grpStudents): ?>
-              <div style="margin-bottom:16px;">
-                <div style="font-weight:700; color:var(--stavo-wine); margin-bottom:6px;">
-                  Klasse <?= h($grpClass) ?> (<?= count($grpStudents) ?>)
-                </div>
+              <details class="student-class-group" data-student-class>
+                <summary>
+                  <span>Klasse <?= h($grpClass) ?></span>
+                  <span class="tag"><?= count($grpStudents) ?> Schüler*innen</span>
+                </summary>
+                <div class="student-class-list">
                 <?php foreach ($grpStudents as $st): ?>
-                  <div class="user-row">
+                  <div class="user-row student-directory-row">
                     <div>
                       <strong><?= h((string) $st['display_name']) ?></strong>
                       <span class="tag" style="margin-left:6px;"><?= h((string) $st['group_tag']) ?></span>
@@ -2268,7 +2387,8 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
                     </form>
                   </div>
                 <?php endforeach; ?>
-              </div>
+                </div>
+              </details>
             <?php endforeach; ?>
           <?php endif; ?>
 
@@ -3253,38 +3373,95 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
           </div>
 
           <div class="surface">
-            <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Vorhandene Accounts</h2>
-            <?php foreach ($users as $u): ?>
-              <div class="user-row">
-                <div>
-                  <strong><?= h((string) $u['username']) ?></strong>
-                  <span class="tag" style="margin-left:6px;"><?= h((string) $u['role'] === 'custom' ? 'Eigene Personalrolle' : (string) $u['role']) ?></span>
-                  <div style="font-size:0.82rem; color:var(--stavo-muted);">
-                    Status: <?= (int) $u['active'] === 1 ? 'Aktiv' : 'Deaktiviert' ?>
-                  </div>
-                </div>
-                <form method="post">
-                  <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
-                  <input type="hidden" name="tab" value="team">
-                  <input type="hidden" name="action" value="toggle_user">
-                  <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
-                  <button class="btn btn-sm" style="border:1px solid var(--stavo-line);" type="submit">
-                    <?= (int) $u['active'] === 1 ? 'Deaktivieren' : 'Aktivieren' ?>
-                  </button>
-                </form>
-                <?php if ($isAdministrator): ?>
-                  <form method="post" style="margin-top:8px;">
-                    <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
-                    <input type="hidden" name="tab" value="team">
-                    <input type="hidden" name="action" value="reset_user_password">
-                    <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
-                    <input type="password" name="reset_password" minlength="12" required autocomplete="new-password" placeholder="Neues Passwort">
-                    <input type="password" name="reset_password_confirm" minlength="12" required autocomplete="new-password" placeholder="Passwort bestätigen">
-                    <button class="btn btn-sm" type="submit">Passwort zurücksetzen</button>
-                  </form>
-                <?php endif; ?>
+            <h2 style="margin:0 0 12px; font-size:1.2rem; color:var(--stavo-plum);">Konten verwalten</h2>
+            <div class="grid-2 account-directory-filter">
+              <div class="field">
+                <label for="accountDirectorySearch">Konten suchen</label>
+                <input id="accountDirectorySearch" type="search" autocomplete="off" placeholder="Benutzername">
               </div>
-            <?php endforeach; ?>
+              <div class="field">
+                <label for="accountDirectoryRole">Rolle filtern</label>
+                <select id="accountDirectoryRole">
+                  <option value="">Alle Rollen</option>
+                  <option value="admin">Admin</option>
+                  <option value="editor">Editor</option>
+                  <option value="teacher">Lehrkraft</option>
+                  <option value="student">Schüler*in</option>
+                  <option value="parent">Eltern</option>
+                  <option value="custom">Eigene Personalrolle</option>
+                </select>
+              </div>
+              <p id="accountDirectoryCount" aria-live="polite"><?= count($users) ?> Konten</p>
+            </div>
+            <?php if ($users === []): ?>
+              <p>Es wurden noch keine Konten angelegt.</p>
+            <?php else: ?>
+              <?php foreach ($users as $u): ?>
+                <?php
+                $accountRole = strtolower((string) $u['role']);
+                $accountIsMfaEnabled = (int) ($u['mfa_enabled'] ?? 0) === 1;
+                ?>
+                <details class="account-card" data-account-card data-account-name="<?= h(strtolower((string) $u['username'])) ?>" data-account-role="<?= h($accountRole) ?>">
+                  <summary>
+                    <span>
+                      <strong><?= h((string) $u['username']) ?></strong>
+                      <span class="tag"><?= h($accountRole === 'custom' ? 'Eigene Personalrolle' : $accountRole) ?></span>
+                    </span>
+                    <span style="font-size:0.84rem; color:var(--stavo-muted);">
+                      <?= (int) $u['active'] === 1 ? 'Aktiv' : 'Deaktiviert' ?>
+                      · <?= $accountIsMfaEnabled ? 'MFA aktiv' : 'MFA nicht eingerichtet' ?>
+                    </span>
+                  </summary>
+                  <div class="account-card-actions">
+                    <form method="post">
+                      <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
+                      <input type="hidden" name="tab" value="team">
+                      <input type="hidden" name="action" value="toggle_user">
+                      <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                      <button class="btn btn-sm" type="submit">
+                        <?= (int) $u['active'] === 1 ? 'Konto deaktivieren' : 'Konto aktivieren' ?>
+                      </button>
+                    </form>
+                    <?php if ($isAdministrator): ?>
+                      <details class="account-security-details">
+                        <summary>Passwort zurücksetzen</summary>
+                        <form method="post">
+                          <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
+                          <input type="hidden" name="tab" value="team">
+                          <input type="hidden" name="action" value="reset_user_password">
+                          <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                          <div class="field">
+                            <label for="reset_password_<?= (int) $u['id'] ?>">Neues Passwort (mindestens 12 Zeichen)</label>
+                            <input id="reset_password_<?= (int) $u['id'] ?>" type="password" name="reset_password" minlength="12" required autocomplete="new-password">
+                          </div>
+                          <div class="field">
+                            <label for="reset_password_confirm_<?= (int) $u['id'] ?>">Passwort wiederholen</label>
+                            <input id="reset_password_confirm_<?= (int) $u['id'] ?>" type="password" name="reset_password_confirm" minlength="12" required autocomplete="new-password">
+                          </div>
+                          <button class="btn btn-sm" type="submit">Passwort zurücksetzen</button>
+                        </form>
+                      </details>
+                      <?php if ($accountIsMfaEnabled && (int) $u['id'] !== $currentUserId): ?>
+                        <details class="account-security-details">
+                          <summary>MFA zurücksetzen</summary>
+                          <form method="post" data-confirm="MFA, Wiederherstellungscodes und alle Sitzungen dieses Kontos werden zurückgesetzt. Fortfahren?">
+                            <input type="hidden" name="csrf_token" value="<?= h(csrfToken()) ?>">
+                            <input type="hidden" name="tab" value="team">
+                            <input type="hidden" name="action" value="reset_user_mfa">
+                            <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
+                            <div class="field">
+                              <label for="mfa_admin_password_<?= (int) $u['id'] ?>">Dein Admin-Passwort</label>
+                              <input id="mfa_admin_password_<?= (int) $u['id'] ?>" type="password" name="admin_password" required autocomplete="current-password">
+                            </div>
+                            <button class="btn btn-sm btn-danger" type="submit">MFA zurücksetzen</button>
+                          </form>
+                        </details>
+                      <?php endif; ?>
+                    <?php endif; ?>
+                  </div>
+                </details>
+              <?php endforeach; ?>
+            <?php endif; ?>
           </div>
         </div>
       <?php endif; ?>
@@ -3353,6 +3530,60 @@ $cbForm = $disambiguationPrompt['form_data'] ?? [
     </div>
   <?php endif; ?>
 </main>
+<script nonce="<?= stavoCspNonce() ?>">
+  (function () {
+    const studentSearch = document.getElementById('studentDirectorySearch');
+    const studentGroups = Array.from(document.querySelectorAll('[data-student-class]'));
+    const studentCount = document.getElementById('studentDirectoryCount');
+    if (studentSearch && studentCount) {
+      const studentRows = studentGroups.flatMap(group => Array.from(group.querySelectorAll('.student-directory-row')));
+      const updateStudents = () => {
+        const query = studentSearch.value.trim().toLocaleLowerCase();
+        let visibleCount = 0;
+        studentGroups.forEach(group => {
+          let groupCount = 0;
+          group.querySelectorAll('.student-directory-row').forEach(row => {
+            const matches = query === '' || row.textContent.toLocaleLowerCase().includes(query);
+            row.hidden = !matches;
+            if (matches) groupCount += 1;
+          });
+          group.hidden = groupCount === 0;
+          group.open = query !== '' && groupCount > 0;
+          visibleCount += groupCount;
+        });
+        studentCount.textContent = query === ''
+          ? `${studentRows.length} Schülerprofile`
+          : `${visibleCount} von ${studentRows.length} Schülerprofilen`;
+      };
+      studentSearch.addEventListener('input', updateStudents);
+      updateStudents();
+    }
+
+    const accountSearch = document.getElementById('accountDirectorySearch');
+    const accountRole = document.getElementById('accountDirectoryRole');
+    const accountCount = document.getElementById('accountDirectoryCount');
+    const accountCards = Array.from(document.querySelectorAll('[data-account-card]'));
+    if (accountSearch && accountRole && accountCount) {
+      const updateAccounts = () => {
+        const query = accountSearch.value.trim().toLocaleLowerCase();
+        const role = accountRole.value;
+        let visibleCount = 0;
+        accountCards.forEach(card => {
+          const matches = card.dataset.accountName.includes(query)
+            && (role === '' || card.dataset.accountRole === role);
+          card.hidden = !matches;
+          if (matches) visibleCount += 1;
+        });
+        accountCount.textContent = query === '' && role === ''
+          ? `${visibleCount} Konten`
+          : `${visibleCount} passende Konten`;
+      };
+      accountSearch.addEventListener('input', updateAccounts);
+      accountRole.addEventListener('change', updateAccounts);
+      updateAccounts();
+    }
+  })();
+</script>
 <?= stavoRenderAutoSyncScript('api_sync.php', 60000, false) ?>
 <script src="assets/security-ui.js" defer></script>
 <script nonce="<?= stavoCspNonce() ?>" src="assets/localization.js" defer></script>

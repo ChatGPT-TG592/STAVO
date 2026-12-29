@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db_config.php';
+require_once __DIR__ . '/hub_files.php';
 stavoStartSession();
 
 if (!ensureStavoConfiguredOrRenderSetup()) {
@@ -53,7 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'hub_l
         $p = (string) ($_POST['password'] ?? '');
         if (!verifyDbCredentials($u, $p)) {
             $errors[] = stavoConsumeRateLimitNotice()
-                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und versuche es erneut.'
+                ? stavoLoginRateLimitMessage($db, $u)
                 : 'Benutzername oder Passwort ungültig.';
         } else {
             $rStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
@@ -106,14 +107,55 @@ $canManageTasks = $hasHubPermission('hub.tasks.manage');
 $canViewTasks = $hasHubPermission('hub.tasks.view') || $canManageTasks;
 $canSendMessages = $hasHubPermission('hub.messages.send');
 $canViewMessages = $hasHubPermission('hub.messages.view') || $canSendMessages;
+$canViewFiles = $hasHubPermission('hub.resources.view') || $canManageResources;
+$canViewFileAudience = static fn(string $audience): bool => stavoHubCanViewFileAudience(
+    $audience,
+    $hubRole,
+    $canViewFiles,
+    $canManageResources,
+    $canViewMessages,
+    $canSendMessages
+);
 $canManageRooms = $hasHubPermission('hub.rooms.manage');
 $canBookRooms = $hasHubPermission('hub.rooms.book') || $canManageRooms;
 $canViewRooms = $hasHubPermission('hub.rooms.view') || $canBookRooms;
 
 $section = (string) ($_GET['sec'] ?? 'resources');
-$allowedSections = ['resources', 'support', 'tasks', 'messages', 'rooms', 'groups'];
+$allowedSections = ['resources', 'support', 'tasks', 'messages', 'files', 'rooms', 'groups'];
 if (!in_array($section, $allowedSections, true)) {
     $section = 'resources';
+}
+
+if (isset($_GET['download']) && is_string($_GET['download'])) {
+    $downloadId = $_GET['download'];
+    if ($hubUser === null || !$canViewFiles || preg_match('/^[a-f0-9]{32}$/', $downloadId) !== 1) {
+        http_response_code(404);
+        exit('Datei nicht gefunden.');
+    }
+    $downloadStmt = $db->prepare(
+        "SELECT `original_name`, `file_size`, `audience`, `content`
+         FROM `stavo_hub_files` WHERE `id` = :id LIMIT 1"
+    );
+    $downloadStmt->execute([':id' => $downloadId]);
+    $download = $downloadStmt->fetch();
+    if (
+        !is_array($download)
+        || !is_string($download['content'] ?? null)
+        || !$canViewFileAudience((string) ($download['audience'] ?? ''))
+    ) {
+        http_response_code(404);
+        exit('Datei nicht gefunden.');
+    }
+    $downloadName = preg_replace('/[\r\n"\\\\]/', '_', (string) $download['original_name']);
+    $downloadName = is_string($downloadName) && $downloadName !== '' ? $downloadName : 'datei';
+    $asciiDownloadName = preg_replace('/[^A-Za-z0-9._-]/', '_', $downloadName);
+    header('Content-Type: application/octet-stream');
+    header('Content-Disposition: attachment; filename="' . ($asciiDownloadName ?: 'datei') . '"; filename*=UTF-8\'\'' . rawurlencode($downloadName));
+    header('Content-Length: ' . strlen($download['content']));
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, no-store');
+    echo $download['content'];
+    exit;
 }
 
 $groupWorkspaceGroups = [];
@@ -190,6 +232,71 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         ]);
                         stavoWriteAuditLog($db, $hubUser, 'resource.create', 'resource', $id, $title);
                         $notices[] = 'Ressource gespeichert.';
+                    }
+                }
+            } elseif ($action === 'upload_file') {
+                if (!$canManageResources) {
+                    $errors[] = 'Keine Berechtigung zum Bereitstellen von Dateien.';
+                } else {
+                    $upload = $_FILES['hub_file'] ?? null;
+                    if (!is_array($upload) || (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                        $uploadError = is_array($upload) ? (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
+                        $errors[] = $uploadError === UPLOAD_ERR_INI_SIZE || $uploadError === UPLOAD_ERR_FORM_SIZE
+                            ? 'Die Datei überschreitet die zulässige Uploadgröße von 5 MB.'
+                            : 'Datei konnte nicht hochgeladen werden. Bitte wähle sie erneut aus.';
+                    } elseif (
+                        !is_string($upload['tmp_name'] ?? null)
+                        || !is_uploaded_file($upload['tmp_name'])
+                        || (int) ($upload['size'] ?? 0) < 1
+                        || (int) ($upload['size'] ?? 0) > STAVO_HUB_MAX_FILE_BYTES
+                        || !is_string($upload['name'] ?? null)
+                    ) {
+                        $errors[] = 'Die Datei muss vorhanden sein und darf höchstens 5 MB groß sein.';
+                    } else {
+                        $metadata = stavoHubFileMetadata($upload['tmp_name'], $upload['name']);
+                        $content = file_get_contents($upload['tmp_name']);
+                        if (!is_string($content) || strlen($content) !== $metadata['file_size']) {
+                            throw new RuntimeException('Die hochgeladene Datei konnte nicht vollständig gelesen werden.');
+                        }
+                        $fileId = bin2hex(random_bytes(16));
+                        $audience = in_array($_POST['file_audience'] ?? 'staff', ['all', 'students', 'parents', 'staff'], true)
+                            ? (string) $_POST['file_audience']
+                            : 'staff';
+                        $fileStmt = $db->prepare(
+                            "INSERT INTO `stavo_hub_files`
+                             (`id`, `uploader_user`, `original_name`, `mime_type`, `audience`, `file_size`, `content`)
+                             VALUES (:id, :uploader, :name, :mime, :audience, :size, :content)"
+                        );
+                        $fileStmt->bindValue(':id', $fileId);
+                        $fileStmt->bindValue(':uploader', $hubUser);
+                        $fileStmt->bindValue(':name', $metadata['original_name']);
+                        $fileStmt->bindValue(':mime', $metadata['mime_type']);
+                        $fileStmt->bindValue(':audience', $audience);
+                        $fileStmt->bindValue(':size', $metadata['file_size'], PDO::PARAM_INT);
+                        $fileStmt->bindValue(':content', $content, PDO::PARAM_LOB);
+                        $fileStmt->execute();
+                        stavoWriteAuditLog($db, $hubUser, 'hub.file_upload', 'hub_file', $fileId, $metadata['original_name']);
+                        $notices[] = 'Datei wurde sicher bereitgestellt.';
+                    }
+                }
+            } elseif ($action === 'delete_file') {
+                $fileId = (string) ($_POST['file_id'] ?? '');
+                if (!$canManageResources) {
+                    $errors[] = 'Keine Berechtigung zum Entfernen von Dateien.';
+                } elseif (preg_match('/^[a-f0-9]{32}$/', $fileId) !== 1) {
+                    $errors[] = 'Ungültige Datei-ID.';
+                } else {
+                    $fileNameStmt = $db->prepare(
+                        "SELECT `original_name` FROM `stavo_hub_files` WHERE `id` = :id LIMIT 1"
+                    );
+                    $fileNameStmt->execute([':id' => $fileId]);
+                    $fileName = $fileNameStmt->fetchColumn();
+                    if (!is_string($fileName)) {
+                        $errors[] = 'Die Datei wurde nicht gefunden.';
+                    } else {
+                        $db->prepare("DELETE FROM `stavo_hub_files` WHERE `id` = :id")->execute([':id' => $fileId]);
+                        stavoWriteAuditLog($db, $hubUser, 'hub.file_delete', 'hub_file', $fileId, $fileName);
+                        $notices[] = 'Datei wurde entfernt.';
                     }
                 }
             } elseif ($action === 'create_support_request') {
@@ -462,6 +569,16 @@ if ($hubUser !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
 $resources = $canViewResources
     ? $db->query("SELECT * FROM `stavo_resources` WHERE `published` = 1 ORDER BY `category` ASC, `title` ASC")->fetchAll()
     : [];
+$files = $canViewFiles
+    ? $db->query(
+        "SELECT `id`, `uploader_user`, `original_name`, `mime_type`, `audience`, `file_size`, `created_at`
+         FROM `stavo_hub_files` ORDER BY `created_at` DESC LIMIT 100"
+    )->fetchAll()
+    : [];
+$files = array_values(array_filter(
+    $files,
+    static fn(array $file): bool => $canViewFileAudience((string) ($file['audience'] ?? ''))
+));
 $supportRequests = [];
 if ($hubUser !== null) {
     if ($canViewAssignedSupport) {
@@ -528,7 +645,7 @@ $canManageSelectedGroup = $selectedGroupId !== ''
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>STAVO – Team, Hilfe, Aufgaben &amp; Räume</title>
+  <title>STAVO – Kommunikation &amp; Hilfe</title>
   <link rel="stylesheet" href="assets/style.css">
   <style>
     .hub-nav {
@@ -579,8 +696,8 @@ $canManageSelectedGroup = $selectedGroupId !== ''
     <a class="brand-link" href="index.php">
       <span class="brand-mark" aria-hidden="true">S</span>
       <span>
-        Team &amp; Hilfe
-        <span class="brand-sub">Unterstützung, Ressourcen &amp; Organisation</span>
+        Kommunikation &amp; Hilfe
+        <span class="brand-sub">Nachrichten, Dateien, Unterstützung &amp; Organisation</span>
       </span>
     </a>
     <nav aria-label="Bereichswechsel">
@@ -638,6 +755,7 @@ $canManageSelectedGroup = $selectedGroupId !== ''
     <?php if ($hubUser !== null && ($canCreateSupport || $canViewAssignedSupport)): ?><a class="hub-tab <?= $section === 'support' ? 'is-active' : '' ?>" href="?sec=support">Gesprächsanfragen</a><?php endif; ?>
     <?php if ($canViewTasks): ?><a class="hub-tab <?= $section === 'tasks' ? 'is-active' : '' ?>" href="?sec=tasks">Aufgaben</a><?php endif; ?>
     <?php if ($canViewMessages): ?><a class="hub-tab <?= $section === 'messages' ? 'is-active' : '' ?>" href="?sec=messages">Nachrichten</a><?php endif; ?>
+    <?php if ($canViewFiles): ?><a class="hub-tab <?= $section === 'files' ? 'is-active' : '' ?>" href="?sec=files">Dateien</a><?php endif; ?>
     <?php if ($canViewRooms): ?><a class="hub-tab <?= $section === 'rooms' ? 'is-active' : '' ?>" href="?sec=rooms">Räume</a><?php endif; ?>
     <?php if ($groupWorkspaceGroups !== []): ?><a class="hub-tab <?= $section === 'groups' ? 'is-active' : '' ?>" href="?sec=groups">Meine Gruppen</a><?php endif; ?>
   </nav>
@@ -861,7 +979,6 @@ $canManageSelectedGroup = $selectedGroupId !== ''
             <label for="msg_to">Empfänger (Benutzername) *</label>
             <input id="msg_to" name="msg_to" type="text" required>
           </div>
-          <?php endif; ?>
           <div class="h-field">
             <label for="msg_subject">Betreff *</label>
             <input id="msg_subject" name="msg_subject" type="text" required>
@@ -873,9 +990,13 @@ $canManageSelectedGroup = $selectedGroupId !== ''
           <button class="btn" style="background:var(--stavo-wine); color:#fff;" type="submit">Senden</button>
         </form>
       </div>
+      <?php endif; ?>
 
       <div class="surface">
-        <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--stavo-plum);">Nachrichtenverlauf</h2>
+        <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--stavo-plum);">Unterhaltung</h2>
+        <?php if ($messages === []): ?>
+          <p style="color:var(--stavo-muted);">Noch keine Nachrichten vorhanden.</p>
+        <?php endif; ?>
         <?php foreach ($messages as $m): ?>
           <div class="event-card">
             <div class="event-top">
@@ -884,9 +1005,101 @@ $canManageSelectedGroup = $selectedGroupId !== ''
             </div>
             <strong><?= mh((string) $m['subject']) ?></strong>
             <p style="margin:6px 0 0; font-size:0.92rem;"><?= nl2br(mh((string) $m['body'])) ?></p>
+            <?php if ($canSendMessages): ?>
+              <?php
+              $replyTo = strtolower((string) $m['sender_user']) === $hubUser
+                  ? (string) $m['recipient_user']
+                  : (string) $m['sender_user'];
+              $replySubject = str_starts_with(strtolower((string) $m['subject']), 're:')
+                  ? (string) $m['subject']
+                  : 'Re: ' . (string) $m['subject'];
+              ?>
+              <button class="btn btn-sm" type="button" data-message-reply
+                      data-reply-to="<?= mh($replyTo) ?>"
+                      data-reply-subject="<?= mh($replySubject) ?>">Antworten</button>
+            <?php endif; ?>
           </div>
         <?php endforeach; ?>
       </div>
+    </div>
+
+  <?php elseif ($section === 'files' && $canViewFiles && $hubUser !== null): ?>
+    <div class="<?= $canManageResources ? 'grid-2' : 'grid-1' ?>">
+      <?php if ($canManageResources): ?>
+        <div class="surface">
+          <h2 style="margin:0 0 8px; font-size:1.15rem; color:var(--stavo-plum);">Datei bereitstellen</h2>
+          <p style="color:var(--stavo-muted);">Nur berechtigte Teamkonten können Dateien hochladen. Wähle die Zielgruppe; standardmäßig bleiben Dateien auf das Team beschränkt. Erlaubt: PDF, JPG, PNG, WebP, TXT und CSV bis 5 MB.</p>
+          <form method="post" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
+            <input type="hidden" name="sec" value="files">
+            <input type="hidden" name="action" value="upload_file">
+            <div class="h-field">
+              <label for="hub_file">Datei auswählen</label>
+              <input id="hub_file" name="hub_file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv" required>
+            </div>
+            <div class="h-field">
+              <label for="file_audience">Sichtbar für</label>
+              <select id="file_audience" name="file_audience">
+                <option value="staff">Mitarbeitende (Standard)</option>
+                <option value="students">Schüler:innen</option>
+                <option value="parents">Eltern</option>
+                <option value="all">Alle angemeldeten Konten</option>
+              </select>
+            </div>
+            <button class="btn" type="submit">Datei sicher bereitstellen</button>
+          </form>
+        </div>
+      <?php endif; ?>
+
+      <div class="surface">
+        <h2 style="margin:0 0 12px; font-size:1.15rem; color:var(--stavo-plum);">Bereitgestellte Dateien</h2>
+        <?php if ($files === []): ?>
+          <p style="color:var(--stavo-muted);">Noch keine Dateien bereitgestellt.</p>
+        <?php else: ?>
+          <?php foreach ($files as $file): ?>
+            <?php
+            $sizeKb = max(1, (int) ceil((int) $file['file_size'] / 1024));
+            $sizeLabel = $sizeKb >= 1024
+                ? number_format($sizeKb / 1024, 1, ',', '.') . ' MB'
+                : $sizeKb . ' KB';
+            $audienceLabels = [
+                'staff' => 'Mitarbeitende',
+                'students' => 'Schüler:innen',
+                'parents' => 'Eltern',
+                'all' => 'Alle angemeldeten Konten',
+            ];
+            ?>
+            <article class="event-card">
+              <div class="event-top">
+                <strong><?= mh((string) $file['original_name']) ?></strong>
+                <small style="color:var(--stavo-muted);"><?= mh((string) $file['created_at']) ?></small>
+              </div>
+              <p style="margin:0 0 8px;color:var(--stavo-muted);font-size:.88rem;">
+                <?= mh($sizeLabel) ?> · <?= mh($audienceLabels[(string) $file['audience']] ?? 'Mitarbeitende') ?>
+                · bereitgestellt von <?= mh((string) $file['uploader_user']) ?>
+              </p>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                <a class="btn btn-sm" href="?sec=files&amp;download=<?= mh((string) $file['id']) ?>">Herunterladen</a>
+                <?php if ($canManageResources): ?>
+                  <form method="post" data-confirm="Diese Datei dauerhaft entfernen?">
+                    <input type="hidden" name="csrf_token" value="<?= mh(mCsrfToken()) ?>">
+                    <input type="hidden" name="sec" value="files">
+                    <input type="hidden" name="action" value="delete_file">
+                    <input type="hidden" name="file_id" value="<?= mh((string) $file['id']) ?>">
+                    <button class="btn btn-sm btn-danger" type="submit">Entfernen</button>
+                  </form>
+                <?php endif; ?>
+              </div>
+            </article>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </div>
+    </div>
+
+  <?php elseif ($section === 'files'): ?>
+    <div class="surface" role="alert">
+      <h2 style="margin:0 0 8px;color:var(--stavo-plum);">Dateien nicht verfügbar</h2>
+      <p style="margin:0;color:var(--stavo-muted);">Für den Dateibereich ist ein angemeldetes Konto mit Ressourcen-Zugriff erforderlich.</p>
     </div>
 
   <?php elseif ($section === 'rooms' && $canViewRooms): ?>
@@ -1104,5 +1317,24 @@ $canManageSelectedGroup = $selectedGroupId !== ''
   <?php endif; ?>
 </main>
 <script src="assets/security-ui.js" defer></script>
+<script nonce="<?= stavoCspNonce() ?>">
+  (function () {
+    const recipient = document.getElementById('msg_to');
+    const subject = document.getElementById('msg_subject');
+    const body = document.getElementById('msg_body');
+    if (!recipient || !subject || !body) return;
+    document.querySelectorAll('[data-message-reply]').forEach(button => {
+      button.addEventListener('click', () => {
+        recipient.value = button.dataset.replyTo || '';
+        subject.value = button.dataset.replySubject || '';
+        body.focus();
+        recipient.closest('form')?.scrollIntoView({
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+          block: 'center',
+        });
+      });
+    });
+  })();
+</script>
 </body>
 </html>

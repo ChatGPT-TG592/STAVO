@@ -239,7 +239,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'teach
         $p = (string) ($_POST['password'] ?? '');
         if (!verifyDbCredentials($u, $p)) {
             $errors[] = stavoConsumeRateLimitNotice()
-                ? 'Zu viele Anmeldeversuche. Bitte warte 15 Minuten und versuche es erneut.'
+                ? stavoLoginRateLimitMessage($db, $u)
                 : 'Benutzername oder Passwort ungültig.';
         } else {
             $rStmt = $db->prepare("SELECT `role` FROM `stavo_users` WHERE LOWER(`username`) = :u AND `active` = 1 LIMIT 1");
@@ -1391,7 +1391,7 @@ $qForm = $disambiguationPrompt['form_data'] ?? [
       <ul class="nav-list">
         <li><a href="index.php">Startseite</a></li>
         <li><a href="handbook.php">Handbuch</a></li>
-        <li><a href="stavo_hub.php">Team &amp; Hilfe</a></li>
+        <li><a href="stavo_hub.php?sec=messages">Nachrichten &amp; Hilfe</a></li>
         <li><a href="display.php?audience=teachers">Lehrer-Monitor</a></li>
         <?php if ($tUser !== null && $gradesManage): ?><li><a href="#gradebook">Leistungsbuch</a></li><?php endif; ?>
         <?php if ($tUser !== null && stavoHasPermission($db, $tUser, 'emergency.view')): ?><li><a href="emergency_display.php">Mitarbeiter-Lagebild</a></li><?php endif; ?>

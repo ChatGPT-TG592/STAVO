@@ -5,7 +5,7 @@ const STAVO_DATA_DIR = __DIR__ . '/data';
 const STAVO_CONFIG_FILE = STAVO_DATA_DIR . '/config.php';
 const STAVO_LEGACY_CONTENT_FILE = STAVO_DATA_DIR . '/content.json';
 const STAVO_DB_CONNECT_TIMEOUT_SECONDS = 5;
-const STAVO_LATEST_SCHEMA_VERSION = 31;
+const STAVO_LATEST_SCHEMA_VERSION = 33;
 const STAVO_APP_VERSION = '6.1.9';
 const STAVO_ONBOARDING_VERSION = '1.1';
 
@@ -2025,7 +2025,7 @@ function runStavoMigrations(PDO $db): void
         ], JSON_UNESCAPED_UNICODE);
         $schoolOfferItems = json_encode([
             ['title' => 'Stunden- und Vertretungsplan', 'meta' => 'Schulweit', 'text' => 'Klassenstundenpläne und datumsbezogene Vertretungen an einer Stelle.'],
-            ['title' => 'Team & Hilfe', 'meta' => 'Interne Werkzeuge', 'text' => 'Ressourcen, Aufgaben und schulinterne Kommunikation für berechtigte Nutzer.'],
+            ['title' => 'Kommunikation & Hilfe', 'meta' => 'Interne Werkzeuge', 'text' => 'Nachrichten, Dateien, Ressourcen und Aufgaben für berechtigte Nutzer.'],
         ], JSON_UNESCAPED_UNICODE);
         if ($legacyOfferItems !== false && $schoolOfferItems !== false) {
             $updateOffersBlock = $db->prepare(
@@ -2954,6 +2954,56 @@ function runStavoMigrations(PDO $db): void
         $current = 31;
     }
 
+    if ($current < 32) {
+        $db->exec(
+            "CREATE TABLE IF NOT EXISTS `stavo_hub_files` (
+              `id` CHAR(32) NOT NULL,
+              `uploader_user` VARCHAR(64) NOT NULL,
+              `original_name` VARCHAR(255) NOT NULL,
+              `mime_type` VARCHAR(127) NOT NULL,
+              `audience` VARCHAR(16) NOT NULL DEFAULT 'staff',
+              `file_size` INT UNSIGNED NOT NULL,
+              `content` MEDIUMBLOB NOT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_hub_files_created` (`created_at`),
+              KEY `idx_hub_files_uploader` (`uploader_user`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        stavoSetSchemaVersion($db, 32);
+        $current = 32;
+    }
+
+    if ($current < 33) {
+        $audienceColumn = $db->query(
+            "SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_schema = DATABASE()
+               AND table_name = 'stavo_hub_files'
+               AND column_name = 'audience'"
+        );
+        if ((int) $audienceColumn->fetchColumn() === 0) {
+            $db->exec(
+                "ALTER TABLE `stavo_hub_files`
+                 ADD COLUMN `audience` VARCHAR(16) NOT NULL DEFAULT 'staff' AFTER `mime_type`"
+            );
+        }
+
+        foreach ([['INSERT', 'insert'], ['UPDATE', 'update'], ['DELETE', 'delete']] as [$event, $eventName]) {
+            $triggerName = 'stavo_data_change_' . $eventName . '_hub_files';
+            $db->exec("DROP TRIGGER IF EXISTS `{$triggerName}`");
+            $db->exec(
+                "CREATE TRIGGER `{$triggerName}` AFTER {$event} ON `stavo_hub_files` FOR EACH ROW
+                 BEGIN
+                   UPDATE `stavo_data_change_state`
+                   SET `change_counter` = `change_counter` + 1
+                   WHERE `id` = 1;
+                 END"
+            );
+        }
+        stavoSetSchemaVersion($db, 33);
+        $current = 33;
+    }
+
     stavoSyncAppVersion($db, STAVO_APP_VERSION);
     stavoEnforceMfaSession($db);
 }
@@ -3345,7 +3395,7 @@ function ensureStavoSchema(): void
             ':body' => '',
             ':items' => json_encode([
                 ['title' => 'Stunden- und Vertretungsplan', 'meta' => 'Schulweit', 'text' => 'Klassenstundenpläne und datumsbezogene Vertretungen an einer Stelle.'],
-                ['title' => 'Team & Hilfe', 'meta' => 'Interne Werkzeuge', 'text' => 'Ressourcen, Aufgaben und schulinterne Kommunikation für berechtigte Nutzer.'],
+                ['title' => 'Kommunikation & Hilfe', 'meta' => 'Interne Werkzeuge', 'text' => 'Nachrichten, Dateien, Ressourcen und Aufgaben für berechtigte Nutzer.'],
             ], JSON_UNESCAPED_UNICODE),
             ':vis' => 1,
         ]);

@@ -264,7 +264,7 @@ if (!empty($a11y['reduced_motion'])) {
           <li><a href="#inhalte">Weitere Inhalte</a></li>
         <?php endif; ?>
         <li><a href="plan.php">Stundenplan</a></li>
-        <li><a href="stavo_hub.php">Hilfe</a></li>
+        <li><a href="stavo_hub.php">Kommunikation &amp; Hilfe</a></li>
         <li><a href="handbook.php">Handbuch</a></li>
         <li><a class="nav-pill" href="admin.php">Team-Studio</a></li>
         <li><button id="pwaInstallButton" class="btn nav-install-button" type="button" hidden>STAVO installieren</button></li>
@@ -331,9 +331,9 @@ if (!empty($a11y['reduced_motion'])) {
         <span class="home-quick-arrow" aria-hidden="true">↗</span>
       </a>
       <a class="home-quick-card" href="stavo_hub.php">
-        <span class="home-quick-kicker">Hilfe &amp; Zusammenarbeit</span>
-        <strong>STAVO Hub</strong>
-        <span class="home-quick-description">Hilfen, Materialien und interne Zusammenarbeit.</span>
+        <span class="home-quick-kicker">Kommunikation</span>
+        <strong>Nachrichten &amp; Dateien</strong>
+        <span class="home-quick-description">Interne Nachrichten, bereitgestellte Dateien und schulische Hilfen.</span>
         <span class="home-quick-arrow" aria-hidden="true">↗</span>
       </a>
       <a class="home-quick-card" href="display.php">
@@ -494,7 +494,7 @@ if (!empty($a11y['reduced_motion'])) {
       <span data-stavo-live-clock></span>
     </span>
     <div style="display:flex; gap:14px; flex-wrap:wrap;">
-      <a href="stavo_hub.php">Hilfe &amp; Hub</a>
+      <a href="stavo_hub.php">Kommunikation &amp; Hilfe</a>
       <a href="portal_insights.php">Barrierefreiheit &amp; Kennzahlen</a>
       <a href="student_parent.php">Schüler &amp; Eltern</a>
       <a href="teachers.php">Lehrer-Portal</a>
